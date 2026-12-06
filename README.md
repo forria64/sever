@@ -11,11 +11,13 @@
 *******************************************
 ```
 
-![Go](https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white)
-![MCP](https://img.shields.io/badge/MCP-stdio-000000?logo=modelcontextprotocol&logoColor=white)
-![SQLite](https://img.shields.io/badge/SQLite-WAL%20per%20target-003B57?logo=sqlite&logoColor=white)
-![TOML](https://img.shields.io/badge/Signatures-TOML%20overlays-9C4121)
-![License](https://img.shields.io/badge/License-GPL--3.0--only-blue)
+<p>
+<img src="https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white" alt="Go 1.26">
+<img src="https://img.shields.io/badge/MCP-stdio-000000?logo=modelcontextprotocol&logoColor=white" alt="MCP stdio">
+<img src="https://img.shields.io/badge/SQLite-WAL%20per%20target-003B57?logo=sqlite&logoColor=white" alt="SQLite WAL per target">
+<img src="https://img.shields.io/badge/Signatures-TOML%20overlays-9C4121" alt="TOML signature overlays">
+<img src="https://img.shields.io/badge/License-GPL--3.0--only-blue" alt="GPL-3.0-only">
+</p>
 
 Every bug bounty starts the same way.
 
