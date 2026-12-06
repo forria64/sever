@@ -1,0 +1,16 @@
+# Binaries
+/sever
+sever
+
+# Test and coverage artifacts
+*.out
+*.test
+coverage.*
+
+# Go workspace and vendor
+vendor/
+
+# Editor and OS noise
+.idea/
+.vscode/
+*.swp

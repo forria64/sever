@@ -1,0 +1,631 @@
+package store
+
+import (
+	"context"
+	"strings"
+	"time"
+)
+
+// UpsertPage writes one crawled page row.
+func (d *DB) UpsertPage(ctx context.Context, page Page) error {
+	_, err := d.db.ExecContext(ctx,
+		`INSERT INTO pages (hostname, url, status_code, title, content_type,
+		                    tech, body_hash, missing_security_headers,
+		                    cookie_issues, private_range, error)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 ON CONFLICT (url) DO UPDATE SET
+		   hostname = excluded.hostname,
+		   status_code = excluded.status_code,
+		   title = excluded.title,
+		   content_type = excluded.content_type,
+		   tech = excluded.tech,
+		   body_hash = excluded.body_hash,
+		   missing_security_headers = excluded.missing_security_headers,
+		   cookie_issues = excluded.cookie_issues,
+		   private_range = excluded.private_range,
+		   error = excluded.error`,
+		page.Hostname, page.URL, page.StatusCode, page.Title, page.ContentType,
+		joinPack(page.Tech), page.BodyHash, joinPack(page.MissingSecurityHeaders),
+		joinPack(page.CookieIssues), boolToInt(page.PrivateRange), page.Error)
+	if err != nil {
+		return wrap("upsert page", err)
+	}
+	// Custom fields land in their own table with provenance.
+	for _, field := range page.CustomFields {
+		name, value, found := strings.Cut(field, "=")
+		if !found {
+			continue
+		}
+		if err := d.UpsertCustomField(ctx, name, value, "page", page.URL); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Page is one row of pages.
+type Page struct {
+	Hostname               string
+	URL                    string
+	StatusCode             int
+	Title                  string
+	ContentType            string
+	Tech                   []string
+	CustomFields           []string
+	BodyHash               string
+	MissingSecurityHeaders []string
+	CookieIssues           []string
+	PrivateRange           bool
+	Error                  string
+}
+
+// ListPages returns page rows (query matches a hostname substring,
+// per the view_target substring contract).
+func (d *DB) ListPages(ctx context.Context, query string, limit int) ([]Page, error) {
+	sqlQuery := `SELECT hostname, url, status_code, title, content_type, tech,
+	                 body_hash, missing_security_headers, cookie_issues,
+	                 private_range, error
+	          FROM pages`
+	args := []any{}
+	if query != "" {
+		sqlQuery += ` WHERE hostname LIKE ? ESCAPE '\'`
+		args = append(args, "%"+escapeLike(query)+"%")
+	}
+	sqlQuery += ` ORDER BY url LIMIT ?`
+	args = append(args, limit)
+
+	rows, err := d.db.QueryContext(ctx, sqlQuery, args...)
+	if err != nil {
+		return nil, wrap("list pages", err)
+	}
+	defer rows.Close()
+
+	var out []Page
+	for rows.Next() {
+		var row Page
+		var tech, headers, cookies string
+		var private int
+		if err := rows.Scan(&row.Hostname, &row.URL, &row.StatusCode, &row.Title,
+			&row.ContentType, &tech, &row.BodyHash, &headers, &cookies,
+			&private, &row.Error); err != nil {
+			return nil, wrap("scan page", err)
+		}
+		row.Tech = splitPack(tech)
+		row.MissingSecurityHeaders = splitPack(headers)
+		row.CookieIssues = splitPack(cookies)
+		row.PrivateRange = private == 1
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
+// CountPages returns the page row count.
+func (d *DB) CountPages(ctx context.Context) (int, error) {
+	var count int
+	if err := d.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pages`).Scan(&count); err != nil {
+		return 0, wrap("count pages", err)
+	}
+	return count, nil
+}
+
+// UpsertDoc records one probed doc path outcome.
+func (d *DB) UpsertDoc(ctx context.Context, hostname, url, docType string, statusCode int) error {
+	_, err := d.db.ExecContext(ctx,
+		`INSERT INTO docs (hostname, url, doc_type, status_code) VALUES (?, ?, ?, ?)
+		 ON CONFLICT (hostname, url) DO UPDATE SET
+		   doc_type = excluded.doc_type, status_code = excluded.status_code`,
+		hostname, url, docType, statusCode)
+	return wrap("upsert doc", err)
+}
+
+// ListDocs returns doc rows (query matches a hostname substring,
+// per the view_target substring contract).
+func (d *DB) ListDocs(ctx context.Context, query string, limit int) ([]Doc, error) {
+	sqlQuery := `SELECT hostname, url, doc_type, status_code FROM docs`
+	args := []any{}
+	if query != "" {
+		sqlQuery += ` WHERE hostname LIKE ? ESCAPE '\'`
+		args = append(args, "%"+escapeLike(query)+"%")
+	}
+	sqlQuery += ` ORDER BY url LIMIT ?`
+	args = append(args, limit)
+
+	rows, err := d.db.QueryContext(ctx, sqlQuery, args...)
+	if err != nil {
+		return nil, wrap("list docs", err)
+	}
+	defer rows.Close()
+
+	var out []Doc
+	for rows.Next() {
+		var row Doc
+		if err := rows.Scan(&row.Hostname, &row.URL, &row.DocType, &row.StatusCode); err != nil {
+			return nil, wrap("scan doc", err)
+		}
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
+// Doc is one row of docs.
+type Doc struct {
+	Hostname   string
+	URL        string
+	DocType    string
+	StatusCode int
+}
+
+// UpsertBundle writes one JS bundle row.
+func (d *DB) UpsertBundle(ctx context.Context, bundle Bundle) error {
+	_, err := d.db.ExecContext(ctx,
+		`INSERT INTO js_bundles (url, bundle_host, status_code, bundler, body_hash, error)
+		 VALUES (?, ?, ?, ?, ?, ?)
+		 ON CONFLICT (url) DO UPDATE SET
+		   bundle_host = excluded.bundle_host,
+		   status_code = excluded.status_code,
+		   bundler = excluded.bundler,
+		   body_hash = excluded.body_hash,
+		   error = excluded.error`,
+		bundle.URL, bundle.BundleHost, bundle.StatusCode, bundle.Bundler,
+		bundle.BodyHash, bundle.Error)
+	return wrap("upsert bundle", err)
+}
+
+// Bundle is one row of js_bundles.
+type Bundle struct {
+	URL        string
+	BundleHost string
+	StatusCode int
+	Bundler    string
+	BodyHash   string
+	Error      string
+}
+
+// ListBundles returns bundle rows for one host (empty means all).
+func (d *DB) ListBundles(ctx context.Context, bundleHost string, limit int) ([]Bundle, error) {
+	query := `SELECT url, bundle_host, status_code, bundler, body_hash, error
+	          FROM js_bundles`
+	args := []any{}
+	if bundleHost != "" {
+		query += ` WHERE bundle_host = ?`
+		args = append(args, bundleHost)
+	}
+	query += ` ORDER BY url LIMIT ?`
+	args = append(args, limit)
+
+	rows, err := d.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, wrap("list bundles", err)
+	}
+	defer rows.Close()
+
+	var out []Bundle
+	for rows.Next() {
+		var row Bundle
+		if err := rows.Scan(&row.URL, &row.BundleHost, &row.StatusCode,
+			&row.Bundler, &row.BodyHash, &row.Error); err != nil {
+			return nil, wrap("scan bundle", err)
+		}
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
+// UpsertEndpoint records one JS-mined endpoint with its in-scope flag.
+func (d *DB) UpsertEndpoint(ctx context.Context, endpoint, bundleURL string, inScope bool) error {
+	_, err := d.db.ExecContext(ctx,
+		`INSERT INTO js_endpoints (endpoint, bundle_url, in_scope) VALUES (?, ?, ?)
+		 ON CONFLICT (endpoint, bundle_url) DO UPDATE SET in_scope = excluded.in_scope`,
+		endpoint, bundleURL, boolToInt(inScope))
+	return wrap("upsert endpoint", err)
+}
+
+// ListEndpoints returns endpoint rows (query matches a substring).
+func (d *DB) ListEndpoints(ctx context.Context, query string, limit int) ([]Endpoint, error) {
+	sqlQuery := `SELECT endpoint, bundle_url, in_scope FROM js_endpoints`
+	args := []any{}
+	if query != "" {
+		sqlQuery += ` WHERE endpoint LIKE ? ESCAPE '\'`
+		args = append(args, "%"+escapeLike(query)+"%")
+	}
+	sqlQuery += ` ORDER BY endpoint, bundle_url LIMIT ?`
+	args = append(args, limit)
+
+	rows, err := d.db.QueryContext(ctx, sqlQuery, args...)
+	if err != nil {
+		return nil, wrap("list endpoints", err)
+	}
+	defer rows.Close()
+
+	var out []Endpoint
+	for rows.Next() {
+		var row Endpoint
+		var inScope int
+		if err := rows.Scan(&row.Endpoint, &row.BundleURL, &inScope); err != nil {
+			return nil, wrap("scan endpoint", err)
+		}
+		row.InScope = inScope == 1
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
+// Endpoint is one row of js_endpoints.
+type Endpoint struct {
+	Endpoint  string
+	BundleURL string
+	InScope   bool
+}
+
+// UpsertSecret records one truncated secret preview.
+func (d *DB) UpsertSecret(ctx context.Context, label, preview, bundleURL, confidence string) error {
+	_, err := d.db.ExecContext(ctx,
+		`INSERT INTO js_secrets (label, preview, bundle_url, confidence) VALUES (?, ?, ?, ?)
+		 ON CONFLICT (label, preview, bundle_url) DO UPDATE SET confidence = excluded.confidence`,
+		label, preview, bundleURL, confidence)
+	return wrap("upsert secret", err)
+}
+
+// ListSecrets returns secret rows.
+func (d *DB) ListSecrets(ctx context.Context, limit int) ([]Secret, error) {
+	rows, err := d.db.QueryContext(ctx,
+		`SELECT label, preview, bundle_url, confidence FROM js_secrets
+		 ORDER BY label, preview, bundle_url LIMIT ?`, limit)
+	if err != nil {
+		return nil, wrap("list secrets", err)
+	}
+	defer rows.Close()
+
+	var out []Secret
+	for rows.Next() {
+		var row Secret
+		if err := rows.Scan(&row.Label, &row.Preview, &row.BundleURL, &row.Confidence); err != nil {
+			return nil, wrap("scan secret", err)
+		}
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
+// Secret is one row of js_secrets.
+type Secret struct {
+	Label      string
+	Preview    string
+	BundleURL  string
+	Confidence string
+}
+
+// UpsertSourceMap records one source map outcome.
+func (d *DB) UpsertSourceMap(ctx context.Context, sourceMap SourceMap) error {
+	_, err := d.db.ExecContext(ctx,
+		`INSERT INTO js_source_maps (bundle_url, map_url, status_code, source_count, secret_labels, error)
+		 VALUES (?, ?, ?, ?, ?, ?)
+		 ON CONFLICT (bundle_url) DO UPDATE SET
+		   map_url = excluded.map_url,
+		   status_code = excluded.status_code,
+		   source_count = excluded.source_count,
+		   secret_labels = excluded.secret_labels,
+		   error = excluded.error`,
+		sourceMap.BundleURL, sourceMap.MapURL, sourceMap.StatusCode,
+		sourceMap.SourceCount, joinPack(sourceMap.SecretLabels), sourceMap.Error)
+	return wrap("upsert source map", err)
+}
+
+// SourceMap is one row of js_source_maps.
+type SourceMap struct {
+	BundleURL    string
+	MapURL       string
+	StatusCode   int
+	SourceCount  int
+	SecretLabels []string
+	Error        string
+}
+
+// ListSourceMaps returns source map rows.
+func (d *DB) ListSourceMaps(ctx context.Context, limit int) ([]SourceMap, error) {
+	rows, err := d.db.QueryContext(ctx,
+		`SELECT bundle_url, map_url, status_code, source_count, secret_labels, error
+		 FROM js_source_maps ORDER BY bundle_url LIMIT ?`, limit)
+	if err != nil {
+		return nil, wrap("list source maps", err)
+	}
+	defer rows.Close()
+
+	var out []SourceMap
+	for rows.Next() {
+		var row SourceMap
+		var labels string
+		if err := rows.Scan(&row.BundleURL, &row.MapURL, &row.StatusCode,
+			&row.SourceCount, &labels, &row.Error); err != nil {
+			return nil, wrap("scan source map", err)
+		}
+		row.SecretLabels = splitPack(labels)
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
+// UpsertRoute records one framework route.
+func (d *DB) UpsertRoute(ctx context.Context, route, params, bundleURL, framework string) error {
+	_, err := d.db.ExecContext(ctx,
+		`INSERT INTO routes (route, params, bundle_url, framework) VALUES (?, ?, ?, ?)
+		 ON CONFLICT (route, bundle_url) DO UPDATE SET
+		   params = excluded.params, framework = excluded.framework`,
+		route, params, bundleURL, framework)
+	return wrap("upsert route", err)
+}
+
+// ListRoutes returns route rows.
+func (d *DB) ListRoutes(ctx context.Context, limit int) ([]Route, error) {
+	rows, err := d.db.QueryContext(ctx,
+		`SELECT route, params, bundle_url, framework FROM routes
+		 ORDER BY route, bundle_url LIMIT ?`, limit)
+	if err != nil {
+		return nil, wrap("list routes", err)
+	}
+	defer rows.Close()
+
+	var out []Route
+	for rows.Next() {
+		var row Route
+		if err := rows.Scan(&row.Route, &row.Params, &row.BundleURL, &row.Framework); err != nil {
+			return nil, wrap("scan route", err)
+		}
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
+// Route is one row of routes.
+type Route struct {
+	Route     string
+	Params    string
+	BundleURL string
+	Framework string
+}
+
+// UpsertBundleDep records one dependency extracted from a bundle.
+func (d *DB) UpsertBundleDep(ctx context.Context, pkg, pinnedVersion, bundleURL, hostname, provenance string) error {
+	_, err := d.db.ExecContext(ctx,
+		`INSERT INTO bundle_deps (package, pinned_version, bundle_url, hostname, provenance)
+		 VALUES (?, ?, ?, ?, ?)
+		 ON CONFLICT (package, bundle_url) DO UPDATE SET
+		   pinned_version = excluded.pinned_version,
+		   hostname = excluded.hostname,
+		   provenance = excluded.provenance`,
+		pkg, pinnedVersion, bundleURL, hostname, provenance)
+	return wrap("upsert bundle dep", err)
+}
+
+// ListBundleDeps returns dependency rows.
+func (d *DB) ListBundleDeps(ctx context.Context, limit int) ([]BundleDep, error) {
+	rows, err := d.db.QueryContext(ctx,
+		`SELECT package, pinned_version, bundle_url, hostname, provenance
+		 FROM bundle_deps ORDER BY package, bundle_url LIMIT ?`, limit)
+	if err != nil {
+		return nil, wrap("list bundle deps", err)
+	}
+	defer rows.Close()
+
+	var out []BundleDep
+	for rows.Next() {
+		var row BundleDep
+		if err := rows.Scan(&row.Package, &row.PinnedVersion, &row.BundleURL,
+			&row.Hostname, &row.Provenance); err != nil {
+			return nil, wrap("scan bundle dep", err)
+		}
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
+// BundleDep is one row of bundle_deps.
+type BundleDep struct {
+	Package       string
+	PinnedVersion string
+	BundleURL     string
+	Hostname      string
+	Provenance    string
+}
+
+// UpsertForm records one form.
+func (d *DB) UpsertForm(ctx context.Context, pageURL, action, method, enctype string, fields []string) error {
+	_, err := d.db.ExecContext(ctx,
+		`INSERT INTO forms (page_url, action, method, enctype, fields)
+		 VALUES (?, ?, ?, ?, ?)
+		 ON CONFLICT (page_url, action, method) DO UPDATE SET
+		   enctype = excluded.enctype, fields = excluded.fields`,
+		pageURL, action, method, enctype, joinPack(fields))
+	return wrap("upsert form", err)
+}
+
+// ListForms returns form rows (query matches a page_url substring,
+// per the view_target substring contract).
+func (d *DB) ListForms(ctx context.Context, query string, limit int) ([]Form, error) {
+	sqlQuery := `SELECT page_url, action, method, enctype, fields FROM forms`
+	args := []any{}
+	if query != "" {
+		sqlQuery += ` WHERE page_url LIKE ? ESCAPE '\'`
+		args = append(args, "%"+escapeLike(query)+"%")
+	}
+	sqlQuery += ` ORDER BY page_url, action LIMIT ?`
+	args = append(args, limit)
+
+	rows, err := d.db.QueryContext(ctx, sqlQuery, args...)
+	if err != nil {
+		return nil, wrap("list forms", err)
+	}
+	defer rows.Close()
+
+	var out []Form
+	for rows.Next() {
+		var row Form
+		var fields string
+		if err := rows.Scan(&row.PageURL, &row.Action, &row.Method,
+			&row.Enctype, &fields); err != nil {
+			return nil, wrap("scan form", err)
+		}
+		row.Fields = splitPack(fields)
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
+// Form is one row of forms.
+type Form struct {
+	PageURL string
+	Action  string
+	Method  string
+	Enctype string
+	Fields  []string
+}
+
+// UpsertCustomField records one extracted custom field value.
+func (d *DB) UpsertCustomField(ctx context.Context, name, value, part, sourceURL string) error {
+	_, err := d.db.ExecContext(ctx,
+		`INSERT INTO custom_fields (name, value, part, source_url) VALUES (?, ?, ?, ?)
+		 ON CONFLICT (name, value, source_url) DO NOTHING`,
+		name, value, part, sourceURL)
+	return wrap("upsert custom field", err)
+}
+
+// ListCustomFields returns custom field rows.
+func (d *DB) ListCustomFields(ctx context.Context, limit int) ([]CustomField, error) {
+	rows, err := d.db.QueryContext(ctx,
+		`SELECT name, value, part, source_url FROM custom_fields
+		 ORDER BY name, value LIMIT ?`, limit)
+	if err != nil {
+		return nil, wrap("list custom fields", err)
+	}
+	defer rows.Close()
+
+	var out []CustomField
+	for rows.Next() {
+		var row CustomField
+		if err := rows.Scan(&row.Name, &row.Value, &row.Part, &row.SourceURL); err != nil {
+			return nil, wrap("scan custom field", err)
+		}
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
+// CustomField is one row of custom_fields.
+type CustomField struct {
+	Name      string
+	Value     string
+	Part      string
+	SourceURL string
+}
+
+// UpsertTechVersion records one decomposed product/version pair.
+// Repeated evidence for the same key is a no-op, so the table stays
+// bounded on hosts that serve the same page many times.
+func (d *DB) UpsertTechVersion(ctx context.Context, record TechVersion) error {
+	_, err := d.db.ExecContext(ctx,
+		`INSERT INTO tech_versions (product, version, source, source_url) VALUES (?, ?, ?, ?)
+		 ON CONFLICT (product, version, source, source_url) DO NOTHING`,
+		record.Product, record.Version, record.Source, record.SourceURL)
+	return wrap("upsert tech version", err)
+}
+
+// ListTechVersions returns tech_versions rows (query matches a
+// product substring, per the view_target substring contract).
+func (d *DB) ListTechVersions(ctx context.Context, query string, limit int) ([]TechVersion, error) {
+	sqlQuery := `SELECT product, version, source, source_url FROM tech_versions`
+	args := []any{}
+	if query != "" {
+		sqlQuery += ` WHERE product LIKE ? ESCAPE '\'`
+		args = append(args, "%"+escapeLike(query)+"%")
+	}
+	sqlQuery += ` ORDER BY product, version, source LIMIT ?`
+	args = append(args, limit)
+
+	rows, err := d.db.QueryContext(ctx, sqlQuery, args...)
+	if err != nil {
+		return nil, wrap("list tech versions", err)
+	}
+	defer rows.Close()
+
+	var out []TechVersion
+	for rows.Next() {
+		var row TechVersion
+		if err := rows.Scan(&row.Product, &row.Version, &row.Source, &row.SourceURL); err != nil {
+			return nil, wrap("scan tech version", err)
+		}
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
+// TechVersion is one row of tech_versions.
+type TechVersion struct {
+	Product   string
+	Version   string
+	Source    string
+	SourceURL string
+}
+
+// UpsertPulseResult records one pulse classification.
+func (d *DB) UpsertPulseResult(ctx context.Context, result PulseResult, checkedAt time.Time) error {
+	_, err := d.db.ExecContext(ctx,
+		`INSERT INTO pulse_results (url, classification, status_code, title, final_url, checked_at)
+		 VALUES (?, ?, ?, ?, ?, ?)
+		 ON CONFLICT (url) DO UPDATE SET
+		   classification = excluded.classification,
+		   status_code = excluded.status_code,
+		   title = excluded.title,
+		   final_url = excluded.final_url,
+		   checked_at = excluded.checked_at`,
+		result.URL, result.Classification, result.StatusCode, result.Title,
+		result.FinalURL, checkedAt.UTC().Format(time.RFC3339))
+	return wrap("upsert pulse result", err)
+}
+
+// PulseResult is one row of pulse_results.
+type PulseResult struct {
+	URL            string
+	Classification string
+	StatusCode     int
+	Title          string
+	FinalURL       string
+}
+
+// ListPulseResults returns pulse rows (query matches a URL substring,
+// per the view_target substring contract).
+func (d *DB) ListPulseResults(ctx context.Context, query string, limit int) ([]PulseResult, error) {
+	sqlQuery := `SELECT url, classification, status_code, title, final_url, checked_at
+	          FROM pulse_results`
+	args := []any{}
+	if query != "" {
+		sqlQuery += ` WHERE url LIKE ? ESCAPE '\'`
+		args = append(args, "%"+escapeLike(query)+"%")
+	}
+	sqlQuery += ` ORDER BY url LIMIT ?`
+	args = append(args, limit)
+
+	rows, err := d.db.QueryContext(ctx, sqlQuery, args...)
+	if err != nil {
+		return nil, wrap("list pulse results", err)
+	}
+	defer rows.Close()
+
+	var out []PulseResult
+	for rows.Next() {
+		var row PulseResult
+		var checkedAt string
+		if err := rows.Scan(&row.URL, &row.Classification, &row.StatusCode,
+			&row.Title, &row.FinalURL, &checkedAt); err != nil {
+			return nil, wrap("scan pulse result", err)
+		}
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
+func boolToInt(value bool) int {
+	if value {
+		return 1
+	}
+	return 0
+}

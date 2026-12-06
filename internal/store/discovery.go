@@ -1,0 +1,328 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+)
+
+func wrap(what string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("%s: %w", what, err)
+}
+
+// UpsertSubdomain merges one discovered hostname into subdomains.
+// Sources accumulate across calls; callers then set gate fields and
+// resolved IPs separately.
+func (d *DB) UpsertSubdomain(ctx context.Context, hostname string, sources []string, firstSeen time.Time) error {
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return wrap("upsert subdomain", err)
+	}
+	defer tx.Rollback()
+
+	var existing string
+	err = tx.QueryRowContext(ctx,
+		`SELECT sources FROM subdomains WHERE hostname = ?`, hostname).
+		Scan(&existing)
+	switch {
+	case err == nil:
+		merged := dedupeJoin(existing, joinPack(sources))
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE subdomains SET sources = ? WHERE hostname = ?`,
+			merged, hostname); err != nil {
+			return wrap("upsert subdomain", err)
+		}
+	case isNoRows(err):
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO subdomains (hostname, sources, ips, first_seen)
+			 VALUES (?, ?, '', ?)`,
+			hostname, joinPack(sources), firstSeen.UTC().Format(time.RFC3339)); err != nil {
+			return wrap("upsert subdomain", err)
+		}
+	default:
+		return wrap("upsert subdomain", err)
+	}
+	return wrap("upsert subdomain", tx.Commit())
+}
+
+// SetSubdomainGate writes the gate class and deciding signal.
+func (d *DB) SetSubdomainGate(ctx context.Context, hostname, class, signal string) error {
+	_, err := d.db.ExecContext(ctx,
+		`UPDATE subdomains SET gate_class = ?, gate_signal = ? WHERE hostname = ?`,
+		class, signal, hostname)
+	return wrap("set subdomain gate", err)
+}
+
+// SetSubdomainIPs backfills resolved addresses for a hostname.
+func (d *DB) SetSubdomainIPs(ctx context.Context, hostname string, ips []string) error {
+	_, err := d.db.ExecContext(ctx,
+		`UPDATE subdomains SET ips = ? WHERE hostname = ?`,
+		joinPack(ips), hostname)
+	return wrap("set subdomain ips", err)
+}
+
+// MarkSubdomainDormant appends the dormant marker to a hostname's gate
+// signal: a crawl fetch met typed DNS absence, so the host is dead, not
+// broken. Idempotent; never touches the gate class.
+func (d *DB) MarkSubdomainDormant(ctx context.Context, hostname string) error {
+	var signal string
+	err := d.db.QueryRowContext(ctx,
+		`SELECT gate_signal FROM subdomains WHERE hostname = ?`, hostname).Scan(&signal)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return wrap("mark subdomain dormant", err)
+	}
+	if strings.Contains(signal, dormantMarker) {
+		return nil
+	}
+	updated := strings.TrimSpace(signal + " " + dormantMarker)
+	_, err = d.db.ExecContext(ctx,
+		`UPDATE subdomains SET gate_signal = ? WHERE hostname = ?`,
+		updated, hostname)
+	return wrap("mark subdomain dormant", err)
+}
+
+// dormantMarker is appended to gate_signal when DNS absence was
+// observed at crawl time.
+const dormantMarker = "; dormant"
+
+// DormantHostnames lists hostnames carrying the dormant marker.
+func (d *DB) DormantHostnames(ctx context.Context, limit int) (map[string]bool, error) {
+	rows, err := d.db.QueryContext(ctx,
+		`SELECT hostname FROM subdomains WHERE gate_signal LIKE ? LIMIT ?`,
+		"%"+dormantMarker+"%", limit)
+	if err != nil {
+		return nil, wrap("list dormant hostnames", err)
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var hostname string
+		if err := rows.Scan(&hostname); err != nil {
+			return nil, wrap("scan dormant hostname", err)
+		}
+		out[hostname] = true
+	}
+	return out, rows.Err()
+}
+
+// Subdomain is one row of subdomains.
+type Subdomain struct {
+	Hostname   string
+	Sources    []string
+	IPs        []string
+	GateClass  string
+	GateSignal string
+	FirstSeen  string
+}
+
+// ListSubdomains returns rows in hostname order (query matches a
+// hostname or gate-class substring, per the view_target substring
+// contract).
+func (d *DB) ListSubdomains(ctx context.Context, query string, limit int) ([]Subdomain, error) {
+	sqlQuery := `SELECT hostname, sources, ips, gate_class, gate_signal, first_seen
+	          FROM subdomains`
+	args := []any{}
+	if query != "" {
+		sqlQuery += ` WHERE hostname LIKE ? ESCAPE '\' OR gate_class LIKE ? ESCAPE '\'`
+		args = append(args, "%"+escapeLike(query)+"%", "%"+escapeLike(query)+"%")
+	}
+	sqlQuery += ` ORDER BY hostname LIMIT ?`
+	args = append(args, limit)
+
+	rows, err := d.db.QueryContext(ctx, sqlQuery, args...)
+	if err != nil {
+		return nil, wrap("list subdomains", err)
+	}
+	defer rows.Close()
+
+	var out []Subdomain
+	for rows.Next() {
+		var row Subdomain
+		var sources, ips string
+		if err := rows.Scan(&row.Hostname, &sources, &ips,
+			&row.GateClass, &row.GateSignal, &row.FirstSeen); err != nil {
+			return nil, wrap("scan subdomain", err)
+		}
+		row.Sources = splitPack(sources)
+		row.IPs = splitPack(ips)
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
+// CountSubdomains returns the row count, optionally filtered.
+func (d *DB) CountSubdomains(ctx context.Context, gateClass string) (int, error) {
+	query := `SELECT COUNT(*) FROM subdomains`
+	args := []any{}
+	if gateClass != "" {
+		query += ` WHERE gate_class = ?`
+		args = append(args, gateClass)
+	}
+	var count int
+	if err := d.db.QueryRowContext(ctx, query, args...).Scan(&count); err != nil {
+		return 0, wrap("count subdomains", err)
+	}
+	return count, nil
+}
+
+// UnresolvedHostnames lists hostnames whose ips column is empty, for
+// the attribution stage's resolve pass.
+func (d *DB) UnresolvedHostnames(ctx context.Context, limit int) ([]string, error) {
+	rows, err := d.db.QueryContext(ctx,
+		`SELECT hostname FROM subdomains WHERE ips = '' ORDER BY hostname LIMIT ?`,
+		limit)
+	if err != nil {
+		return nil, wrap("unresolved hostnames", err)
+	}
+	defer rows.Close()
+
+	var hostnames []string
+	for rows.Next() {
+		var hostname string
+		if err := rows.Scan(&hostname); err != nil {
+			return nil, wrap("scan hostname", err)
+		}
+		hostnames = append(hostnames, hostname)
+	}
+	return hostnames, rows.Err()
+}
+
+// UpsertURL merges one URL with its sources.
+func (d *DB) UpsertURL(ctx context.Context, url string, sources []string) error {
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return wrap("upsert url", err)
+	}
+	defer tx.Rollback()
+
+	var existing string
+	err = tx.QueryRowContext(ctx,
+		`SELECT sources FROM urls WHERE url = ?`, url).Scan(&existing)
+	switch {
+	case err == nil:
+		merged := dedupeJoin(existing, joinPack(sources))
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE urls SET sources = ? WHERE url = ?`, merged, url); err != nil {
+			return wrap("upsert url", err)
+		}
+	case isNoRows(err):
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO urls (url, sources) VALUES (?, ?)`,
+			url, joinPack(sources)); err != nil {
+			return wrap("upsert url", err)
+		}
+	default:
+		return wrap("upsert url", err)
+	}
+	return wrap("upsert url", tx.Commit())
+}
+
+// ListURLs returns rows in url order.
+func (d *DB) ListURLs(ctx context.Context, limit int) ([]URL, error) {
+	rows, err := d.db.QueryContext(ctx,
+		`SELECT url, sources FROM urls ORDER BY url LIMIT ?`, limit)
+	if err != nil {
+		return nil, wrap("list urls", err)
+	}
+	defer rows.Close()
+
+	var out []URL
+	for rows.Next() {
+		var row URL
+		var sources string
+		if err := rows.Scan(&row.URL, &sources); err != nil {
+			return nil, wrap("scan url", err)
+		}
+		row.Sources = splitPack(sources)
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
+// URL is one row of urls.
+type URL struct {
+	URL     string
+	Sources []string
+}
+
+// CountURLs returns the row count.
+func (d *DB) CountURLs(ctx context.Context) (int, error) {
+	var count int
+	if err := d.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM urls`).Scan(&count); err != nil {
+		return 0, wrap("count urls", err)
+	}
+	return count, nil
+}
+
+// UpsertDNS merges one DNS record.
+func (d *DB) UpsertDNS(ctx context.Context, owner, rtype, value string, ttl int) error {
+	_, err := d.db.ExecContext(ctx,
+		`INSERT INTO dns (owner, rtype, value, ttl) VALUES (?, ?, ?, ?)
+		 ON CONFLICT (owner, rtype, value) DO NOTHING`,
+		owner, rtype, value, ttl)
+	return wrap("upsert dns", err)
+}
+
+// DNSRecord is one row of dns.
+type DNSRecord struct {
+	Owner string
+	RType string
+	Value string
+	TTL   int
+}
+
+// ListDNS returns dns rows filtered by record type (empty means all).
+func (d *DB) ListDNS(ctx context.Context, rtype string, limit int) ([]DNSRecord, error) {
+	query := `SELECT owner, rtype, value, ttl FROM dns`
+	args := []any{}
+	if rtype != "" {
+		query += ` WHERE rtype = ?`
+		args = append(args, rtype)
+	}
+	query += ` ORDER BY owner, rtype, value LIMIT ?`
+	args = append(args, limit)
+
+	rows, err := d.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, wrap("list dns", err)
+	}
+	defer rows.Close()
+
+	var out []DNSRecord
+	for rows.Next() {
+		var row DNSRecord
+		if err := rows.Scan(&row.Owner, &row.RType, &row.Value, &row.TTL); err != nil {
+			return nil, wrap("scan dns", err)
+		}
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
+// isNoRows reports database/sql's no-rows sentinel.
+func isNoRows(err error) bool {
+	return errors.Is(err, sql.ErrNoRows)
+}
+
+// dedupeJoin merges two pipe-packed value sets keeping first occurrence.
+func dedupeJoin(existing, addition string) string {
+	seen := map[string]bool{}
+	var out []string
+	for _, part := range append(splitPack(existing), splitPack(addition)...) {
+		if part == "" || seen[part] {
+			continue
+		}
+		seen[part] = true
+		out = append(out, part)
+	}
+	return joinPack(out)
+}

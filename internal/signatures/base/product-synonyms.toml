@@ -1,0 +1,53 @@
+# Binary-owned base: product synonyms.
+#
+# The sever binary rewrites this file at every startup. Treat anything
+# you write here like a verdict in a rented courtroom: gone by
+# morning, and nobody will apologize. This table says which spellings
+# of a product are the same animal - the tokens stored in
+# tech_versions on one side, NVD's CPE segments on the other - so the
+# CVE pass can tell that "next" and "next.js" point at the same
+# bleeding stack. Entries only add accepted equivalences, never drop
+# matches; spellings normalize on load, so "Next.js" and "next_js"
+# collapse to one key. To add rows that survive, put a *.toml file one
+# level up, in the signatures directory, and declare a
+# [[product_synonym]] table. Same shape as below: product, cpe.
+
+schema_version = 1
+
+[[product_synonym]]
+product = "apache_httpd"
+cpe = ["http_server"]
+
+[[product_synonym]]
+product = "node.js"
+cpe = ["node"]
+
+[[product_synonym]]
+product = "iis"
+cpe = ["internet_information_services"]
+
+[[product_synonym]]
+product = "microsoft iis"
+cpe = ["internet_information_services"]
+
+[[product_synonym]]
+product = "litespeed"
+cpe = ["litespeed_web_server"]
+
+[[product_synonym]]
+product = "powerdns"
+cpe = ["authoritative_server", "recursor"]
+
+# JavaScript ecosystem spellings: the stored token drops the .js
+# suffix, NVD's CPE product segments keep it.
+[[product_synonym]]
+product = "next"
+cpe = ["next.js"]
+
+[[product_synonym]]
+product = "vue"
+cpe = ["vue.js"]
+
+[[product_synonym]]
+product = "d3"
+cpe = ["d3.js"]

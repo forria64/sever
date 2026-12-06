@@ -1,0 +1,339 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"strings"
+)
+
+// schemaVersion is the current store schema version.
+const schemaVersion = 1
+
+const schemaSQL = `
+CREATE TABLE IF NOT EXISTS schema_version (
+	version INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS runs (
+	run_id      INTEGER PRIMARY KEY AUTOINCREMENT,
+	started_at  TEXT NOT NULL,
+	finished_at TEXT,
+	state       TEXT NOT NULL,
+	stage       TEXT NOT NULL,
+	hosts_done  INTEGER NOT NULL DEFAULT 0,
+	hosts_total INTEGER NOT NULL DEFAULT 0,
+	urls_done   INTEGER NOT NULL DEFAULT 0,
+	urls_total  INTEGER NOT NULL DEFAULT 0,
+	pages_done  INTEGER NOT NULL DEFAULT 0,
+	pages_total INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS subdomains (
+	hostname    TEXT PRIMARY KEY,
+	sources     TEXT NOT NULL,
+	ips         TEXT NOT NULL DEFAULT '',
+	gate_class  TEXT NOT NULL DEFAULT '',
+	gate_signal TEXT NOT NULL DEFAULT '',
+	first_seen  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS urls (
+	url     TEXT PRIMARY KEY,
+	sources TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS dns (
+	owner TEXT NOT NULL,
+	rtype TEXT NOT NULL,
+	value TEXT NOT NULL,
+	ttl   INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (owner, rtype, value)
+);
+
+CREATE TABLE IF NOT EXISTS ip_records (
+	ip                  TEXT PRIMARY KEY,
+	ptr                 TEXT NOT NULL DEFAULT '',
+	asn                 INTEGER NOT NULL DEFAULT 0,
+	asn_name            TEXT NOT NULL DEFAULT '',
+	prefix              TEXT NOT NULL DEFAULT '',
+	country             TEXT NOT NULL DEFAULT '',
+	proxied             INTEGER NOT NULL DEFAULT 0,
+	asn_prefixes        TEXT NOT NULL DEFAULT '',
+	reverse_sweep_names TEXT NOT NULL DEFAULT '',
+	queries_spent       INTEGER NOT NULL DEFAULT 0,
+	internetdb_ports    TEXT NOT NULL DEFAULT '',
+	internetdb_cpes     TEXT NOT NULL DEFAULT '',
+	internetdb_tags     TEXT NOT NULL DEFAULT '',
+	hosting             TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS pages (
+	hostname                 TEXT NOT NULL,
+	url                      TEXT PRIMARY KEY,
+	status_code              INTEGER NOT NULL DEFAULT 0,
+	title                    TEXT NOT NULL DEFAULT '',
+	content_type             TEXT NOT NULL DEFAULT '',
+	tech                     TEXT NOT NULL DEFAULT '',
+	body_hash                TEXT NOT NULL DEFAULT '',
+	missing_security_headers TEXT NOT NULL DEFAULT '',
+	cookie_issues            TEXT NOT NULL DEFAULT '',
+	private_range            INTEGER NOT NULL DEFAULT 0,
+	error                    TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_pages_hostname ON pages (hostname);
+
+CREATE TABLE IF NOT EXISTS docs (
+	hostname    TEXT NOT NULL,
+	url         TEXT NOT NULL,
+	doc_type    TEXT NOT NULL,
+	status_code INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (hostname, url)
+);
+
+CREATE TABLE IF NOT EXISTS js_bundles (
+	url         TEXT PRIMARY KEY,
+	bundle_host TEXT NOT NULL,
+	status_code INTEGER NOT NULL DEFAULT 0,
+	bundler     TEXT NOT NULL DEFAULT '',
+	body_hash   TEXT NOT NULL DEFAULT '',
+	error       TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS js_endpoints (
+	endpoint   TEXT NOT NULL,
+	bundle_url TEXT NOT NULL,
+	in_scope   INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (endpoint, bundle_url)
+);
+
+CREATE TABLE IF NOT EXISTS js_secrets (
+	label      TEXT NOT NULL,
+	preview    TEXT NOT NULL,
+	bundle_url TEXT NOT NULL,
+	confidence TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (label, preview, bundle_url)
+);
+
+CREATE TABLE IF NOT EXISTS js_source_maps (
+	bundle_url    TEXT PRIMARY KEY,
+	map_url       TEXT NOT NULL DEFAULT '',
+	status_code   INTEGER NOT NULL DEFAULT 0,
+	source_count  INTEGER NOT NULL DEFAULT 0,
+	secret_labels TEXT NOT NULL DEFAULT '',
+	error         TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS routes (
+	route      TEXT NOT NULL,
+	params     TEXT NOT NULL DEFAULT '',
+	bundle_url TEXT NOT NULL,
+	framework  TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (route, bundle_url)
+);
+
+CREATE TABLE IF NOT EXISTS bundle_deps (
+	package        TEXT NOT NULL,
+	pinned_version TEXT NOT NULL DEFAULT '',
+	bundle_url     TEXT NOT NULL,
+	hostname       TEXT NOT NULL DEFAULT '',
+	provenance     TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (package, bundle_url)
+);
+
+CREATE TABLE IF NOT EXISTS forms (
+	page_url TEXT NOT NULL,
+	action   TEXT NOT NULL DEFAULT '',
+	method   TEXT NOT NULL DEFAULT '',
+	enctype  TEXT NOT NULL DEFAULT '',
+	fields   TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (page_url, action, method)
+);
+
+CREATE TABLE IF NOT EXISTS custom_fields (
+	name       TEXT NOT NULL,
+	value      TEXT NOT NULL,
+	part       TEXT NOT NULL DEFAULT '',
+	source_url TEXT NOT NULL,
+	PRIMARY KEY (name, value, source_url)
+);
+
+CREATE TABLE IF NOT EXISTS tech_versions (
+	product    TEXT NOT NULL,
+	version    TEXT NOT NULL,
+	source     TEXT NOT NULL,
+	source_url TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (product, version, source, source_url)
+);
+
+CREATE TABLE IF NOT EXISTS pulse_results (
+	url            TEXT PRIMARY KEY,
+	classification TEXT NOT NULL,
+	status_code    INTEGER NOT NULL DEFAULT 0,
+	title          TEXT NOT NULL DEFAULT '',
+	final_url      TEXT NOT NULL DEFAULT '',
+	checked_at     TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS takeover (
+	hostname     TEXT PRIMARY KEY,
+	cname_target TEXT NOT NULL DEFAULT '',
+	service      TEXT NOT NULL DEFAULT '',
+	viability    TEXT NOT NULL DEFAULT '',
+	confirmed    INTEGER NOT NULL DEFAULT 0,
+	evidence     TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS ports (
+	ip        TEXT NOT NULL,
+	port      INTEGER NOT NULL,
+	proto     TEXT NOT NULL,
+	state     TEXT NOT NULL,
+	service   TEXT NOT NULL DEFAULT '',
+	product   TEXT NOT NULL DEFAULT '',
+	version   TEXT NOT NULL DEFAULT '',
+	hostnames TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (ip, port, proto)
+);
+
+CREATE TABLE IF NOT EXISTS mail (
+	finding_id INTEGER PRIMARY KEY AUTOINCREMENT,
+	severity   TEXT NOT NULL,
+	detail     TEXT NOT NULL,
+	protocol   TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS mail_records (
+	protocol     TEXT NOT NULL,
+	detail_key   TEXT NOT NULL,
+	detail_value TEXT NOT NULL,
+	PRIMARY KEY (protocol, detail_key, detail_value)
+);
+
+CREATE TABLE IF NOT EXISTS cves (
+	cve_id           TEXT NOT NULL,
+	sources          TEXT NOT NULL,
+	published        TEXT NOT NULL DEFAULT '',
+	cvss             REAL NOT NULL DEFAULT 0,
+	kev              INTEGER NOT NULL DEFAULT 0,
+	epss             REAL NOT NULL DEFAULT 0,
+	npms_score       REAL NOT NULL DEFAULT 0,
+	description      TEXT NOT NULL DEFAULT '',
+	matched_packages TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (cve_id)
+);
+
+CREATE TABLE IF NOT EXISTS cve_memo (
+	product    TEXT NOT NULL,
+	query_key  TEXT NOT NULL,
+	result_json TEXT NOT NULL,
+	fetched_at TEXT NOT NULL,
+	PRIMARY KEY (product, query_key)
+);
+
+CREATE TABLE IF NOT EXISTS log_events (
+	event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+	run_id   INTEGER NOT NULL,
+	ts       TEXT NOT NULL,
+	stage    TEXT NOT NULL,
+	level    TEXT NOT NULL,
+	host     TEXT NOT NULL DEFAULT '',
+	event    TEXT NOT NULL,
+	detail   TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_log_events_run ON log_events (run_id, ts);
+`
+
+// migrate applies the schema idempotently. A database written by a newer
+// schema fails loudly instead of half-working.
+func migrate(ctx context.Context, db *sql.DB) error {
+	if _, err := db.ExecContext(ctx, schemaSQL); err != nil {
+		return fmt.Errorf("applying schema: %w", err)
+	}
+	// Columns added after the first schema release: CREATE TABLE IF
+	// NOT EXISTS cannot add them to pre-existing databases.
+	if err := ensureColumn(ctx, db, "ip_records", "hosting",
+		`ALTER TABLE ip_records ADD COLUMN hosting TEXT NOT NULL DEFAULT ''`); err != nil {
+		return err
+	}
+	if err := ensureColumn(ctx, db, "js_secrets", "confidence",
+		`ALTER TABLE js_secrets ADD COLUMN confidence TEXT NOT NULL DEFAULT ''`); err != nil {
+		return err
+	}
+	if err := ensureColumn(ctx, db, "runs", "pages_done",
+		`ALTER TABLE runs ADD COLUMN pages_done INTEGER NOT NULL DEFAULT 0`); err != nil {
+		return err
+	}
+	if err := ensureColumn(ctx, db, "runs", "pages_total",
+		`ALTER TABLE runs ADD COLUMN pages_total INTEGER NOT NULL DEFAULT 0`); err != nil {
+		return err
+	}
+
+	var current int
+	err := db.QueryRowContext(ctx, `SELECT version FROM schema_version`).Scan(&current)
+	switch {
+	case err == sql.ErrNoRows:
+		if _, err := db.ExecContext(ctx, `INSERT INTO schema_version (version) VALUES (?)`,
+			schemaVersion); err != nil {
+			return fmt.Errorf("stamping schema version: %w", err)
+		}
+	case err != nil:
+		return fmt.Errorf("reading schema version: %w", err)
+	case current > schemaVersion:
+		return fmt.Errorf("database schema version %d is newer than this build's %d",
+			current, schemaVersion)
+	}
+	return nil
+}
+
+// ensureColumn runs the ALTER when the column is missing, silently
+// skipping databases that already carry it.
+func ensureColumn(ctx context.Context, db *sql.DB, table, column, alter string) error {
+	rows, err := db.QueryContext(ctx, fmt.Sprintf(`PRAGMA table_info(%s)`, table))
+	if err != nil {
+		return fmt.Errorf("inspecting %s: %w", table, err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid int
+		var name, colType string
+		var notNull int
+		var defaultValue any
+		var pk int
+		if err := rows.Scan(&cid, &name, &colType, &notNull, &defaultValue, &pk); err != nil {
+			return fmt.Errorf("scanning %s columns: %w", table, err)
+		}
+		if name == column {
+			return nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterating %s columns: %w", table, err)
+	}
+	if _, err := db.ExecContext(ctx, alter); err != nil {
+		return fmt.Errorf("adding %s.%s: %w", table, column, err)
+	}
+	return nil
+}
+
+// joinPack serializes a string slice into the pipe-joined form the
+// TEXT columns use. Values containing a pipe are escaped as \p.
+func joinPack(values []string) string {
+	escaped := make([]string, len(values))
+	for i, value := range values {
+		escaped[i] = strings.ReplaceAll(value, "|", `\p`)
+	}
+	return strings.Join(escaped, "|")
+}
+
+// splitPack reverses joinPack.
+func splitPack(packed string) []string {
+	if packed == "" {
+		return nil
+	}
+	parts := strings.Split(packed, "|")
+	for i, part := range parts {
+		parts[i] = strings.ReplaceAll(part, `\p`, "|")
+	}
+	return parts
+}

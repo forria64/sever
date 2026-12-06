@@ -1,0 +1,65 @@
+schema_version = 1
+
+# Binary-owned base: dynamic CIDR feed definitions.
+#
+# The sever binary rewrites this file at every startup. Do not edit it;
+# the rewrite is absolute and your edits are casualties. To add feeds
+# of your own, put a *.toml file one level up, in the signatures
+# directory, with a [[cidr_source]] table. Same shape as below: name,
+# url, format, filter, refresh_hours, and classification set to proxy.
+# An overlay source with the same name as a base one wins.
+#
+# What lives here: the feed list for dynamic provider CIDR ranges -
+# addresses fetched at run start and cached on disk with last-good
+# degradation. There is a law in this file and you are standing in it:
+# proxy sources are edge-only. Cloudflare, CloudFront, Fastly edge.
+# Never add VPS or general cloud-compute ranges - Hetzner, EC2, GCP
+# compute - because those are customer infrastructure, and a proxy
+# label there suppresses crawling of in-scope hosts. format is "plain"
+# (one CIDR per line) or "aws_json" (ip-ranges.json, filtered by the
+# "service" field value in filter). refresh_hours = 0 fetches every
+# run; anything larger caches for its interval.
+
+[[cidr_source]]
+name = "cloudflare-v4"
+url = "https://www.cloudflare.com/ips-v4"
+format = "plain"
+refresh_hours = 0.0
+classification = "proxy"
+
+[[cidr_source]]
+name = "cloudflare-v6"
+url = "https://www.cloudflare.com/ips-v6"
+format = "plain"
+refresh_hours = 0.0
+classification = "proxy"
+
+[[cidr_source]]
+name = "cloudfront-v4"
+url = "https://ip-ranges.amazonaws.com/ip-ranges.json"
+format = "aws_json"
+filter = "CLOUDFRONT"
+refresh_hours = 24.0
+classification = "proxy"
+
+[[cidr_source]]
+name = "cloudfront-v6"
+url = "https://ip-ranges.amazonaws.com/ip-ranges.json"
+format = "aws_json"
+filter = "CLOUDFRONT"
+refresh_hours = 24.0
+classification = "proxy"
+
+[[cidr_source]]
+name = "fastly-v4"
+url = "https://api.fastly.com/public-ip-list"
+format = "fastly_json"
+refresh_hours = 0.0
+classification = "proxy"
+
+[[cidr_source]]
+name = "fastly-v6"
+url = "https://api.fastly.com/public-ip-list"
+format = "fastly_json"
+refresh_hours = 0.0
+classification = "proxy"

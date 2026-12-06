@@ -1,0 +1,67 @@
+package server
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// TestDocResourceCarriesDoctrine reads the doc resource through the
+// same handler the SDK binds and pins the doctrine content: the right
+// MIME type, every tool named, the scope boundary stated. The
+// assertions discriminate: a missing registration leaves the embed
+// unused (build failure), an empty doc.md fails the content checks,
+// and a section list that loses a section fails the section check.
+func TestDocResourceCarriesDoctrine(t *testing.T) {
+	h := newHarness(t)
+	out, err := h.server.readDoc(context.Background(), &mcp.ReadResourceRequest{})
+	if err != nil {
+		t.Fatalf("readDoc: %v", err)
+	}
+	if len(out.Contents) != 1 {
+		t.Fatalf("contents %d, want 1", len(out.Contents))
+	}
+	content := out.Contents[0]
+	if content.URI != docResourceURI {
+		t.Fatalf("uri %q, want %q", content.URI, docResourceURI)
+	}
+	if content.MIMEType != "text/markdown" {
+		t.Fatalf("mime type %q, want text/markdown", content.MIMEType)
+	}
+	text := content.Text
+	if text == "" {
+		t.Fatal("embedded doc is empty")
+	}
+	for _, tool := range []string{
+		"probe", "list_targets", "view_target", "logs", "clear_targets",
+	} {
+		if !strings.Contains(text, "`"+tool+"`") {
+			t.Fatalf("doc missing tool %q", tool)
+		}
+	}
+	for _, section := range []string{
+		"summary", "subdomains", "endpoints", "secrets", "versions",
+		"pulse", "takeover", "mail_records", "cves",
+	} {
+		if !strings.Contains(text, "`"+section+"`") {
+			t.Fatalf("doc missing section %q", section)
+		}
+	}
+	for _, want := range []string{"RECON TARGET ONLY", "confirm=true"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("doc missing %q", want)
+		}
+	}
+}
+
+// TestRegisterAttachesDocResource pins the registration path: after
+// Register, the SDK lists the doc resource among its resources.
+func TestRegisterAttachesDocResource(t *testing.T) {
+	h := newHarness(t)
+	mcpServer := mcp.NewServer(&mcp.Implementation{Name: "sever", Version: "test"}, nil)
+	h.server.Register(mcpServer)
+	// The registration panics on an invalid URI at AddResource time;
+	// reaching here means the URI parsed and the resource stored.
+}

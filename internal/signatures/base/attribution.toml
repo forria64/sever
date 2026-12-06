@@ -1,0 +1,471 @@
+schema_version = 1
+
+# Binary-owned base: the attribution table.
+#
+# The sever binary rewrites this file at every startup. Write your
+# memoirs elsewhere; this page gets republished nightly. To add rows
+# of your own, put a *.toml file one level up, in the signatures
+# directory, and declare an [[attribution]] table. Same shape as
+# below. If your row shares a name and cname_suffix with one of ours,
+# yours wins - the overlay always outguns the base. That is the deal,
+# and the deal is solid.
+#
+# What lives here: one row per platform or proxy footprint, the map of
+# who actually owns the ground you are walking on. The gate reads
+# cname_suffix, ip_cidrs, and the fingerprint literals to classify a
+# host; takeover confirmation reuses the same fingerprints and the
+# viability grade, which is required whenever fingerprints exist.
+# Proxy entries - the CDN fronting crowd - usually carry ip_cidrs and
+# no fingerprints. Entries flagged nxdomain are the special case: a
+# dangling CNAME target is itself the evidence, no body required.
+# Failure to resolve is a confession in this trade.
+
+[[attribution]]
+name = "GitHub Pages"
+cname_suffix = "github.io"
+fingerprints = ["There isn't a GitHub Pages site here.", "404 Not Found"]
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "Heroku"
+cname_suffix = "herokuapp.com"
+fingerprints = ["No such app"]
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "Azure"
+cname_suffix = "cloudapp.azure.com"
+fingerprints = ["404 Web Site not found."]
+nxdomain = true
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "Azure"
+cname_suffix = "azurewebsites.net"
+fingerprints = ["404 Web Site not found."]
+nxdomain = true
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "Azure"
+cname_suffix = "cloudapp.net"
+fingerprints = ["404 Web Site not found."]
+nxdomain = true
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "Azure"
+cname_suffix = "trafficmanager.net"
+fingerprints = ["404 Not Found", "The resource you are looking for"]
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "AWS S3"
+cname_suffix = "s3.amazonaws.com"
+fingerprints = ["NoSuchBucket", "The specified bucket does not exist"]
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "Bitbucket"
+cname_suffix = "bitbucket.io"
+fingerprints = ["Repository not found"]
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "Fastly"
+cname_suffix = "f.fastly.net"
+fingerprints = ["Fastly error: unknown domain:"]
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "Fastly"
+cname_suffix = "fastly.net"
+fingerprints = ["Fastly error: unknown domain:"]
+classification = "platform"
+viability = "fuzzy"
+
+[[attribution]]
+name = "Shopify"
+cname_suffix = "myshopify.com"
+fingerprints = ["Sorry, this shop is currently unavailable."]
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "Squarespace"
+cname_suffix = "squarespace.com"
+fingerprints = ["Website Expired"]
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "Tumblr"
+cname_suffix = "tumblr.com"
+fingerprints = ["There's nothing here.", "Whatever you were looking for"]
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "Webflow"
+cname_suffix = "webflow.io"
+fingerprints = ["The page you are looking for doesn't exist or has been moved."]
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "Vercel"
+cname_suffix = "vercel.app"
+fingerprints = ["The deployment could not be found", "DEPLOYMENT_NOT_FOUND"]
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "Netlify"
+cname_suffix = "netlify.app"
+fingerprints = ["Not Found"]
+classification = "platform"
+viability = "fuzzy"
+
+[[attribution]]
+name = "Netlify"
+cname_suffix = "netlify.com"
+fingerprints = ["Not Found"]
+classification = "platform"
+viability = "fuzzy"
+
+[[attribution]]
+name = "Pantheon"
+cname_suffix = "pantheonsite.io"
+fingerprints = ["The gods are wise", "404 error unknown site"]
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "Zendesk"
+cname_suffix = "zendesk.com"
+fingerprints = ["Help Center Closed", "This help center no longer exists"]
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "Surge.sh"
+cname_suffix = "surge.sh"
+fingerprints = ["project not found"]
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "UptimeRobot"
+cname_suffix = "uptimerobot.com"
+fingerprints = ["page not found"]
+classification = "platform"
+viability = "fuzzy"
+
+[[attribution]]
+name = "Intercom"
+cname_suffix = "custom.intercom.help"
+fingerprints = ["This page is reserved for artistic dogs."]
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "Readme.io"
+cname_suffix = "readme.io"
+fingerprints = ["Project doesnt exist... yet!"]
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "Ghost"
+cname_suffix = "ghost.io"
+fingerprints = ["The thing you were looking for is no longer here"]
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "Tilda"
+cname_suffix = "tilda.ws"
+fingerprints = ["Please renew your subscription"]
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "WordPress.com"
+cname_suffix = "wordpress.com"
+fingerprints = ["Do you want to register"]
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "TeamWork"
+cname_suffix = "teamwork.com"
+fingerprints = ["Oops - We didn't find your site."]
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "Helpjuice"
+cname_suffix = "helpjuice.com"
+fingerprints = ["We could not find what you're looking for."]
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "HelpScout"
+cname_suffix = "helpscoutdocs.com"
+fingerprints = ["We could not find what you're looking for."]
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "Cargo Collective"
+cname_suffix = "cargocollective.com"
+fingerprints = ["404 Not Found"]
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "Feedpress"
+cname_suffix = "feedpress.me"
+fingerprints = ["The feed has not been found."]
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "Freshdesk"
+cname_suffix = "freshdesk.com"
+fingerprints = ["We couldn't find anything", "Oops"]
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "HatenaBlog"
+cname_suffix = "hatenablog.com"
+fingerprints = ["404 Blog is not found", "On this page you can't find"]
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "Basecamp"
+cname_suffix = "basecamp.com"
+fingerprints = ["No such page", "Couldn't find that trajectory"]
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "Short.io"
+cname_suffix = "short.io"
+fingerprints = ["Link does not exist"]
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "Flashpoint"
+cname_suffix = "flashpoint.io"
+fingerprints = ["Failed to find the requested page"]
+classification = "platform"
+viability = "viable"
+
+# Proxy fronting: static CIDR fallback for the runtime-fetched
+# Cloudflare range list. The ip stage refreshes the live list; these
+# prefixes classify when the live fetch degrades.
+
+# The static Cloudflare CIDR row was removed: proxy ranges come from
+# the [[cidr_source]] feeds below, cached on disk with last-good
+# degradation. Operators who want a pinned backup can re-add an
+# [[attribution]] row with ip_cidrs in an overlay.
+
+[[attribution]]
+name = "aws-elastic-beanstalk"
+cname_suffix = "elasticbeanstalk.com"
+nxdomain = true
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "aws-load-balancer-elb"
+cname_suffix = "elb.amazonaws.com"
+nxdomain = true
+classification = "platform"
+viability = "fuzzy"
+
+[[attribution]]
+name = "agile-crm"
+cname_suffix = "agilecrm.com"
+fingerprints = ["Sorry, this page is no longer available."]
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "airee-ru"
+cname_suffix = "airee.ru"
+fingerprints = ["Ошибка 402. Сервис Айри.рф не оплачен"]
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "anima"
+cname_suffix = "animaapp.io"
+fingerprints = ["The page you were looking for does not exist."]
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "discourse"
+cname_suffix = "trydiscourse.com"
+nxdomain = true
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "gemfury"
+cname_suffix = "furyns.com"
+fingerprints = ["404: This page could not be found."]
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "helprace"
+cname_suffix = "helprace.com"
+classification = "platform"
+viability = "fuzzy"
+
+[[attribution]]
+name = "jetbrains"
+cname_suffix = "youtrack.cloud"
+fingerprints = ["is not a registered InCloud YouTrack"]
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "launchrock"
+cname_suffix = "launchrock.com"
+classification = "platform"
+viability = "fuzzy"
+
+[[attribution]]
+name = "microsoft-azure"
+cname_suffix = "blob.core.windows.net"
+nxdomain = true
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "microsoft-azure"
+cname_suffix = "azure-api.net"
+nxdomain = true
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "microsoft-azure"
+cname_suffix = "azurehdinsight.net"
+nxdomain = true
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "microsoft-azure"
+cname_suffix = "azureedge.net"
+nxdomain = true
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "microsoft-azure"
+cname_suffix = "azurecontainer.io"
+nxdomain = true
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "microsoft-azure"
+cname_suffix = "database.windows.net"
+nxdomain = true
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "microsoft-azure"
+cname_suffix = "azuredatalakestore.net"
+nxdomain = true
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "microsoft-azure"
+cname_suffix = "search.windows.net"
+nxdomain = true
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "microsoft-azure"
+cname_suffix = "azurecr.io"
+nxdomain = true
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "microsoft-azure"
+cname_suffix = "redis.cache.windows.net"
+nxdomain = true
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "microsoft-azure"
+cname_suffix = "servicebus.windows.net"
+nxdomain = true
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "microsoft-azure"
+cname_suffix = "visualstudio.com"
+nxdomain = true
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "ngrok"
+cname_suffix = "ngrok.io"
+classification = "platform"
+viability = "fuzzy"
+
+[[attribution]]
+name = "strikingly"
+cname_suffix = "s.strikinglydns.com"
+fingerprints = ["PAGE NOT FOUND."]
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "surveysparrow"
+cname_suffix = "surveysparrow.com"
+fingerprints = ["Account not found."]
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "uberflip"
+cname_suffix = "read.uberflip.com"
+fingerprints = ["The URL you've accessed does not provide a hub."]
+classification = "platform"
+viability = "viable"
+
+[[attribution]]
+name = "worksites"
+cname_suffix = "worksites.net"
+fingerprints = ["Hello! Sorry, but the website you're looking for doesn't exist."]
+classification = "platform"
+viability = "viable"

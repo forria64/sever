@@ -1,0 +1,75 @@
+package server
+
+import (
+	"context"
+	"log/slog"
+	"os"
+	"testing"
+
+	"github.com/forria/sever/internal/config"
+	"github.com/forria/sever/internal/jobs"
+	"github.com/forria/sever/internal/store"
+)
+
+// noopRunner is a no-op runner for the tool harness: the ops table
+// exercises the tool layer, not the network stages.
+type noopRunner struct{}
+
+func (noopRunner) Run(_ context.Context, _ *store.DB, _ jobs.Domain, _ int64, _ jobs.Progress) error {
+	return nil
+}
+
+// harness wires a full server against a temp store and remembers each
+// op's output for the want-key assertions.
+type harness struct {
+	t         *testing.T
+	manager   *jobs.Manager
+	st        *store.Store
+	cfg       *config.Config
+	server    *Server
+	lastProbe *probeOutput
+	lastList  []targetStatus
+	lastView  map[string]any
+	lastLogs  map[string]any
+	lastClear map[string]any
+}
+
+func newHarness(t *testing.T) *harness {
+	t.Helper()
+	cfg, err := config.LoadDefault()
+	if err != nil {
+		t.Fatalf("default config: %v", err)
+	}
+	st, err := store.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager := jobs.NewManager(st, cfg, slog.New(slog.NewTextHandler(os.Stderr, nil)))
+	return &harness{
+		t:       t,
+		manager: manager,
+		st:      st,
+		cfg:     cfg,
+		server: &Server{
+			Manager: manager,
+			Store:   st,
+			Config:  cfg,
+			Logger:  slog.Default(),
+			Runner:  noopRunner{},
+		},
+	}
+}
+
+// op describes one tool operation: name, inputs, expected shape keys.
+type op struct {
+	Name    string         `json:"name"`
+	Tool    string         `json:"tool"`
+	Domain  string         `json:"domain"`
+	Section string         `json:"section,omitempty"`
+	Query   string         `json:"query,omitempty"`
+	Limit   int            `json:"limit,omitempty"`
+	Level   string         `json:"level,omitempty"`
+	Tail    int            `json:"tail,omitempty"`
+	Confirm bool           `json:"confirm,omitempty"`
+	Want    map[string]any `json:"want"`
+}

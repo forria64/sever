@@ -1,0 +1,209 @@
+package gate
+
+import (
+	"net/netip"
+	"strings"
+	"testing"
+
+	"github.com/forria/sever/internal/config"
+	"github.com/forria/sever/internal/signatures"
+)
+
+func attribution() []signatures.AttributionEntry {
+	cloudflare, _ := netip.ParsePrefix("104.16.0.0/13")
+	return []signatures.AttributionEntry{
+		{
+			Name:           "GitHub Pages",
+			CNAMESuffix:    "github.io",
+			Fingerprints:   []string{"There isn't a GitHub Pages site here."},
+			Classification: signatures.ClassificationPlatform,
+			Viability:      signatures.ViabilityViable,
+		},
+		{
+			Name:           "Cloudflare",
+			IPCIDRs:        []netip.Prefix{cloudflare.Masked()},
+			Classification: signatures.ClassificationProxy,
+		},
+		{
+			Name:           "Azure",
+			CNAMESuffix:    "azurewebsites.net",
+			Fingerprints:   []string{"404 Web Site not found."},
+			NXDomain:       true,
+			Classification: signatures.ClassificationPlatform,
+			Viability:      signatures.ViabilityViable,
+		},
+	}
+}
+
+func classifier() *Classifier {
+	return NewClassifier(attribution())
+}
+
+func decisionOf(t *testing.T, got, want Decision) {
+	t.Helper()
+	if got.Class != want.Class {
+		t.Fatalf("class: got %q want %q (signal %q)", got.Class, want.Class, got.Signal)
+	}
+	if !strings.Contains(got.Signal, want.Signal) {
+		t.Fatalf("signal: got %q want %q", got.Signal, want.Signal)
+	}
+}
+
+func TestClassifyCNAMEPlatform(t *testing.T) {
+	decision := classifier().Classify(Input{
+		Hostname:     "docs.example.com",
+		CNAMETargets: []string{"example.github.io"},
+	})
+	decisionOf(t, decision, Decision{Class: ClassPlatform, Signal: "cname"})
+}
+
+func TestClassifyNXdanglingCNAMEIsUnknown(t *testing.T) {
+	// A dangling platform CNAME (typed NXDOMAIN on the target) is
+	// recorded, never probed, and named for takeover.
+	decision := classifier().Classify(Input{
+		Hostname:      "app.example.com",
+		CNAMETargets:  []string{"dangling.azurewebsites.net"},
+		CNAMENXDomain: true,
+	})
+	decisionOf(t, decision, Decision{Class: ClassUnknown, Signal: "nxdomain"})
+}
+
+func TestClassifyNXFlagWithoutResolveFactKeepsPlatform(t *testing.T) {
+	// Fail-closed: without the resolve fact the suffix match keeps the
+	// entry's ordinary class. No evidence means no behavior change.
+	decision := classifier().Classify(Input{
+		Hostname:     "app.example.com",
+		CNAMETargets: []string{"live.azurewebsites.net"},
+	})
+	decisionOf(t, decision, Decision{Class: ClassPlatform, Signal: "cname"})
+}
+
+func TestClassifyNXdomainFalseEntryIgnoresResolveFact(t *testing.T) {
+	// An entry without the nxdomain flag never reacts to a resolve
+	// failure: GitHub Pages stays platform even when the target
+	// NXDOMAINs (the flag decides, not the resolver outcome).
+	decision := classifier().Classify(Input{
+		Hostname:      "docs.example.com",
+		CNAMETargets:  []string{"example.github.io"},
+		CNAMENXDomain: true,
+	})
+	decisionOf(t, decision, Decision{Class: ClassPlatform, Signal: "cname"})
+}
+
+func TestClassifyIPProxy(t *testing.T) {
+	ip := netip.MustParseAddr("104.16.132.229")
+	decision := classifier().Classify(Input{
+		Hostname: "example.com",
+		IPs:      []netip.Addr{ip},
+	})
+	decisionOf(t, decision, Decision{Class: ClassProxy, Signal: "ip"})
+}
+
+func TestAbsenceEqualsCustomer(t *testing.T) {
+	// Direct A record, no CNAME, ASN lookup failed: still customer,
+	// never unknown. The IP must be globally
+	// routable because the classifier reads RFC 5737 documentation
+	// ranges as private; example.com's published A record is the one
+	// policy-clean public address for a fixture.
+	decision := classifier().Classify(Input{
+		Hostname: "shop.example.com",
+		IPs:      []netip.Addr{netip.MustParseAddr("93.184.216.34")},
+	})
+	decisionOf(t, decision, Decision{Class: ClassCustomer, Signal: "no platform signature"})
+}
+
+// TestWildcardPatternRecordedNeverProbed pins the live-target case: a
+// certificate wildcard pattern harvested from certspotter is recorded
+// with the wildcard signal and never probed, force lists included.
+func TestWildcardPatternRecordedNeverProbed(t *testing.T) {
+	classifier := NewClassifier(attribution())
+	policy := NewPolicy(config.GateConfig{
+		ForceActive: []string{"*.example.com"},
+	})
+	decision := policy.Apply(classifier.Classify(Input{
+		Hostname: "*.example.com",
+		IPs:      []netip.Addr{netip.MustParseAddr("192.0.2.9")},
+	}))
+	if decision.Class != ClassCustomer {
+		t.Fatalf("class: got %q want customer", decision.Class)
+	}
+	if decision.Signal != "wildcard pattern" {
+		t.Fatalf("signal: got %q want wildcard pattern", decision.Signal)
+	}
+	if decision.Action != ActionRecord {
+		t.Fatalf("action: got %q want record", decision.Action)
+	}
+}
+
+func TestPrivateRangeAlwaysPrivate(t *testing.T) {
+	for _, ip := range []string{
+		"10.0.0.5", "192.168.1.1", "127.0.0.1", "169.254.3.1", "100.64.0.9",
+	} {
+		decision := classifier().Classify(Input{
+			Hostname: "internal.example.com",
+			IPs:      []netip.Addr{netip.MustParseAddr(ip)},
+		})
+		if decision.Class != ClassPrivate {
+			t.Fatalf("%s: expected private, got %q (%s)", ip, decision.Class, decision.Signal)
+		}
+	}
+}
+
+func TestPolicyTable(t *testing.T) {
+	policy := NewPolicy(config.GateConfig{PlatformLightTier: true})
+	cases := []struct {
+		class Class
+		want  Action
+	}{
+		{ClassCustomer, ActionFull},
+		{ClassProxy, ActionFull},
+		{ClassPlatform, ActionLight},
+		{ClassUnknown, ActionNothing},
+		{ClassPrivate, ActionRecord},
+	}
+	for _, tc := range cases {
+		got := policy.Apply(Decision{Hostname: "x.example.com", Class: tc.class})
+		if got.Action != tc.want {
+			t.Fatalf("%s: got %q want %q", tc.class, got.Action, tc.want)
+		}
+	}
+}
+
+func TestPolicyLightTierSwitch(t *testing.T) {
+	policy := NewPolicy(config.GateConfig{PlatformLightTier: false})
+	got := policy.Apply(Decision{Hostname: "x.example.com", Class: ClassPlatform})
+	if got.Action != ActionFull {
+		t.Fatalf("light tier off must yield full: %q", got.Action)
+	}
+}
+
+func TestForceListsOverride(t *testing.T) {
+	policy := NewPolicy(config.GateConfig{
+		PlatformLightTier: true,
+		ForceActive:       []string{"platform.example.com"},
+		ForceInactive:     []string{"shop.example.com"},
+	})
+	active := policy.Apply(Decision{Hostname: "platform.example.com", Class: ClassPlatform})
+	if active.Action != ActionFull {
+		t.Fatalf("force_active must promote: %q", active.Action)
+	}
+	inactive := policy.Apply(Decision{Hostname: "shop.example.com", Class: ClassCustomer})
+	if inactive.Action != ActionRecord {
+		t.Fatalf("force_inactive must demote: %q", inactive.Action)
+	}
+	// force lists never override private.
+	private := policy.Apply(Decision{Hostname: "shop.example.com", Class: ClassPrivate})
+	if private.Action != ActionRecord {
+		t.Fatalf("private must stay record-only: %q", private.Action)
+	}
+}
+
+func TestDocumentationRangesArePrivate(t *testing.T) {
+	decision := classifier().Classify(Input{
+		Hostname: "t.example.com",
+		IPs:      []netip.Addr{netip.MustParseAddr("192.0.2.9")},
+	})
+	if decision.Class != ClassPrivate {
+		t.Fatalf("documentation range must be private: %q", decision.Class)
+	}
+}

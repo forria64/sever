@@ -1,0 +1,596 @@
+package scout
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"sync"
+)
+
+// enumUserAgent identifies the scanner to sources that care.
+const enumUserAgent = "sever subdomain enumeration"
+
+// EnumResult carries one source's output.
+type EnumResult struct {
+	Source        string
+	Hostnames     []string
+	IssuanceCount int
+	Error         string
+}
+
+// EnumPull is the merged enum outcome: partial-safe records plus one
+// problem line per failed source, so a rate-limited source stops
+// hiding behind an empty merge.
+type EnumPull struct {
+	Records  []HostnameRecord
+	Problems []string
+}
+
+// HostnameRecord is the merged enum output per hostname.
+type HostnameRecord struct {
+	Hostname      string
+	Sources       []string
+	IssuanceCount int
+}
+
+// IsCertSource reports whether a source speaks issuance counts.
+func IsCertSource(source string) bool {
+	switch source {
+	case "crt.sh", "certspotter", "crtname", "shodanct":
+		return true
+	}
+	return false
+}
+
+// RunEnum fans out the 12 keyless sources concurrently, merges their
+// hostnames scoped strictly to the target suffix, and deduplicates.
+// Per-source failure is isolated into Problems; the merged result is
+// partial-safe. The caller's context bounds every source: the runner
+// applies Config.Scout.EnumTimeoutSeconds around the fan-out.
+func RunEnum(ctx context.Context, httpClient *http.Client, target string, urlCap int) (EnumPull, error) {
+	type fetcher struct {
+		name string
+		run  func(ctx context.Context) ([]string, int, error)
+	}
+
+	fetchers := []fetcher{
+		{"crt.sh", func(ctx context.Context) ([]string, int, error) {
+			return fetchCrtSh(ctx, httpClient, target)
+		}},
+		{"otx", func(ctx context.Context) ([]string, int, error) {
+			return fetchOTX(ctx, httpClient, target)
+		}},
+		{"certspotter", func(ctx context.Context) ([]string, int, error) {
+			return fetchCertSpotter(ctx, httpClient, target)
+		}},
+		{"rapiddns", func(ctx context.Context) ([]string, int, error) {
+			return fetchRapidDNS(ctx, httpClient, target)
+		}},
+		{"anubis", func(ctx context.Context) ([]string, int, error) {
+			return fetchAnubis(ctx, httpClient, target)
+		}},
+		{"subdomaincenter", func(ctx context.Context) ([]string, int, error) {
+			return fetchSubdomainCenter(ctx, httpClient, target)
+		}},
+		{"crtname", func(ctx context.Context) ([]string, int, error) {
+			return fetchCrtName(ctx, httpClient, target)
+		}},
+		{"shodanct", func(ctx context.Context) ([]string, int, error) {
+			return fetchShodanCT(ctx, httpClient, target)
+		}},
+		{"thc", func(ctx context.Context) ([]string, int, error) {
+			return fetchTHC(ctx, httpClient, target)
+		}},
+		{"scanmalware", func(ctx context.Context) ([]string, int, error) {
+			return fetchScanMalware(ctx, httpClient, target)
+		}},
+		{"sitedossier", func(ctx context.Context) ([]string, int, error) {
+			return fetchSiteDossier(ctx, httpClient, target)
+		}},
+		{"hudsonrock", func(ctx context.Context) ([]string, int, error) {
+			return fetchHudsonRock(ctx, httpClient, target)
+		}},
+	}
+
+	results := make([]EnumResult, len(fetchers))
+	var wg sync.WaitGroup
+	for i, f := range fetchers {
+		wg.Add(1)
+		go func(i int, f fetcher) {
+			defer wg.Done()
+			hostnames, count, err := f.run(ctx)
+			result := EnumResult{Source: f.name, Hostnames: hostnames, IssuanceCount: count}
+			if err != nil {
+				result.Error = err.Error()
+			}
+			results[i] = result
+		}(i, f)
+	}
+	wg.Wait()
+
+	pull := EnumPull{Records: mergeEnumResults(results, target, urlCap)}
+	for _, result := range results {
+		if result.Error != "" {
+			pull.Problems = append(pull.Problems, fmt.Sprintf("%s: %s", result.Source, result.Error))
+		}
+	}
+	return pull, nil
+}
+
+// mergeEnumResults scopes every hostname strictly to the target suffix
+// and dedupes sources per hostname.
+func mergeEnumResults(results []EnumResult, target string, urlCap int) []HostnameRecord {
+	target = strings.ToLower(strings.TrimSuffix(target, "."))
+	type entry struct {
+		record   HostnameRecord
+		issuance int
+	}
+	merged := map[string]*entry{}
+	var order []string
+
+	add := func(source, hostname string, issuance int) {
+		hostname = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(hostname), "."))
+		if hostname == "" || !withinTargetScope(hostname, target) {
+			return
+		}
+		if len(merged) >= urlCap {
+			return
+		}
+		entryPtr, exists := merged[hostname]
+		if !exists {
+			entryPtr = &entry{record: HostnameRecord{Hostname: hostname}}
+			merged[hostname] = entryPtr
+			order = append(order, hostname)
+		}
+		entryPtr.record.Sources = appendUnique(entryPtr.record.Sources, source)
+		if issuance > entryPtr.issuance {
+			entryPtr.issuance = issuance
+		}
+	}
+
+	for _, result := range results {
+		for _, hostname := range result.Hostnames {
+			issuance := 0
+			if IsCertSource(result.Source) {
+				issuance = result.IssuanceCount
+			}
+			add(result.Source, hostname, issuance)
+		}
+	}
+
+	out := make([]HostnameRecord, 0, len(order))
+	for _, hostname := range order {
+		entryPtr := merged[hostname]
+		entryPtr.record.IssuanceCount = entryPtr.issuance
+		out = append(out, entryPtr.record)
+	}
+	return out
+}
+
+func appendUnique(values []string, value string) []string {
+	for _, existing := range values {
+		if existing == value {
+			return values
+		}
+	}
+	return append(values, value)
+}
+
+// withinTargetScope reports whether hostname is the target or a
+// subdomain of it.
+func withinTargetScope(hostname, target string) bool {
+	return hostname == target || strings.HasSuffix(hostname, "."+target)
+}
+
+// fetchJSON GETs and decodes a JSON payload.
+func fetchJSON(ctx context.Context, httpClient *http.Client, endpoint string, out any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return fmt.Errorf("building request: %w", err)
+	}
+	req.Header.Set("User-Agent", enumUserAgent)
+	req.Header.Set("Accept", "application/json")
+
+	res, err := httpClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("request: %w", err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusOK {
+		return fmt.Errorf("status %d", res.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(res.Body, 64<<20))
+	if err != nil {
+		return fmt.Errorf("body: %w", err)
+	}
+	if err := json.Unmarshal(body, out); err != nil {
+		return fmt.Errorf("decoding: %w", err)
+	}
+	return nil
+}
+
+// hostnamePattern validates candidate hostnames.
+var hostnamePattern = regexp.MustCompile(
+	`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$`)
+
+// htmlCellPattern scrapes candidates out of HTML table cells.
+var htmlCellPattern = regexp.MustCompile(
+	`>([A-Za-z0-9*_\-]+(?:\.[A-Za-z0-9_\-]+)+)<`)
+
+func validHostname(candidate string) bool {
+	candidate = strings.ToLower(candidate)
+	return candidate != "" &&
+		!strings.HasPrefix(candidate, "*") &&
+		!strings.Contains(candidate, ":") &&
+		hostnamePattern.MatchString(candidate)
+}
+
+func fetchCrtSh(ctx context.Context, httpClient *http.Client, target string) ([]string, int, error) {
+	endpoint := fmt.Sprintf("https://crt.sh/?q=%%.%s&output=json", url.PathEscape(target))
+	var entries []struct {
+		NameValue string `json:"name_value"`
+	}
+	if err := fetchJSON(ctx, httpClient, endpoint, &entries); err != nil {
+		return nil, 0, err
+	}
+	var hostnames []string
+	for _, entry := range entries {
+		for _, name := range strings.Split(entry.NameValue, "\n") {
+			name = strings.TrimSpace(name)
+			if validHostname(name) {
+				hostnames = append(hostnames, name)
+			}
+		}
+	}
+	return hostnames, len(entries), nil
+}
+
+func fetchOTX(ctx context.Context, httpClient *http.Client, target string) ([]string, int, error) {
+	endpoint := fmt.Sprintf("https://otx.alienvault.com/api/v1/indicators/domain/%s/subdomains", url.PathEscape(target))
+	var payload struct {
+		Subdomains []string `json:"subdomains"`
+	}
+	if err := fetchJSON(ctx, httpClient, endpoint, &payload); err != nil {
+		return nil, 0, err
+	}
+	var hostnames []string
+	for _, entry := range payload.Subdomains {
+		if !strings.Contains(entry, ".") {
+			entry = entry + "." + target
+		}
+		if validHostname(entry) {
+			hostnames = append(hostnames, entry)
+		}
+	}
+	return hostnames, 0, nil
+}
+
+func fetchCertSpotter(ctx context.Context, httpClient *http.Client, target string) ([]string, int, error) {
+	endpoint := fmt.Sprintf(
+		"https://api.certspotter.com/v1/issuances?domain=%s&include_subdomains=true&expand=dns_names",
+		url.QueryEscape(target))
+	var entries []struct {
+		DNSNames []string `json:"dns_names"`
+	}
+	if err := fetchJSON(ctx, httpClient, endpoint, &entries); err != nil {
+		return nil, 0, err
+	}
+	var hostnames []string
+	for _, entry := range entries {
+		hostnames = append(hostnames, entry.DNSNames...)
+	}
+	return hostnames, len(entries), nil
+}
+
+func fetchRapidDNS(ctx context.Context, httpClient *http.Client, target string) ([]string, int, error) {
+	endpoint := fmt.Sprintf("https://rapiddns.io/subdomain/%s?full=1", url.PathEscape(target))
+	body, err := fetchBody(ctx, httpClient, endpoint)
+	if err != nil {
+		return nil, 0, err
+	}
+	marker := `<th scope="col " width="8%">#</th>`
+	idx := strings.Index(string(body), marker)
+	if idx < 0 {
+		return nil, 0, nil
+	}
+	var hostnames []string
+	for _, candidate := range htmlCellPattern.FindAllStringSubmatch(string(body)[idx:], -1) {
+		candidate := candidate[1]
+		if strings.HasPrefix(candidate, "*") || !validHostname(candidate) {
+			continue
+		}
+		if net.ParseIP(candidate) != nil {
+			continue
+		}
+		hostnames = append(hostnames, candidate)
+	}
+	return hostnames, 0, nil
+}
+
+func fetchAnubis(ctx context.Context, httpClient *http.Client, target string) ([]string, int, error) {
+	endpoint := fmt.Sprintf("https://anubisdb.com/anubis/subdomains/%s", url.PathEscape(target))
+	var entries []string
+	if err := fetchJSON(ctx, httpClient, endpoint, &entries); err != nil {
+		return nil, 0, err
+	}
+	var hostnames []string
+	for _, entry := range entries {
+		if validHostname(entry) {
+			hostnames = append(hostnames, entry)
+		}
+	}
+	return hostnames, 0, nil
+}
+
+func fetchSubdomainCenter(ctx context.Context, httpClient *http.Client, target string) ([]string, int, error) {
+	endpoint := fmt.Sprintf("https://api.subdomain.center/?domain=%s&engine=cuttlefish", url.QueryEscape(target))
+	var entries []string
+	if err := fetchJSON(ctx, httpClient, endpoint, &entries); err != nil {
+		return nil, 0, err
+	}
+	var hostnames []string
+	for _, entry := range entries {
+		if validHostname(entry) {
+			hostnames = append(hostnames, entry)
+		}
+	}
+	return hostnames, 0, nil
+}
+
+func fetchCrtName(ctx context.Context, httpClient *http.Client, target string) ([]string, int, error) {
+	registrable := strings.TrimPrefix(target, "www.")
+	if strings.Count(registrable, ".") != 1 {
+		return nil, 0, nil
+	}
+	endpoint := fmt.Sprintf("https://crt.name/v1/search?apex=%s", url.QueryEscape(registrable))
+	body, err := fetchBody(ctx, httpClient, endpoint)
+	if err != nil {
+		return nil, 0, err
+	}
+	var hostnames []string
+	for _, line := range strings.Split(string(body), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "*.") {
+			continue
+		}
+		if validHostname(line) {
+			hostnames = append(hostnames, line)
+		}
+	}
+	return hostnames, 0, nil
+}
+
+func fetchShodanCT(ctx context.Context, httpClient *http.Client, target string) ([]string, int, error) {
+	endpoint := fmt.Sprintf("https://ctl.shodan.io/api/v1/domain/%s/hostnames", url.PathEscape(target))
+	var payload struct {
+		Hostnames []string `json:"hostnames"`
+	}
+	if err := fetchJSON(ctx, httpClient, endpoint, &payload); err != nil {
+		return nil, 0, err
+	}
+	var hostnames []string
+	for _, entry := range payload.Hostnames {
+		if validHostname(entry) {
+			hostnames = append(hostnames, entry)
+		}
+	}
+	return hostnames, 0, nil
+}
+
+// thcPageLimit and thcPageSize are the pagination caps (hardcoded law).
+const (
+	thcPageLimit = 10
+	thcPageSize  = 1000
+)
+
+func fetchTHC(ctx context.Context, httpClient *http.Client, target string) ([]string, int, error) {
+	endpoint := "https://ip.thc.org/api/v1/lookup/subdomains"
+	var hostnames []string
+	pageState := ""
+	for page := 0; page < thcPageLimit; page++ {
+		body, err := json.Marshal(map[string]any{
+			"domain":     target,
+			"page_state": pageState,
+			"limit":      thcPageSize,
+		})
+		if err != nil {
+			return nil, 0, err
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(string(body)))
+		if err != nil {
+			return nil, 0, err
+		}
+		req.Header.Set("User-Agent", enumUserAgent)
+		req.Header.Set("Content-Type", "application/json")
+		res, err := httpClient.Do(req)
+		if err != nil {
+			return nil, 0, err
+		}
+		var payload struct {
+			Domains []struct {
+				Domain string `json:"domain"`
+			} `json:"domains"`
+			NextPageState string `json:"next_page_state"`
+		}
+		readErr := func() error {
+			defer func() { _ = res.Body.Close() }()
+			if res.StatusCode != http.StatusOK {
+				return fmt.Errorf("status %d", res.StatusCode)
+			}
+			bodyBytes, err := io.ReadAll(io.LimitReader(res.Body, 32<<20))
+			if err != nil {
+				return fmt.Errorf("body: %w", err)
+			}
+			return json.Unmarshal(bodyBytes, &payload)
+		}()
+		if readErr != nil {
+			return nil, 0, fmt.Errorf("thc response: %w", readErr)
+		}
+		for _, entry := range payload.Domains {
+			if validHostname(entry.Domain) {
+				hostnames = append(hostnames, entry.Domain)
+			}
+		}
+		pageState = payload.NextPageState
+		if pageState == "" || len(payload.Domains) < thcPageSize {
+			break
+		}
+	}
+	return hostnames, 0, nil
+}
+
+func fetchBody(ctx context.Context, httpClient *http.Client, endpoint string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", enumUserAgent)
+	res, err := httpClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("status %d", res.StatusCode)
+	}
+	return io.ReadAll(io.LimitReader(res.Body, 32<<20))
+}
+
+// scanmalwareArchivePageLimit and scanmalwareArchivePageSize are the
+// pagination caps (hardcoded law).
+const (
+	scanmalwareArchivePageLimit = 10
+	scanmalwareArchivePageSize  = 100
+)
+
+func fetchScanMalware(ctx context.Context, httpClient *http.Client, target string) ([]string, int, error) {
+	var hostnames []string
+	var errs []error
+
+	var ctPayload struct {
+		Subdomains []string `json:"subdomains"`
+	}
+	if err := fetchJSON(ctx, httpClient,
+		fmt.Sprintf("https://scanmalware.com/api/v1/ct/dns/%s?subdomain_limit=5000", url.PathEscape(target)),
+		&ctPayload); err != nil {
+		errs = append(errs, err)
+	} else {
+		hostnames = append(hostnames, ctPayload.Subdomains...)
+	}
+
+	var hostsPayload struct {
+		Subdomains []string `json:"subdomains"`
+	}
+	if err := fetchJSON(ctx, httpClient,
+		fmt.Sprintf("https://scanmalware.com/api/v1/hosts/%s?subdomains_only=true", url.PathEscape(target)),
+		&hostsPayload); err != nil {
+		errs = append(errs, err)
+	} else {
+		hostnames = append(hostnames, hostsPayload.Subdomains...)
+	}
+
+	for page := 1; page <= scanmalwareArchivePageLimit; page++ {
+		var payload struct {
+			Results []struct {
+				URL      string `json:"url"`
+				FinalURL string `json:"final_url"`
+			} `json:"results"`
+		}
+		endpoint := fmt.Sprintf(
+			"https://scanmalware.com/api/v1/search/smql?q=domain:*.%s&limit=%d&page=%d",
+			url.QueryEscape(target), scanmalwareArchivePageSize, page)
+		if err := fetchJSON(ctx, httpClient, endpoint, &payload); err != nil {
+			break
+		}
+		for _, row := range payload.Results {
+			for _, value := range []string{row.URL, row.FinalURL} {
+				if parsed, err := url.Parse(value); err == nil {
+					hostnames = append(hostnames, parsed.Hostname())
+				}
+			}
+		}
+		if len(payload.Results) < scanmalwareArchivePageSize {
+			break
+		}
+	}
+
+	var valid []string
+	for _, entry := range hostnames {
+		if validHostname(entry) {
+			valid = append(valid, entry)
+		}
+	}
+	if len(valid) == 0 && len(errs) > 0 {
+		return nil, 0, errors.Join(errs...)
+	}
+	return valid, 0, nil
+}
+
+// siteDossierPageLimit caps the scrape walk (hardcoded law).
+const siteDossierPageLimit = 5
+
+func fetchSiteDossier(ctx context.Context, httpClient *http.Client, target string) ([]string, int, error) {
+	var hostnames []string
+	next := fmt.Sprintf("http://www.sitedossier.com/parentdomain/%s", url.PathEscape(target))
+	for page := 0; page < siteDossierPageLimit && next != ""; page++ {
+		body, err := fetchBody(ctx, httpClient, next)
+		if err != nil {
+			// Partial results from a mid-walk failure are kept.
+			break
+		}
+		for _, candidate := range htmlCellPattern.FindAllStringSubmatch(string(body), -1) {
+			candidate := candidate[1]
+			if strings.HasPrefix(candidate, "*") || !validHostname(candidate) {
+				continue
+			}
+			if net.ParseIP(candidate) != nil {
+				continue
+			}
+			hostnames = append(hostnames, candidate)
+		}
+		nextMatch := regexp.MustCompile(`<a href="([A-Za-z0-9/.]+)"><b>`).
+			FindSubmatch(body)
+		if nextMatch == nil {
+			break
+		}
+		next = "http://www.sitedossier.com" + string(nextMatch[1])
+	}
+	return hostnames, 0, nil
+}
+
+func fetchHudsonRock(ctx context.Context, httpClient *http.Client, target string) ([]string, int, error) {
+	endpoint := fmt.Sprintf(
+		"https://cavalier.hudsonrock.com/api/json/v2/osint-tools/urls-by-domain?domain=%s",
+		url.QueryEscape(target))
+	var payload struct {
+		Data struct {
+			EmployeesURLs []struct {
+				URL string `json:"url"`
+			} `json:"employees_urls"`
+			ClientsURLs []struct {
+				URL string `json:"url"`
+			} `json:"clients_urls"`
+		} `json:"data"`
+	}
+	if err := fetchJSON(ctx, httpClient, endpoint, &payload); err != nil {
+		return nil, 0, err
+	}
+	var hostnames []string
+	for _, groups := range [][]struct {
+		URL string `json:"url"`
+	}{payload.Data.EmployeesURLs, payload.Data.ClientsURLs} {
+		for _, entry := range groups {
+			if parsed, err := url.Parse(entry.URL); err == nil && validHostname(parsed.Hostname()) {
+				hostnames = append(hostnames, parsed.Hostname())
+			}
+		}
+	}
+	return hostnames, 0, nil
+}

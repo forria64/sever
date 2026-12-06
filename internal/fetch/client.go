@@ -1,0 +1,282 @@
+// Package fetch owns the shared HTTP behavior: per-stage clients, the
+// same-host redirect policy, body caps, and content typing. Every
+// outbound GET of the server goes through this package so pacing,
+// redirect handling, and truncation stay uniform.
+package fetch
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"mime"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+)
+
+// sentinel errors the pulse classification and callers rely on.
+var (
+	// ErrSelfRedirect marks a redirect chain that answers itself: the
+	// fingerprint of an unpublished page whose target was deleted.
+	ErrSelfRedirect = errors.New("self-redirect")
+	// ErrCrossHostRedirect is recorded, never followed.
+	ErrCrossHostRedirect = errors.New("cross-host redirect")
+)
+
+// redirectDrainBytes bounds how much of a redirect response body is
+// drained so the connection returns to the pool.
+const redirectDrainBytes = 4 << 10
+
+// Client wraps http.Client with the sever defaults.
+type Client struct {
+	HTTP         *http.Client
+	userAgent    string
+	maxBodyBytes int64
+	timeout      time.Duration
+}
+
+// Config captures what varies between stages.
+type Config struct {
+	UserAgent    string
+	Timeout      time.Duration
+	MaxBodyBytes int64
+	// MaxRedirectHops bounds same-host redirect following.
+	MaxRedirectHops int
+}
+
+// New builds one client. The redirect policy follows redirects within
+// the initial URL's host, records cross-host redirects without
+// following, and surfaces self-redirects as the sentinel error.
+func New(cfg Config) *Client {
+	transport := &http.Transport{
+		MaxIdleConns:        32,
+		MaxIdleConnsPerHost: 8,
+		IdleConnTimeout:     60 * time.Second,
+	}
+	client := &Client{
+		HTTP: &http.Client{
+			Transport: transport,
+			Timeout:   cfg.Timeout,
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				return redirectPolicy(req, via, cfg.MaxRedirectHops)
+			},
+		},
+		userAgent:    cfg.UserAgent,
+		maxBodyBytes: cfg.MaxBodyBytes,
+		timeout:      cfg.Timeout,
+	}
+	return client
+}
+
+// redirectPolicy is the CheckRedirect closure body, extracted for
+// testing.
+func redirectPolicy(req *http.Request, via []*http.Request, maxHops int) error {
+	if len(via) == 0 {
+		return nil
+	}
+	first := via[0].URL.Host
+	current := req.URL.Host
+	if strings.EqualFold(current, first) {
+		if len(via) > maxHops {
+			return fmt.Errorf("%w: exceeded %d hops", ErrSelfRedirect, maxHops)
+		}
+		return nil
+	}
+	// Cross-host redirect: hand back the response that carried the
+	// Location header by stopping the chain without an error, but the
+	// stdlib treats a nil error as "follow". Returning a plain error
+	// drops the response, so the caller distinguishes via Get's result
+	// instead. We signal with the sentinel to make the policy explicit
+	// and testable.
+	return fmt.Errorf("%w: %s -> %s", ErrCrossHostRedirect, first, current)
+}
+
+// Result captures everything the crawl, pulse, and mining layers need.
+type Result struct {
+	URL         string
+	FinalURL    string
+	StatusCode  int
+	ContentType string
+	Body        []byte
+	Error       error
+	// RedirectedTo is set when the last response was a same-host
+	// redirect that the chain stopped on.
+	RedirectedTo string
+}
+
+// Get performs one GET with the body cap. Errors carry the URL and the
+// wrapped policy sentinel so classification can distinguish loop from
+// transport failure.
+func (c *Client) Get(ctx context.Context, rawURL string) (Result, error) {
+	return c.GetWithCap(ctx, rawURL, c.maxBodyBytes)
+}
+
+// GetWithCap performs one GET with an explicit body cap; bundle fetches
+// pass the larger bundle cap.
+func (c *Client) GetWithCap(ctx context.Context, rawURL string, maxBytes int64) (Result, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return Result{URL: rawURL, Error: err}, fmt.Errorf("building request for %s: %w", rawURL, err)
+	}
+	req.Header.Set("User-Agent", c.userAgent)
+	req.Header.Set("Accept", "*/*")
+
+	res, err := c.HTTP.Do(req)
+	if err != nil {
+		policyErr := classifyPolicyError(err)
+		return Result{
+			URL:        rawURL,
+			StatusCode: statusCodeFrom(err),
+			Error:      policyErr,
+		}, fmt.Errorf("fetching %s: %w", rawURL, policyErr)
+	}
+	defer func() { _ = res.Body.Close() }()
+
+	body, readErr := readBody(res.Body, maxBytes)
+	// A truncated body strands the connection: drain a bounded slice
+	// so small overflows return to the keep-alive pool instead of
+	// being discarded.
+	if res.ContentLength > maxBytes {
+		_, _ = io.CopyN(io.Discard, res.Body, redirectDrainBytes)
+	}
+	result := Result{
+		URL:         rawURL,
+		FinalURL:    res.Request.URL.String(),
+		StatusCode:  res.StatusCode,
+		ContentType: res.Header.Get("Content-Type"),
+		Body:        body,
+	}
+	if readErr != nil {
+		result.Error = readErr
+		return result, fmt.Errorf("reading %s: %w", rawURL, readErr)
+	}
+	return result, nil
+}
+
+// GetNoFollow performs one GET with redirects disabled, recording the
+// redirect target instead of following it. Pulse uses this so archived
+// URLs classify redirect without chasing every hop.
+func (c *Client) GetNoFollow(ctx context.Context, rawURL string) (Result, error) {
+	noopClient := &http.Client{
+		Transport: c.HTTP.Transport,
+		Timeout:   c.timeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return Result{URL: rawURL, Error: err}, fmt.Errorf("building request for %s: %w", rawURL, err)
+	}
+	req.Header.Set("User-Agent", c.userAgent)
+	req.Header.Set("Accept", "*/*")
+
+	res, err := noopClient.Do(req)
+	if err != nil {
+		return Result{URL: rawURL, StatusCode: statusCodeFrom(err), Error: err},
+			fmt.Errorf("fetching %s: %w", rawURL, err)
+	}
+	defer func() { _ = res.Body.Close() }()
+
+	if isRedirectStatus(res.StatusCode) {
+		// Drain a bounded slice so the keep-alive connection returns
+		// to the pool instead of being discarded with the body.
+		_, _ = io.CopyN(io.Discard, res.Body, redirectDrainBytes)
+		return Result{
+			URL:          rawURL,
+			StatusCode:   res.StatusCode,
+			ContentType:  res.Header.Get("Content-Type"),
+			RedirectedTo: res.Header.Get("Location"),
+		}, nil
+	}
+
+	body, readErr := readBody(res.Body, c.maxBodyBytes)
+	result := Result{
+		URL:         rawURL,
+		FinalURL:    rawURL,
+		StatusCode:  res.StatusCode,
+		ContentType: res.Header.Get("Content-Type"),
+		Body:        body,
+	}
+	if readErr != nil {
+		result.Error = readErr
+		return result, fmt.Errorf("reading %s: %w", rawURL, readErr)
+	}
+	return result, nil
+}
+
+// classifyPolicyError unwraps the URL errors the stdlib produces for
+// CheckRedirect failures so callers can errors.Is against the
+// sentinels.
+func classifyPolicyError(err error) error {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return urlErr.Err
+	}
+	return err
+}
+
+// statusCodeFrom extracts the HTTP status from a transport error when
+// the stdlib embedded one (redirect failures keep the response status).
+func statusCodeFrom(err error) int {
+	var urlErr *url.Error
+	if !errors.As(err, &urlErr) {
+		return 0
+	}
+	var statusErr interface{ StatusCode() int }
+	if errors.As(urlErr.Err, &statusErr) {
+		return statusErr.StatusCode()
+	}
+	return 0
+}
+
+func isRedirectStatus(status int) bool {
+	switch status {
+	case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther,
+		http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+		return true
+	}
+	return false
+}
+
+// readBody drains the body up to max bytes. Truncation at the cap is
+// silent: callers read the capped body, and no consumer needs a note.
+func readBody(body io.Reader, max int64) ([]byte, error) {
+	if max <= 0 {
+		return nil, errors.New("max body bytes must be positive")
+	}
+	limited := io.LimitReader(body, max)
+	return io.ReadAll(limited)
+}
+
+// IsHTML reports whether a content type value names an HTML flavor.
+func IsHTML(contentType string) bool {
+	mediaType := parseMediaType(contentType)
+	return strings.Contains(mediaType, "text/html") ||
+		strings.Contains(mediaType, "application/xhtml")
+}
+
+// ParseContentType normalizes a Content-Type header to its bare media
+// type (lowercase, parameters stripped), empty when absent.
+func ParseContentType(contentType string) string {
+	return parseMediaType(contentType)
+}
+
+// parseMediaType strips parameters once, tolerating malformed values.
+func parseMediaType(contentType string) string {
+	if contentType == "" {
+		return ""
+	}
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return strings.ToLower(contentType)
+	}
+	return strings.ToLower(mediaType)
+}
+
+// IsRedirectStatus exposes the redirect predicate to the pulse layer.
+func IsRedirectStatus(status int) bool {
+	return isRedirectStatus(status)
+}

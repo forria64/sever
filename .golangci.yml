@@ -1,0 +1,51 @@
+version: "2"
+
+linters:
+  default: none
+  enable:
+    - errcheck
+    - govet
+    - ineffassign
+    - staticcheck
+    - unused
+    - exhaustive
+    - gosec
+    - lll
+
+  settings:
+    lll:
+      line-length: 120
+    exhaustive:
+      default-signifies-exhaustive: true
+    errcheck:
+      # Deferred cleanup calls (Close, Rollback) are excluded; a
+      # failing close on read paths has no meaningful recovery.
+      exclude-functions:
+        - (*database/sql.Tx).Rollback
+        - (*database/sql.Rows).Close
+        - (*database/sql.DB).Close
+        - (*http.Response.Body).Close
+        - (net.Conn).Close
+
+  exclusions:
+    rules:
+      - path: _test\.go
+        linters:
+          - gosec
+      - path: internal/config/paths\.go
+        linters:
+          - gosec
+        text: 'G30[16]'
+      - path: internal/store/store\.go
+        linters:
+          - gosec
+        text: 'G301'
+      # G404: jitter and shuffle are pacing decisions, not security
+      # randomness; crypto/rand would be wrong here.
+      - linters:
+          - gosec
+        text: 'G404'
+
+formatters:
+  enable:
+    - gofmt

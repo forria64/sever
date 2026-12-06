@@ -1,0 +1,2326 @@
+schema_version = 1
+
+# Binary-owned base: asset URL version patterns.
+#
+# The sever binary rewrites this file at every startup. Do not edit it
+# by hand; this region is a bulk corpus with fixed provenance, and
+# hand edits here have the life expectancy of a bribe in a clean
+# courtroom. The whole file one level up is yours, though: a *.toml
+# overlay with an [[asset_pattern]] table beats the generic extractor
+# every time.
+#
+# What lives here: patterns that read product versions off asset URLs -
+# the script and link references every page wears on its sleeve.
+# Capture group one is the version. Curated entries like these win
+# over the generic fallback extractor, which is why the file exists.
+
+[[asset_pattern]]
+name = "a-frame"
+product = "a-frame"
+pattern = '/?([\d.]+)?/aframe(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "aos-1"
+product = "aos"
+pattern = '/typo3conf/ext/udem_vendor/resources/public/aos-([\d\.]+)'
+
+[[asset_pattern]]
+name = "aos-2"
+product = "aos"
+pattern = 'unpkg\.com/aos@([\d\.]+)/dist/aos\.js'
+
+[[asset_pattern]]
+name = "accessible360-1"
+product = "accessible360"
+pattern = '/accessible360/accessible-slick/slick/slick\.min\.js\?v=([\d\.]+)'
+
+[[asset_pattern]]
+name = "accessible360-2"
+product = "accessible360"
+pattern = '/npm/@accessible360/accessible-slick@([\d\.]+)/'
+
+[[asset_pattern]]
+name = "addtoany-share-buttons"
+product = "addtoany-share-buttons"
+pattern = '/wp-content/plugins/add-to-any/addtoany\.min\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "advally"
+product = "advally"
+pattern = 'cdn\.adligature\.com/.+/advally-([\d.]+)\.js'
+
+[[asset_pattern]]
+name = "advanced-custom-fields"
+product = "advanced-custom-fields"
+pattern = '/wp-content/plugins/advanced-custom-fields(?:-pro)?/.+\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "affilae"
+product = "affilae"
+pattern = 'static\.affilae\.com/(?:.+v([\d\.]+)|.+)?\.js'
+
+[[asset_pattern]]
+name = "affirm"
+product = "affirm"
+pattern = '\.affirm\.com/js/v([\d\.]+)/affirm\.js'
+
+[[asset_pattern]]
+name = "age-gate"
+product = "age-gate"
+pattern = 'age-gate(?:\/dist)?(?:\/all)?(?:\/focus)?(?:\.min)?\.js(?:\?v(?:er)?=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "airship"
+product = "airship"
+pattern = 'urbanairship\.\w+/notify/v([\d.]+)'
+
+[[asset_pattern]]
+name = "akismet"
+product = "akismet"
+pattern = '/wp-content/plugins/akismet/.+\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "allyant-1"
+product = "allyant"
+pattern = '/accessible360/accessible-slick/slick/slick\.min\.js\?v=([\d\.]+)'
+
+[[asset_pattern]]
+name = "allyant-2"
+product = "allyant"
+pattern = '/npm/@accessible360/accessible-slick@([\d\.]+)/'
+
+[[asset_pattern]]
+name = "amaze-ui"
+product = "amaze-ui"
+pattern = '(?:((?:\d+\.)+\d+)\/(?:js\/)?)?amazeui(?:\/js\/jquery)?(?:\.widgets)?(?:\.helper)?(?:\.legacy)?(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "amplify-js"
+product = "amplify-js"
+pattern = '(?:((?:\d+\.)+\d+)\/)?amplify(?:-production)?(?:\.core)?(?:\.store)?(?:\.min)?(?:[-\.][\d\w]{0,40})?\.js'
+
+[[asset_pattern]]
+name = "analysys-ark"
+product = "analysys-ark"
+pattern = 'analysysfangzhou_js_sdk\.min\.js\?v=([\d.]+)'
+
+[[asset_pattern]]
+name = "angularjs"
+product = "angular.js"
+pattern = 'angular[.-]([\d.]*\d)[^/]*\.js'
+
+[[asset_pattern]]
+name = "animate-it"
+product = "animate-it"
+pattern = 'animate-it(?:\/assets)?(?:\/js)?(?:\/animo)?(?:\/edsanimate)?(?:\/jquery)?(?:\/viewportchecker)?(?:\.ba-throttle-debounce)?(?:\.min)?(?:\.site)?\.js(?:\?v(?:er)?=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "aniview-video-ad-player"
+product = "aniview-video-ad-player"
+pattern = 'player\.aniview\.com/script/([\d\.]+)/'
+
+[[asset_pattern]]
+name = "anythingslider"
+product = "anythingslider"
+pattern = 'anythingslider(?:\.min)?\.js(?:\?ver=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "apollo13themes-rife"
+product = "apollo13themes-rife"
+pattern = '/wp-content/themes/rife(?:-free)?/(?:.+script\.min\.js(?:\?ver=([\d\.]+)))?'
+
+[[asset_pattern]]
+name = "apple-business-chat"
+product = "apple-business-chat"
+pattern = '/apple_business_chat_commerce/.+/apple_message_button_v([\d\.]+)\.js'
+
+[[asset_pattern]]
+name = "apptus"
+product = "apptus"
+pattern = 'cdn\.esales\.apptus\.com.+(?:apptus-esales-api-([\d.]+))\.min\.js'
+
+[[asset_pattern]]
+name = "astra"
+product = "astra"
+pattern = 'themes/astra\s*\.js(?:\?ver=([0-9.]+))?'
+
+[[asset_pattern]]
+name = "athos-commerce"
+product = "athos-commerce"
+pattern = 'js\.klevu\.\w+/klevu-js-v([\d.]+)'
+
+[[asset_pattern]]
+name = "auberge"
+product = "auberge"
+pattern = '/wp-content/themes/auberge/.+\.js\?ver=([\d\.]+)'
+
+[[asset_pattern]]
+name = "auth0"
+aliases = [
+  { from = "auth0", to = "auth0.js" },
+]
+product = "auth0.js"
+pattern = '/auth0(?:-js)?/([\d.]+)/auth0(?:.min)?\.js'
+
+[[asset_pattern]]
+name = "auth0-lock"
+product = "auth0-lock"
+pattern = '/lock/([\d.]+)/lock(?:.min)?\.js'
+
+[[asset_pattern]]
+name = "autoptimize"
+product = "autoptimize"
+pattern = '/wp-content/plugins/autoptimize/.+\.js(?:\?ao_version=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "avacy"
+product = "avacy"
+pattern = '\.avacy-cdn\.com/v3/web/(\d+\.\d+\.\d+)/'
+
+[[asset_pattern]]
+name = "backstretch"
+product = "backstretch"
+pattern = '(?:((?:\d+\.)+\d+)\/)?(?:jquery\.)?backstretch(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "basin"
+product = "basin"
+pattern = 'js\.usebasin\.com/v([\d\.]+)\.min\.js'
+
+[[asset_pattern]]
+name = "betheme"
+product = "betheme"
+pattern = '/betheme/js/scripts(?:\.min)?\.js\?ver=([\d.]+)'
+
+[[asset_pattern]]
+name = "betterdocs-plugin"
+product = "betterdocs-plugin"
+pattern = '/wp-content/plugins/betterdocs(?:-pro)?/.+\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "beyable"
+product = "beyable"
+pattern = 'msecnd\.net/api/beyablejsv(\d+)'
+
+[[asset_pattern]]
+name = "blocksy"
+product = "blocksy"
+pattern = '/wp-content/themes/blocksy/(?:.+main\.js(?:\?ver=([\d\.]+)))?'
+
+[[asset_pattern]]
+name = "blossom-travel"
+product = "blossom-travel"
+pattern = '/wp-content/themes/blossom-travel(?:-pro)?/.+custom\.min\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "bookly"
+product = "bookly"
+pattern = '/wp-content/plugins/bookly-responsive-appointment-booking-tool/.+\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "bootbox-js"
+product = "bootbox-js"
+pattern = '(?:((?:\d+\.)+\d+)\/)?bootbox(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "bootstrapcdn"
+product = "bootstrapcdn"
+pattern = 'bootstrapcdn\.com\/bootstrap\/((?:\d+\.)+\d+)?(?:\/js\/)?bootstrap(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "brainsins"
+product = "brainsins"
+pattern = 'cloudfront\.net/brainsins(?:_v)?(\d+)\.js'
+
+[[asset_pattern]]
+name = "branch"
+product = "branch"
+pattern = 'app\.link/_r\?sdk=web([\d.]+)'
+
+[[asset_pattern]]
+name = "braze"
+product = "braze"
+pattern = 'js\.appboycdn\.com/web-sdk/([\d.]+)'
+
+[[asset_pattern]]
+name = "buddypress"
+product = "buddypress"
+pattern = '/wp-content/plugins/buddypress/.+\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "buy-me-a-coffee"
+product = "buy-me-a-coffee"
+pattern = 'cdnjs\.buymeacoffee\.com/([\d.]+)'
+
+[[asset_pattern]]
+name = "c3-js"
+product = "c3-js"
+pattern = 'c3(?:\.min)?(?:-[a-za-z0-9]{8})?\.js(?:\?ver=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "cssigniter-olsen-light"
+product = "cssigniter-olsen-light"
+pattern = '/wp-content/themes/olsen-light/.+scripts(?:\.min)?\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "caldera-forms"
+product = "caldera-forms"
+pattern = '/wp-content/plugins/caldera-forms/.+\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "candid-themes-fairy"
+product = "candid-themes-fairy"
+pattern = '/wp-content/themes/fairy(?:-premium)?/.+custom\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "carro"
+product = "carro"
+pattern = '/carro\.min\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "cart-js"
+product = "cart-js"
+pattern = '(?:shopify-cartjs/([\d\.]+)|assets)/rivets-cart\.min\.js'
+
+[[asset_pattern]]
+name = "chargebee"
+product = "chargebee"
+pattern = 'js\.chargebee\.com/v([\d.]+)'
+
+[[asset_pattern]]
+name = "checkout-com"
+product = "checkout-com"
+pattern = 'cdn\.checkout\.com/js/.+js(?:\?ver=)?([\d\.]+)?'
+
+[[asset_pattern]]
+name = "choices"
+product = "choices"
+pattern = 'choices\.js(?:@|/)?([\d\.]+)?.+choices\.min\.js'
+
+[[asset_pattern]]
+name = "chord"
+product = "chord"
+pattern = 'chord\.us/embeddable/client-([\d\.]+)\.min\.js'
+
+[[asset_pattern]]
+name = "chosen"
+product = "chosen"
+pattern = 'chosen(?:\.jquery)?(?:\.min)?\.js(?:\?ver=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "cleave-js"
+product = "cleave-js"
+pattern = 'cleave(?:\.min)?(?:\.\w{0,32})?\.js(?:\?ver=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "clientjs-1"
+product = "clientjs"
+pattern = '/clientjs/([\d.]+)/'
+
+[[asset_pattern]]
+name = "clientjs-2"
+product = "clientjs"
+pattern = '/clientjs@([\d.]+)'
+
+[[asset_pattern]]
+name = "clinked"
+product = "clinked"
+pattern = 'a\.clinked\.com/(\d+\.\d+\.\d+)/standard/js/.+\.js'
+
+[[asset_pattern]]
+name = "clipboard-js"
+product = "clipboard-js"
+pattern = 'clipboard(?:-([\d.]+))?(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "cloudflare-turnstile-for-woocommerce"
+product = "cloudflare-turnstile-for-woocommerce"
+pattern = '/wp-content/plugins/simple-cloudflare-turnstile/js/integrations/woocommerce\.js(?:\?ver=([\d.]+))?'
+
+[[asset_pattern]]
+name = "coffee-script"
+product = "coffee-script"
+pattern = 'coffee-?script(?:-lint)?(?:\.min)?\.js(?:\?ver=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "colormag"
+product = "colormag"
+pattern = 'themes/colormag.*\.js(?:\?ver=([0-9.]+))?'
+
+[[asset_pattern]]
+name = "commerce-js"
+product = "commerce-js"
+pattern = 'cdn\.chec\.io/v(\d+)/commerce\.js'
+
+[[asset_pattern]]
+name = "conditional-fields-for-contact-form-7"
+product = "conditional-fields-for-contact-form-7"
+pattern = 'cf7-conditional-fields(?:\/js)?(?:\/scripts)?(?:\.min)?\.js(?:\?v(?:er)?=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "conekta-1"
+product = "conekta"
+pattern = 'cdn\.conekta\.\w+/js/(?:v([\d.]+)|)'
+
+[[asset_pattern]]
+name = "conekta-2"
+product = "conekta"
+pattern = 'conektaapi/v([\d.]+)'
+
+[[asset_pattern]]
+name = "contact-form-7"
+product = "contact-form-7"
+pattern = '/wp-content/plugins/contact-form-7/.+\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "contentviews"
+product = "contentviews"
+pattern = 'content-views(?:-pro)?(?:-query-and-display-post-page)?(?:\/public)?(?:\/assets)?(?:\/js)?(?:\/cv(?:pro)?)?(?:\.min)?\.js(?:\?v(?:er)?=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "cookie-notice"
+product = "cookie-notice"
+pattern = '/wp-content/plugins/cookie-notice/.+\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "cookieyes"
+product = "cookieyes"
+pattern = '/wp-content/plugins/cookie-law-info/.+\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "cornerstone"
+product = "cornerstone"
+pattern = 'cornerstone(?:\/assets)?(?:\/js)?(?:\/site)?(?:\/cs-classic)?\.?((?:\d+\.)+\d+)?\.js'
+
+[[asset_pattern]]
+name = "crall"
+product = "crall"
+pattern = 'cdn\.crall\.io/w/widgets\.js\?v=([\d.]+)'
+
+[[asset_pattern]]
+name = "crayon-syntax-highlighter"
+product = "crayon-syntax-highlighter"
+pattern = 'crayon-syntax-highlighter(?:\/js)?(?:\/min)?(?:\/crayon)?(?:\.te)?(?:\.min)?\.js(?:\?v(?:er)?=_((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "cryout-creations-bravada"
+product = "cryout-creations-bravada"
+pattern = '/wp-content/themes/bravada(?:-plus)?/.+frontend\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "cryout-creations-fluida"
+product = "cryout-creations-fluida"
+pattern = '/wp-content/themes/fluida(?:-plus)?/.+frontend\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "cryout-creations-mantra"
+product = "cryout-creations-mantra"
+pattern = '/wp-content/themes/mantra(?:-plus)?/.+frontend\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "cryout-creations-parabola"
+product = "cryout-creations-parabola"
+pattern = '/wp-content/themes/parabola/.+frontend\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "custom-twitter-feeds"
+product = "custom-twitter-feeds"
+pattern = 'custom-twitter-feeds(?:\/js)?(?:\/ctf-scripts)?(?:\.min)?\.js(?:\?v(?:er)?=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "darkmode-js"
+product = "darkmode-js"
+pattern = 'darkmode-js@([\d\.]+)/lib/darkmode-js\.min\.js'
+
+[[asset_pattern]]
+name = "dexie-js"
+product = "dexie-js"
+pattern = '(?:((?:\d+\.)+\d+)\/)?dexie(?:\.bitrix)?(?:\.bundle)?(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "divi"
+product = "divi"
+pattern = 'divi/js/custom\.(?:min|unified)\.js\?ver=([\d.]+)'
+
+[[asset_pattern]]
+name = "dojo"
+product = "dojo"
+pattern = '([\d.]+)/dojo/dojo(?:\.xd)?\.js'
+
+[[asset_pattern]]
+name = "doppler-forms"
+product = "doppler-forms"
+pattern = '/wp-content/plugins/doppler-form/.+\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "doppler-for-woocommerce"
+product = "doppler-for-woocommerce"
+pattern = '/wp-content/plugins/doppler-for-woocommerce/.+\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "dotdigital"
+product = "dotdigital"
+pattern = 'js/_dmptv([\d.]+)\.js'
+
+[[asset_pattern]]
+name = "dynamic-conditions"
+product = "dynamic-conditions"
+pattern = 'dynamic-conditions-public\.js(?:\?v(?:er)?=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "dynamics-js"
+product = "dynamics-js"
+pattern = 'dynamics(?:\.min)?\.js(?:\?v(?:er)?=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "edwiser-bridge"
+product = "edwiser-bridge"
+pattern = '/wp-content/plugins/edwiser-bridge(?:-sso|-pro)?/public/assets/js/.+\.js\?ver=(\d+(?:\.\d+)+)'
+
+[[asset_pattern]]
+name = "elementor"
+product = "elementor"
+pattern = '/wp-content/plugins/elementor(?:-pro)?/.+frontend-modules\.min\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "elementor-addon-elements"
+product = "elementor-addon-elements"
+pattern = 'addon-elements-for-elementor-page-builder(?:\/assets)?(?:\/js)?(?:\/lib)?(?:\/animated-main)?(?:\/build)?(?:\/eae)?(?:\/iconhelper)?(?:\/index)?(?:\/magnific)?(?:\/particles)?(?:\/vegas){0,2}(?:\.min)?\.js(?:\?v(?:er)?=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "emailjs"
+product = "emailjs"
+pattern = '([\d\.]+)?(?:/dist)?/email\.min\.js'
+
+[[asset_pattern]]
+name = "embed-any-document"
+product = "embed-any-document"
+pattern = 'embed-any-document(?:\/js)?(?:\/embed-public)?(?:\/pdfobject)?(?:\.min)?\.js(?:\?v(?:er)?=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "embedplus"
+product = "embedplus"
+pattern = '/wp-content/plugins/youtube-embed-plus(?:-pro)?/.+\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "embedpress"
+product = "embedpress"
+pattern = 'embedpress(?:\/assets)?(?:\/js)?(?:\/ads)?(?:\/pdfobject)?(?:\/front)?(?:\/documents-viewer-script)?(?:\/vimeo-player)?(?:\/initplyr)?(?:\/plyr)?(?:\.polyfilled)?(?:\.min)?\.js(?:\?v(?:er)?=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "enquire-js"
+product = "enquire-js"
+pattern = 'enquire(?:\.min)?\.js(?:\?ver=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "envo-shop"
+product = "envo-shop"
+pattern = '/wp-content/themes/envo-shop/.+customscript\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "envo-storefront"
+product = "envo-storefront"
+pattern = '/wp-content/themes/envo-storefront/.+customscript\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "envo-ecommerce"
+product = "envo-ecommerce"
+pattern = '/wp-content/themes/envo-ecommerce/.+customscript\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "exactmetrics"
+product = "exactmetrics"
+pattern = '/wp-content/plugins/google-analytics-dashboard-for-wp/.+\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "extend"
+product = "extend"
+pattern = 'sdk\.helloextend\.com/extend-sdk-client/v([\d.]+)/extend-sdk-client\.min\.js'
+
+[[asset_pattern]]
+name = "face-age-1"
+product = "face-age"
+pattern = 'cdn\.jsdelivr\.net/npm/face-age@([\d.]+)'
+
+[[asset_pattern]]
+name = "face-age-2"
+product = "face-age"
+pattern = 'unpkg\.com/face-age@([\d.]+)'
+
+[[asset_pattern]]
+name = "facebook-pixel"
+product = "facebook-pixel"
+pattern = 'connect\.facebook.\w+/signals/config/\d+\?v=([\d\.]+)'
+
+[[asset_pattern]]
+name = "fancybox"
+product = "fancybox"
+pattern = 'jquery\.fancybox(?:\.pack|\.min)?\.js(?:\?v=([\d.]+))?'
+
+[[asset_pattern]]
+name = "fanplayr"
+product = "fanplayr"
+pattern = 'cdn\.fanplayr\.com/.+/([\d\.]+)'
+
+[[asset_pattern]]
+name = "fillout"
+product = "fillout"
+pattern = 'https://server\.fillout\.com/embed/v(\d)/'
+
+[[asset_pattern]]
+name = "findify"
+product = "findify"
+pattern = '@findify/bundle@([\d.]+)/dist/.+\.js'
+
+[[asset_pattern]]
+name = "fingerprintjs"
+product = "fingerprintjs"
+pattern = 'fingerprint(?:/fp)?(\d)?(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "firebase-1"
+product = "firebase-cloud-messaging"
+pattern = '/(?:([\d.]+)/)?firebase(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "firebase-2"
+product = "firebase-cloud-messaging"
+pattern = '/firebasejs/([\d.]+)/firebase'
+
+[[asset_pattern]]
+name = "fitvids-js"
+product = "fitvids-js"
+pattern = 'fitvids(?:\.min)?\.js(?:\?ver=([\d.]+))?'
+
+[[asset_pattern]]
+name = "flickity"
+product = "flickity"
+pattern = 'flickity(?:/|@)([\d\.]+).+flickity(?:\.pkgd)?(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "flipclock-js"
+product = "flipclock-js"
+pattern = 'flipclock(?:\.min)?\.js(?:\?ver=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "floating-ui"
+product = "floating-ui"
+pattern = 'floating-ui(?:\/core)?(?:\/dom)?(?:\.js)?(?:@?(?:\?v(?:er)?=)?((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "flot-1"
+product = "flot"
+pattern = '(?:((?:\d+\.)+\d+)\/(?:jquery\.)?)?flot(?:\/curvedlines)?(?:\/excanvas)?(?:\/jquery)?(?:\.categories)?(?:\.pack)?(?:\.pie)?(?:\.resize)?(?:\.selection)?(?:\.spline)?(?:\.symbol)?(?:\.time)?(?:\.tooltip)?(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "flot-2"
+product = "flot"
+pattern = '(?:(?:jquery\.)?)?flot(?:\/curvedlines)?(?:\/excanvas)?(?:\/jquery)?(?:\.categories)?(?:\.pack)?(?:\.pie)?(?:\.resize)?(?:\.selection)?(?:\.spline)?(?:\.symbol)?(?:\.time)?(?:\.tooltip)?(?:\.min)?\.js(?:\?v(?:er)?=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "flowbite"
+product = "flowbite"
+pattern = '/flowbite(?:@([\d\.]+)/|\.bundle\.js)'
+
+[[asset_pattern]]
+name = "fluent-forms"
+product = "fluent-forms"
+pattern = '/wp-content/plugins/fluentform/assets/.+\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "flying-pages"
+product = "flying-pages"
+pattern = '/wp-content/plugins/flying-pages/.+\.js(?:\?ver=([\d\.]+))?'
+
+[[asset_pattern]]
+name = "formitable"
+product = "formitable"
+pattern = 'formitable\.js(?:\?ver=([\d.]+))?'
+
+[[asset_pattern]]
+name = "fusion-ads"
+product = "fusion-ads"
+pattern = '[^\/]*//[ac]dn\.fusionads\.net/(?:api/([\d.]+)/)?'
+
+[[asset_pattern]]
+name = "futurio"
+product = "futurio"
+pattern = '/wp-content/themes/futurio/.+customscript\.js(?:\?ver=([\d\.]+))?'
+
+[[asset_pattern]]
+name = "glpi"
+product = "glpi"
+pattern = '//.*glpi.+common\.min\.js\?v=(\d+\.\d+\.\d+)'
+
+[[asset_pattern]]
+name = "gpt-ai-power"
+product = "gpt-ai-power"
+pattern = '/wp-content/plugins/gpt3-ai-content-generator/.+\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "generatepress"
+product = "generatepress"
+pattern = 'themes/generatepress\s*\.js(?:\?ver=([0-9.]+))?'
+
+[[asset_pattern]]
+name = "generatepress-gp-premium"
+product = "generatepress-gp-premium"
+pattern = '/wp-content/plugins/gp-premium/.+\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "genesys-cloud"
+product = "genesys-cloud"
+pattern = 'apps\.mypurecloud\.\w+/widgets/([\d.]+)'
+
+[[asset_pattern]]
+name = "gijgo"
+product = "gijgo"
+pattern = '/gijgo@([\d\.]+)/js/gijgo\.min\.js'
+
+[[asset_pattern]]
+name = "gist-giftship"
+product = "gist-giftship"
+pattern = 'assets/js/giftship\.([\d\.]+)\.js'
+
+[[asset_pattern]]
+name = "givewp"
+product = "givewp"
+pattern = '/wp-content/plugins/give/.+give\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "glide-js"
+product = "glide-js"
+pattern = '/@glidejs/glide(?:@([\d\.]+))?'
+
+[[asset_pattern]]
+name = "glider-js"
+product = "glider-js"
+pattern = '(?:/|@)?([\d\.]{2,})?/glider\.min\.js'
+
+[[asset_pattern]]
+name = "godaddy-go"
+product = "godaddy-go"
+pattern = '/wp-content/themes/go/.+frontend\.min\.js(?:.+ver=([\d\.]+))?'
+
+[[asset_pattern]]
+name = "godaddy-primer"
+product = "godaddy-primer"
+pattern = '/wp-content/themes/primer/.+navigation\.min\.js(?:.+ver=([\d\.]+))?'
+
+[[asset_pattern]]
+name = "google-analytics-for-woocommerce"
+product = "google-analytics-for-woocommerce"
+pattern = '/wp-content/plugins/woocommerce-google-analytics-integration/.+\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "google-tag-manager-for-wordpress"
+product = "google-tag-manager-for-wordpress"
+pattern = '/wp-content/plugins/duracelltomi-google-tag-manager/.+\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "govalo"
+product = "govalo"
+pattern = 'cdn\.shopify\.com/extensions/.+/([\d\.]+)/assets/govalo\.min\.js'
+
+[[asset_pattern]]
+name = "graphene"
+product = "graphene"
+pattern = '/wp-content/themes/graphene(?:-plus)?/.+graphene\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "gravity-forms"
+product = "gravity-forms"
+pattern = '/wp-content/plugins/gravityforms/js/[^/]+\.js\?ver=([\d.]+)'
+
+[[asset_pattern]]
+name = "growingio"
+product = "growingio"
+pattern = 'assets\.growingio\.com/([\d.]+)/gio\.js'
+
+[[asset_pattern]]
+name = "ht-mega"
+product = "ht-mega"
+pattern = 'ht-mega-for-elementor(?:\/admin)?\/assets\/js(?:\/admin)?(?:\/(?:htb)?bootstrap)?(?:\/jquery)?(?:\/popper)?(?:\/slick)?(?:\/waypoints)?(?:\.counterup)?(?:\/htmega-widgets-active)?(?:\.min)?\.js(?:\?v(?:er)?=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "html5-media"
+product = "html5-media"
+pattern = '(?:((?:\d+\.)+\d+)\/)?html5media(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "hackle"
+product = "hackle"
+pattern = '@hackler/javascript-sdk@([\d.]+)(?:/|[?#]|$)'
+
+[[asset_pattern]]
+name = "handlebars"
+aliases = [
+  { from = "handlebars", to = "handlebars.js" },
+]
+product = "handlebars.js"
+pattern = 'handlebars(?:\.runtime)?(?:-v([\d.]+?))?(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "handsontable"
+product = "handsontable"
+pattern = '(?:((?:\d+\.)+\d+)\/)?(?:jquery\.)?handsontable(?:\.full)?(?:\.min)?(?:\.[\w]+)?\.js'
+
+[[asset_pattern]]
+name = "hansel"
+product = "hansel"
+pattern = '\.hansel\.io/web/([\d\.]+)/'
+
+[[asset_pattern]]
+name = "headroom-js"
+product = "headroom-js"
+pattern = 'headroom(?:\.min)?\.js(?:\?ver=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "hestia"
+product = "hestia"
+pattern = 'themes/hestia.*\.js(?:\?ver=([0-9.]+))?'
+
+[[asset_pattern]]
+name = "highlight-js"
+product = "highlight-js"
+pattern = '/(?:([\d.])+/)?highlight(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "highstock"
+product = "highstock"
+pattern = 'highstock[.-]?([\d\.]*\d).*\.js'
+
+[[asset_pattern]]
+name = "hogan-js-1"
+product = "hogan-js"
+pattern = '([\d.]+)/hogan(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "hogan-js-2"
+product = "hogan-js"
+pattern = 'hogan-[.-]([\d.]*\d)[^/]*\.js'
+
+[[asset_pattern]]
+name = "howler-js-1"
+product = "howler-js"
+pattern = 'howler/([\d.]+)/howler(?:\.core)?\.min\.js'
+
+[[asset_pattern]]
+name = "howler-js-2"
+product = "howler-js"
+pattern = 'howler@([\d.]+)/dist/howler\.min\.js'
+
+[[asset_pattern]]
+name = "htmx"
+product = "htmx"
+pattern = '/htmx\.org@([\d\.]+)'
+
+[[asset_pattern]]
+name = "hurrytimer"
+product = "hurrytimer"
+pattern = 'hurrytimer(?:\/assets)?(?:\/js)?(?:\/cookie)?(?:\/jquery)?(?:\.countdown)?(?:\.min)?\.js(?:\?v(?:er)?=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "iamport"
+product = "iamport"
+pattern = 'cdn\.iamport\.kr/js/iamport\.payment-([\d\.]+)\.js'
+
+[[asset_pattern]]
+name = "icegram"
+product = "icegram"
+pattern = '/wp-content/plugins/icegram/.*main\.min\.js\?ver=([\d\.]+)'
+
+[[asset_pattern]]
+name = "ideasoft"
+product = "ideasoft"
+pattern = '\.myideasoft\.com/([\d.]+)'
+
+[[asset_pattern]]
+name = "infinite-scroll"
+product = "infinite-scroll"
+pattern = 'infinite-?scroll(?:\.pkgd)?(?:\.min)?\.js(?:\?v(?:er)?=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "instagram-feed-for-wordpress"
+product = "instagram-feed-for-wordpress"
+pattern = 'instagram-feed(?:\/js)?(?:\/sbi-scripts)?(?:\.min)?\.js(?:\?v(?:er)?=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "intersection-observer"
+product = "intersection-observer"
+pattern = 'cdn\.jsdelivr\.net/npm/intersection-observer@([\d\.]+)'
+
+[[asset_pattern]]
+name = "ivory-search"
+product = "ivory-search"
+pattern = '/wp-content/plugins/add-search-to-menu/.+\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "jilt-plugin"
+product = "jilt-plugin"
+pattern = '\.jilt\.com/.+/jilt\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "jsrender"
+product = "jsrender"
+pattern = '([\d\.]+)?/jsrender(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "jsviews"
+product = "jsviews"
+pattern = '([\d\.]+)?/jsviews(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "kadence-wp-blocks"
+product = "kadence-wp-blocks"
+pattern = '/wp-content/plugins/kadence-blocks/dist/.+/kb-form-block\.min\.js(?:\?ver=([\d\.]+))?'
+
+[[asset_pattern]]
+name = "kadence-wp-kadence"
+product = "kadence-wp-kadence"
+pattern = '/wp-content/themes/kadence/.+navigation\.min\.js(?:\?ver=([\d\.]+))?'
+
+[[asset_pattern]]
+name = "kadence-wp-virtue"
+product = "kadence-wp-virtue"
+pattern = '/wp-content/themes/virtue/.+main-min\.js(?:\?ver=([\d\.]+))?'
+
+[[asset_pattern]]
+name = "kapture-crm"
+product = "kapture-crm"
+pattern = '\.kapturecrm\.com/.+\?ver=([\d\.]+)'
+
+[[asset_pattern]]
+name = "kineticjs"
+product = "kineticjs"
+pattern = 'kinetic(?:-v?([\d.]+))?(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "klevu"
+product = "klevu"
+pattern = 'js\.klevu\.\w+/klevu-js-v([\d.]+)'
+
+[[asset_pattern]]
+name = "klickly"
+product = "klickly"
+pattern = 'analytics\.klickly\.com/pixel\.js\?v=([\d\.]+)'
+
+[[asset_pattern]]
+name = "koken"
+product = "koken"
+pattern = 'koken(?:\.js\?([\d.]+)|/storage)'
+
+[[asset_pattern]]
+name = "landingpress"
+product = "landingpress"
+pattern = '/wp-content/themes/landingpress-wp/.+script\.min\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "laterpay"
+product = "laterpay"
+pattern = 'https?://connectormwi\.laterpay\.net/([0-9.]+)[a-za-z-]*/live/[\w-]+\.js'
+
+[[asset_pattern]]
+name = "leanplum"
+product = "leanplum"
+pattern = 'npm/leanplum-sdk\@([\d.]+)'
+
+[[asset_pattern]]
+name = "learnworlds"
+product = "learnworlds"
+pattern = 'cdn\.mycourse\.app/v([\d\.]+)/'
+
+[[asset_pattern]]
+name = "lifterlms"
+product = "lifterlms"
+pattern = '/plugins/lifterlms/assets/js/llms\.min\.js\?ver=([\d\.]+)'
+
+[[asset_pattern]]
+name = "lightning"
+product = "lightning"
+pattern = '/wp-content/themes/lightning(?:-pro)?/.+lightning\.min\.js(?:.+ver=([\d\.]+))?'
+
+[[asset_pattern]]
+name = "linkmink"
+product = "linkmink"
+pattern = 'cdn\.linkmink\.com/lm-js/([\d\.]+)/'
+
+[[asset_pattern]]
+name = "linkedin-sign-in"
+product = "linkedin-sign-in"
+pattern = 'platform\.linkedin\.com/(?:.*)?in\.js(?:\?version)?([\d.]+)?'
+
+[[asset_pattern]]
+name = "list-js"
+product = "list-js"
+pattern = '@([\d.]+)/(?:/dist)?list\.(?:min\.)?js'
+
+[[asset_pattern]]
+name = "liveedit"
+product = "liveedit"
+pattern = '/js/([\d\.]+)/liveedit\.base\.min\.js'
+
+[[asset_pattern]]
+name = "mdbootstrap"
+product = "mdbootstrap"
+pattern = '(?:/mdbootstrap/([\d\.]+)/)?js/mdb\.min\.js'
+
+[[asset_pattern]]
+name = "mice-operations"
+product = "mice-operations"
+pattern = 'app\.miceoperations\.com/widget/widget\.js\?ver=([\d\.]+)'
+
+[[asset_pattern]]
+name = "mntn"
+product = "mntn"
+pattern = '\.steelhousemedia\.com/(?:spx\?dxver=([\d.]+))?'
+
+[[asset_pattern]]
+name = "maglr"
+product = "maglr"
+pattern = 'system\.maglr\.com/[^?]+\?v=([\d.]+)'
+
+[[asset_pattern]]
+name = "magnific-popup"
+product = "magnific-popup"
+pattern = 'magnific-popup(?:\.min)?\.js(?:\?v(?:er)?=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "mailchimp-for-woocommerce"
+product = "mailchimp-for-woocommerce"
+pattern = '/wp-content/plugins/mailchimp-for-woocommerce/.+\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "mailchimp-for-wordpress"
+product = "mailchimp-for-wordpress"
+pattern = '/wp-content/plugins/mailchimp-for-wp/.+\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "mailoptin"
+product = "mailoptin"
+pattern = 'mailoptin(?:\.min)?\.js(?:\?v(?:er)?=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "mailcheck"
+product = "mailcheck"
+pattern = 'mailcheck(?:\.min)?\.js(?:\?v(?:er)?=(\d+\.\d+\.\d+))?'
+
+[[asset_pattern]]
+name = "mailerlite-plugin"
+product = "mailerlite-plugin"
+pattern = '/wp-content/plugins/woo-mailerlite/.+\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "mangeznotez"
+product = "mangeznotez"
+pattern = '\w+.mangeznotez\.\w+(?:.*\?ver=([\d.]+))?'
+
+[[asset_pattern]]
+name = "maplibre-gl-js"
+product = "maplibre-gl-js"
+pattern = 'maplibre-gl@([\d\.]+)/dist/maplibre-gl\.js'
+
+[[asset_pattern]]
+name = "mapbox-js"
+product = "mapbox-js"
+pattern = 'api\.mapbox\.com/mapbox\.js/v([\d\.]+)/'
+
+[[asset_pattern]]
+name = "marketo"
+product = "marketo"
+pattern = 'munchkin\.marketo\.\w+/(?:([\d.]+)/)?munchkin\.js'
+
+[[asset_pattern]]
+name = "marketo-forms-1"
+product = "marketo-forms"
+pattern = 'marketo\.\w+/js/forms(?:[\d.]+)/js/forms([\d.]+)\.min\.js'
+
+[[asset_pattern]]
+name = "marketo-forms-2"
+product = "marketo-forms"
+pattern = 'v([\d.]+)/js/marketo-alt-form\.min\.js'
+
+[[asset_pattern]]
+name = "material-design-lite"
+product = "material-design-lite"
+pattern = '(?:/([\d.]+))?/material(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "materialize-css"
+product = "materialize-css"
+pattern = '([\d\.]+)/.*/materialize\.min\.js'
+
+[[asset_pattern]]
+name = "mathjax"
+product = "mathjax"
+pattern = '([\d.]+)?/mathjax\.js'
+
+[[asset_pattern]]
+name = "matter-js"
+product = "matter-js"
+pattern = 'matter(?:-wrap)?(?:\/demo\/js\/lib(?:\/matter-tools\/jquery)?(?:\/decomp)?)?(?:\/?-?((?:\d+\.)+\d+))?(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "max-mega-menu"
+product = "max-mega-menu"
+pattern = '(?:max)?megamenu(?:-pro)?(?:\/assets)?(?:\/public)?\.js(?:\?v(?:er)?=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "maxmind"
+product = "maxmind"
+pattern = 'geoip-js\.com/.+/v([\d\.]+)/'
+
+[[asset_pattern]]
+name = "mesmerize-companion"
+product = "mesmerize-companion"
+pattern = 'mesmerize-companion\/theme-data\/mesmerize\/assets\/js\/companion(?:\.bundle)?(?:\.min)?\.js(?:\?v(?:er)?=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "metro-creativex"
+product = "metro-creativex"
+pattern = '/wp-content/themes/metro-creativex/js/.*\.js\?ver=([\d\.]+)'
+
+[[asset_pattern]]
+name = "metronet-profile-picture"
+product = "metronet-profile-picture"
+pattern = 'metronet-profile-picture(?:\/js)?(?:\/mpp-frontend)?(?:\.min)?\.js(?:\?v(?:er)?=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "microsoft-clarity"
+product = "microsoft-clarity"
+pattern = 'www\.clarity\.ms/.+/([\d.]+)/clarity\.js'
+
+[[asset_pattern]]
+name = "miniorange-login"
+product = "miniorange-login"
+pattern = 'miniorange-login-openid\/includes\/js(?:\/mo_openid_jquery)?(?:\/mo-openid-social_login)?(?:\/social_login)?(?:\/jquery)?(?:\.cookie)?(?:\.min)?\.js(?:\?v(?:er)?=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "mithril-1"
+product = "mithril"
+pattern = '(?:((?:\d+\.)+\d+)\/)?mithril(?:[\.-]min)?\.js'
+
+[[asset_pattern]]
+name = "mithril-2"
+product = "mithril"
+pattern = 'mithril(?:[\.-]min)?\.js(?:\?v(?:er)?=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "mixpanel"
+product = "mixpanel"
+pattern = 'cdn\.mxpnl\.com/libs/mixpanel\-([0-9.]+)\.min\.js'
+
+[[asset_pattern]]
+name = "mobx"
+product = "mobx"
+pattern = '(?:/([\d\.]+))?/mobx(?:\.[a-z]+){0,2}\.js(?:$|\?)'
+
+[[asset_pattern]]
+name = "monsterinsights"
+product = "monsterinsights"
+pattern = '/wp-content/plugins/google-analytics-for-wordpress/.+\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "morphext"
+product = "morphext"
+pattern = 'morphext(?:\.min)?\.js(?:\?ver=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "morris-js"
+product = "morris-js"
+pattern = 'morris(?:\/(?:area|bar|donut|grid|hover|line))?(?:\.min)?\.js(?:\?ver=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "moxie"
+product = "moxie"
+pattern = 'moxie(?:\.min)?\.js(?:\?ver=([\d.]+))?'
+
+[[asset_pattern]]
+name = "mysterythemes-news-portal"
+product = "mysterythemes-news-portal"
+pattern = '/wp-content/themes/news-portal(?:-pro)?/.+np-custom-scripts\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "nagich"
+product = "nagich"
+pattern = '\.nagich\.co(?:m|\.il)/core/([\d.]+)/accessibility\.js'
+
+[[asset_pattern]]
+name = "naver-maps"
+product = "naver-maps"
+pattern = 'openapi\.map\.naver\.com/openapi/v([\d\.]+)'
+
+[[asset_pattern]]
+name = "neve"
+product = "neve"
+pattern = 'themes/neve\s*\.js(?:\?ver=([0-9.]+))?'
+
+[[asset_pattern]]
+name = "ninja-forms"
+product = "ninja-forms"
+pattern = '/wp-content/plugins/ninja-forms/.+\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "obsidian-incentivize"
+product = "obsidian-incentivize"
+pattern = 'cdn\.shopify\.com/extensions/.+/([\.\d]{3,})/assets/upsell\.min\.js'
+
+[[asset_pattern]]
+name = "oceanwp"
+product = "oceanwp"
+pattern = 'themes/oceanwp\s*\.js(?:\?ver=([0-9.]+))?'
+
+[[asset_pattern]]
+name = "okta"
+product = "okta"
+pattern = 'oktacdn\.com/.+/([\d.]+)/'
+
+[[asset_pattern]]
+name = "opinionlab"
+product = "opinionlab"
+pattern = '\.foresee\.com/code/([\d.]+)-oo/oo_engine\.min\.js'
+
+[[asset_pattern]]
+name = "optimove"
+product = "optimove"
+pattern = '\.optimove\.net/.+v([\d\.]+)\.js'
+
+[[asset_pattern]]
+name = "optinmonster-plugin"
+product = "optinmonster-plugin"
+pattern = '/wp-content/plugins/optinmonster/.+\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "orbit-slider"
+product = "orbit-slider"
+pattern = 'orbit(?:\.min)?([\d.]{2,}[\d])?\.js'
+
+[[asset_pattern]]
+name = "orocommerce"
+product = "orocommerce"
+pattern = 'oro\.min\.js\?version=([\d.]+)'
+
+[[asset_pattern]]
+name = "osano-1"
+product = "osano"
+pattern = 'ajax/libs/cookieconsent2?/([\d\.]+)/cookieconsent.min.js'
+
+[[asset_pattern]]
+name = "osano-2"
+product = "osano"
+pattern = 'npm/cookieconsent@(\d)/build/cookieconsent.min.js'
+
+[[asset_pattern]]
+name = "outtheboxthemes-panoramic"
+product = "outtheboxthemes-panoramic"
+pattern = '/wp-content/themes/panoramic/.+custom\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "pdf-embedder"
+product = "pdf-embedder"
+pattern = '/plugins/pdf-embedder/assets/js/pdfemb\.min\.js\?ver=(\d+\.\d+(?:\.\d+)*)'
+
+[[asset_pattern]]
+name = "packery"
+product = "packery"
+pattern = 'packery(?:\.pkgd)?(?:\.min)?\.js(?:\?v(?:er)?=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "page-builder-framework"
+product = "page-builder-framework"
+pattern = '/wp-content/themes/page-builder-framework/.+site-min\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "pagelayer"
+product = "pagelayer"
+pattern = 'pagelayer(?:-frontend)?(?:\/js)?(?:\/combined)?(?:\.min)?\.js(?:\?v(?:er)?=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "pannellum"
+product = "pannellum"
+pattern = '(?:((?:\d+\.)+\d+)\/(?:build\/)?)?pannellum(?:-plugin)?\.js'
+
+[[asset_pattern]]
+name = "paper-js"
+product = "paper-js"
+pattern = '(?:((?:\d+\.)+\d+)\/)?paper(?:-full)?(?:-core)?(?:\.min)?(?:-[\d\w]{0,64})?\.js'
+
+[[asset_pattern]]
+name = "parsley-js"
+product = "parsley-js"
+pattern = 'parsley(?:\.min)?\.js(?:\?v(?:er)?=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "patreon"
+product = "patreon"
+pattern = 'patreon-connect/assets/.+ver=([\d.]+)'
+
+[[asset_pattern]]
+name = "pay-it-later"
+product = "pay-it-later"
+pattern = '/wp-content/plugins/payitlater-gateway-for-woocommerce/(?:.+\?ver=([\d\.]+))?'
+
+[[asset_pattern]]
+name = "paypal-credit"
+product = "paypal-credit"
+pattern = '\.paypalobjects\.com/.+/smart-credit-message@([\d\.]+)\.js'
+
+[[asset_pattern]]
+name = "peity"
+product = "peity"
+pattern = '(?:jquery\.)?peity(?:-demo)?(?:\.min)?\.js(?:\?v(?:er)?=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "perfex-crm"
+product = "perfex-crm"
+pattern = '/assets/themes/perfex/js/global\.min\.js(?:\?v=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "personaclick"
+product = "personaclick"
+pattern = 'cdn\.personaclick\.com/v([\d.]+)\.js'
+
+[[asset_pattern]]
+name = "photo-gallery"
+product = "photo-gallery"
+pattern = '/wp-content/plugins/photo-gallery/.+scripts\.min\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "photoswipe"
+product = "photoswipe"
+pattern = 'photoswipe/([\d\.]+)/photoswipe\.min\.js'
+
+[[asset_pattern]]
+name = "pikaday"
+product = "pikaday"
+pattern = 'pikaday(?:-jquery)?(?:\.min)?\.js(?:\?v(?:er)?=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "pixel-motion"
+product = "pixel-motion"
+pattern = '/wp-content/plugins/pm-motors-plugin/modules/datalayer//js/pixelmotion\.js\?ver=([\d.]+)'
+
+[[asset_pattern]]
+name = "plupload"
+product = "plupload"
+pattern = 'plupload(?:\.min)?\.js(?:\?ver=([\d.]+))?'
+
+[[asset_pattern]]
+name = "plyr"
+product = "plyr"
+pattern = 'cdn\.plyr\.io/([0-9.]+)/.+\.js'
+
+[[asset_pattern]]
+name = "polyfill"
+product = "polyfill"
+pattern = 'polyfill\.io/v([\d\.]+)'
+
+[[asset_pattern]]
+name = "popper-1"
+product = "popper"
+pattern = '/popper(?:\.min)?\.js(?:/([0-9.]+))?'
+
+[[asset_pattern]]
+name = "popper-2"
+product = "popper"
+pattern = 'popperjs(?:/|-)core(?:@|-)([\d\.]+)'
+
+[[asset_pattern]]
+name = "popularfx"
+product = "popularfx"
+pattern = '/wp-content/themes/popularfx/.+\?ver=([\d\.]+)'
+
+[[asset_pattern]]
+name = "popup-maker"
+product = "popup-maker"
+pattern = '/wp-content/plugins/popup-maker/(?:.+site(?:\.min)?\.js\?.+ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "postpay"
+product = "postpay"
+pattern = 'cdn\.postpay\.io/(?:.+\?ver=([\d\.]+))?'
+
+[[asset_pattern]]
+name = "press-customizr"
+product = "press-customizr"
+pattern = '/wp-content/themes/customizr/.+js(?:\?ver=([\d\.]+))?'
+
+[[asset_pattern]]
+name = "press-hueman"
+product = "press-hueman"
+pattern = '/wp-content/themes/hueman/.+scripts\.min\.js(?:\?ver=([\d\.]+))?'
+
+[[asset_pattern]]
+name = "pressmaximum-customify"
+product = "pressmaximum-customify"
+pattern = '/wp-content/themes/customify/.+theme\.min\.js(?:.+ver=([\d\.]+))?'
+
+[[asset_pattern]]
+name = "profilepress"
+product = "profilepress"
+pattern = '/wp-content/plugins/wp-user-avatar(?:-pro)?/.+frontend\.min\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "progressbar-js-1"
+product = "progressbar-js"
+pattern = '\/progressbar\.js@([\d\.]+)\/dist\/progressbar(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "progressbar-js-2"
+product = "progressbar-js"
+pattern = 'cdnjs\.cloudflare\.com\/ajax\/libs\/progressbar\.js\/([\d\.]+)\/progressbar(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "prototype"
+product = "prototype"
+pattern = '(?:prototype|protoaculous)(?:-([\d.]*[\d]))?.*\.js'
+
+[[asset_pattern]]
+name = "pushdaddy-whatsapp-chat"
+product = "pushdaddy-whatsapp-chat"
+pattern = 'cdn\.shopify\.com/.+/pushdaddy_v([\d\.]+).*\.js'
+
+[[asset_pattern]]
+name = "q4-cookie-monster"
+product = "q4-cookie-monster"
+pattern = 'widgets\.q4app\.com/widgets/q4\.cookiemonster\.([\d\.]+)\.min\.js'
+
+[[asset_pattern]]
+name = "quanta"
+product = "quanta"
+pattern = '\.quanta\.io/(?:.+/quanta-rum-v([\d\.]+)\.min\.js)?'
+
+[[asset_pattern]]
+name = "queryly"
+product = "queryly"
+pattern = '\.queryly\.com/js/queryly\.v([\d\.]+)\.js'
+
+[[asset_pattern]]
+name = "question2answer"
+product = "question2answer"
+pattern = '\./qa-content/qa-page\.js\?([0-9.]+)'
+
+[[asset_pattern]]
+name = "quicklink"
+product = "quicklink"
+pattern = 'quicklink@([\d.]+)/dist/quicklink.*\.js'
+
+[[asset_pattern]]
+name = "quixchat"
+product = "quixchat"
+pattern = 'api\.quixchat\.com/assets/js/quixchat\.js\?ver=(\d+\.\d+)(?:\.\d+)*'
+
+[[asset_pattern]]
+name = "radar"
+product = "radar"
+pattern = 'js\.radar\.com/v([\d.]+)/radar\.min\.js'
+
+[[asset_pattern]]
+name = "rainloop"
+product = "rainloop"
+pattern = 'rainloop/v/([0-9.]+)/'
+
+[[asset_pattern]]
+name = "rankmath-seo"
+product = "rankmath-seo"
+pattern = '/wp-content/plugins/seo-by-rank-math(?:-pro)?/.+\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "raphael"
+product = "raphael"
+pattern = 'raphael(?:-([\d.]+))?(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "raptor"
+product = "raptor"
+pattern = 'msecnd\.net/script/raptor-([\d.]+)\.js'
+
+[[asset_pattern]]
+name = "recaptcha-v2-for-contact-form-7"
+product = "recaptcha-v2-for-contact-form-7"
+pattern = '/wp-content/plugins/wpcf7-recaptcha/.+\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "react-1"
+product = "react"
+pattern = '/([\d\.]+)/react(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "react-2"
+product = "react"
+pattern = 'react(?:-with-addons)?[.-](\d+(?:\.\d+)+)[^/]*\.js'
+
+[[asset_pattern]]
+name = "recapture"
+product = "recapture"
+pattern = 'cdn\.recapture\.io/.+\?v=\d+(?:&ver=([\d\.]+)?)?'
+
+[[asset_pattern]]
+name = "refiner"
+product = "refiner"
+pattern = 'js\.refiner\.io/v([\d]+)/client\.js'
+
+[[asset_pattern]]
+name = "relap"
+product = "relap"
+pattern = '//relap\.io/v([\d]+)/relap\.js'
+
+[[asset_pattern]]
+name = "repro"
+product = "repro"
+pattern = 'cdn\.reproio\.com/web/v([\d\.]+)/repro-sdk\.min\.js'
+
+[[asset_pattern]]
+name = "responsive-lightbox-gallery"
+product = "responsive-lightbox-gallery"
+pattern = '/wp-content/plugins/responsive-lightbox/.+front\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "responsive-nav"
+product = "responsive-nav"
+pattern = 'responsive-nav(?:\.min)?\.js(?:\?ver=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "rollbar"
+product = "rollbar"
+pattern = 'rollbar\.js/([0-9.]+)'
+
+[[asset_pattern]]
+name = "sabeeapp"
+product = "sabeeapp"
+pattern = 'ibe\.sabeeapp\.com/v(\d+)/scripts'
+
+[[asset_pattern]]
+name = "sassy-social-share"
+product = "sassy-social-share"
+pattern = 'sassy-social-share(?:-public)?\.js(?:\?v(?:er)?=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "satu"
+product = "satu"
+pattern = 'my\.satu\.kz/.*/v([\d\.]+)/bare\.js'
+
+[[asset_pattern]]
+name = "scalar"
+product = "scalar"
+pattern = '/npm/@scalar/api-reference@(\d+\.\d+\.\d+)'
+
+[[asset_pattern]]
+name = "scalefast"
+product = "scalefast"
+pattern = 'cdn-prod\.scalefast\.com/(?:.+\.js\?version=([\d\.]+))?'
+
+[[asset_pattern]]
+name = "screenfull-js-1"
+product = "screenfull-js"
+pattern = '(?:((?:\d+\.)+\d+)\/)?screenfull(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "screenfull-js-2"
+product = "screenfull-js"
+pattern = 'screenfull(?:\.min)?\.js(?:\?v(?:er)?=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "segmanta"
+product = "segmanta"
+pattern = 'pge\.segmanta\.com/widget_embed_js(?:/widgetembed-v([\d.]+)\.min\.js)?'
+
+[[asset_pattern]]
+name = "segment-consent-manager-1"
+product = "segment-consent-manager"
+pattern = '@segment/consent-manager@([\d.]+)'
+
+[[asset_pattern]]
+name = "segment-consent-manager-2"
+product = "segment-consent-manager"
+pattern = '@segment/consent-manager@([\d.]+)'
+
+[[asset_pattern]]
+name = "semantic-ui"
+product = "semantic-ui"
+pattern = '/semantic(?:-([\d.]+))?(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "sentry"
+product = "sentry"
+pattern = 'browser\.sentry\-cdn\.com/([0-9.]+)/bundle(?:\.tracing)?(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "shapecss-1"
+product = "shapecss"
+pattern = '/([\d.]+)/shapecss(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "shapecss-2"
+product = "shapecss"
+pattern = 'shapecss[-.]([\d.]*\d)[^/]*\.js'
+
+[[asset_pattern]]
+name = "sharpspring"
+product = "sharpspring"
+pattern = '\.marketingautomation\.services.+(?:ver=)([\d.]+)'
+
+[[asset_pattern]]
+name = "shoelace"
+product = "shoelace"
+pattern = '/npm/@shoelace-style/shoelace@([\d.]+)'
+
+[[asset_pattern]]
+name = "shortcodes-ultimate"
+product = "shortcodes-ultimate"
+pattern = '/wp-content/plugins/shortcodes-ultimate/.+index\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "showdown-1"
+product = "showdown"
+pattern = '(?:((?:\d+\.)+\d+)\/(?:dist\/)?)?showdown(?:\.min)?(?:-)?\.js'
+
+[[asset_pattern]]
+name = "showdown-2"
+product = "showdown"
+pattern = '(?:(?:dist\/)?)?showdown(?:\.min)?(?:-?((?:\d+\.)+\d+))?\.js'
+
+[[asset_pattern]]
+name = "showit"
+product = "showit"
+pattern = 'lib\.showit\.co/engine/([\d\.]+)/'
+
+[[asset_pattern]]
+name = "signalr-1"
+product = "signalr"
+pattern = '(?:((?:\d+\.)+\d+)\/jquery\.)?signal[rr](?:-)?(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "signalr-2"
+product = "signalr"
+pattern = '(?:jquery\.)?signal[rr](?:-((?:\d+\.)+\d+))?(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "simplexnoise-js"
+product = "simplexnoise-js"
+pattern = '/simplex-noise/([\d\.]+)/simplex-noise.min.js'
+
+[[asset_pattern]]
+name = "sinatra"
+product = "sinatra"
+pattern = '/wp-content/themes/sinatra/.+sinatra\.min\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "siteorigin-page-builder"
+product = "siteorigin-page-builder"
+pattern = '/wp-content/plugins/siteorigin-panels/.+\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "siteorigin-widgets-bundle"
+product = "siteorigin-widgets-bundle"
+pattern = '/wp-content/plugins/so-widgets-bundle/.+\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "sitepoint"
+product = "sitepoint"
+pattern = '/wp-content/themes/sitepoint-base/js/vendors(?:\.min)?\.js\?ver=([\d.]+)'
+
+[[asset_pattern]]
+name = "sitecore-engagement-cloud"
+product = "sitecore-engagement-cloud"
+pattern = '/sitecore-engage-v\.([\d\.]+)\.min\.js'
+
+[[asset_pattern]]
+name = "skyverge"
+product = "skyverge"
+pattern = 'sv-wc-payment-gateway-payment-form\.js(?:\?ver=([\d.]+))?'
+
+[[asset_pattern]]
+name = "slick"
+product = "slick"
+pattern = '(?:/([\d.]+))?/slick(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "smtpjs"
+product = "smtpjs"
+pattern = '/smtpjs\.com/(?:v([\d\.]+)/)?smtp\.js'
+
+[[asset_pattern]]
+name = "snabbt-1"
+product = "snabbt"
+pattern = '(?:((?:\d+\.)+\d+)\/)?snabbt(?:[\.-]min)?\.js'
+
+[[asset_pattern]]
+name = "snabbt-2"
+product = "snabbt"
+pattern = 'snabbt(?:[\.-]min)?\.js(?:\?v(?:er)?=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "social9"
+product = "social9"
+pattern = 'social9\.com/.+\.js(?:\?ver=([\d.]+))?'
+
+[[asset_pattern]]
+name = "societe-des-avis-garantis"
+product = "societe-des-avis-garantis"
+pattern = '/wp-content/plugins/ag-core/.+\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "sockjs-1"
+product = "sockjs"
+pattern = '(?:((?:\d+\.)+\d+)\/)?sockjs(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "sockjs-2"
+product = "sockjs"
+pattern = 'sockjs(?:-((?:\d+\.)+\d+))?(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "sonarqube"
+product = "sonarqube"
+pattern = '/js/bundles/sonar\.js?v=([\d.]+)'
+
+[[asset_pattern]]
+name = "sonarqubes"
+product = "sonarqubes"
+pattern = '/js/bundles/sonar\.js?v=([\d.]+)'
+
+[[asset_pattern]]
+name = "spectra"
+product = "spectra"
+pattern = '/wp-content/plugins/ultimate-addons-for-gutenberg/.+\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "spin-js-1"
+product = "spin-js"
+pattern = 'cdnjs\.cloudflare\.com/ajax/libs/spin\.js/([\d\.]+)/spin\.min\.js'
+
+[[asset_pattern]]
+name = "spin-js-2"
+product = "spin-js"
+pattern = 'spin(?:\.min)?\.js(?:\?ver=([\d.]+))?'
+
+[[asset_pattern]]
+name = "split"
+product = "split"
+pattern = '\.split\.io/(?:sdk/split-([\d\.]+)\.min\.js)?'
+
+[[asset_pattern]]
+name = "steelhouse"
+product = "steelhouse"
+pattern = '\.steelhousemedia\.com/(?:spx\?dxver=([\d.]+))?'
+
+[[asset_pattern]]
+name = "stellar-js"
+product = "stellar-js"
+pattern = 'stellar(?:\.min)?\.js(?:\?ver=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "storylane"
+product = "storylane"
+pattern = 'js\.storylane\.io/js/v(\d+)/storylane\.js'
+
+[[asset_pattern]]
+name = "storyly"
+product = "storyly"
+pattern = 'web-story\.storyly\.io/v(\d+)'
+
+[[asset_pattern]]
+name = "stylitics-1"
+product = "stylitics"
+pattern = '/stylitics/js/stylitics\.js\?ver=v([\d.]+)'
+
+[[asset_pattern]]
+name = "stylitics-2"
+product = "stylitics"
+pattern = '\.stylitics\.com/v([\d.]+)'
+
+[[asset_pattern]]
+name = "sugar"
+product = "sugar"
+pattern = '/sugar/([\d\.]+)/release/sugar\.min\.js'
+
+[[asset_pattern]]
+name = "sugarjs"
+product = "sugarjs"
+pattern = 'sugar\/?((?:\d+\.)+\d+)?(?:\/sugar(?:-full)?)?(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "summernote"
+product = "summernote"
+pattern = '/summernote(?:@|-)([\d\.]+)/'
+
+[[asset_pattern]]
+name = "super-socializer"
+product = "super-socializer"
+pattern = 'plugins/super-socializer/.+?ver=([\d.]+)'
+
+[[asset_pattern]]
+name = "supersized"
+product = "supersized"
+pattern = 'supersized(?:\.([\d.]*[\d]))?.*\.js'
+
+[[asset_pattern]]
+name = "swagger-ui"
+product = "swagger-ui"
+pattern = '(?:/([\d.]+))?/swagger-ui-bundle\.js'
+
+[[asset_pattern]]
+name = "sweetalert2"
+product = "sweetalert2"
+pattern = '/npm/sweetalert2@([\d.]+)'
+
+[[asset_pattern]]
+name = "swiffy-slider"
+product = "swiffy-slider"
+pattern = '/npm/swiffy-slider@([\d\.]+)/'
+
+[[asset_pattern]]
+name = "swup"
+product = "swup"
+pattern = '(?:((?:\d+\.)+\d+)\/(?:dist\/)?)?swup(?:-preload)?(?:-plugin)?(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "synerise"
+product = "synerise"
+pattern = 'snrcdn\.net/sdk/(3\.0)/synerise-javascript-sdk\.min\.js'
+
+[[asset_pattern]]
+name = "tablesorter"
+product = "tablesorter"
+pattern = '(?:((?:\d+\.)+\d+)[-\/](?:dist\/js\/)?)?(?:jquery\.)?tablesorter(?:[\.\/]pager)?(?:-custom-controls)?(?:\.widgets)?(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "taggbox"
+product = "taggbox"
+pattern = 'taggbox\.com/app/js/embed\.min\.js(?:\?ver=([\d.]+))?'
+
+[[asset_pattern]]
+name = "the-theme-foundry-make"
+product = "the-theme-foundry-make"
+pattern = '/wp-content/themes/make(?:-child)?/.+frontend\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "theme-vision-agama"
+product = "theme-vision-agama"
+pattern = '/wp-content/themes/agama(?:-pro)?/.+functions\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "themebeez-orchid-store"
+product = "themebeez-orchid-store"
+pattern = '/wp-content/themes/orchid-store(?:-child)?/.+bundle\.min\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "themes4wp-bulk"
+product = "themes4wp-bulk"
+pattern = '/wp-content/themes/bulk(?:-pro)?/.+customscript\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "thimpress-learnpress"
+product = "thimpress-learnpress"
+pattern = '/wp-content/plugins/learnpress/.+\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "thimatic"
+product = "thimatic"
+pattern = 'thimatic-apps\.com/product_review/.*?v=([\d.]+)'
+
+[[asset_pattern]]
+name = "thrive-apprentice"
+product = "thrive-apprentice"
+pattern = '/wp-content/plugins/thrive-apprentice/.+\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "thrive-architect"
+product = "thrive-architect"
+pattern = '/wp-content/plugins/thrive-visual-editor/.+\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "thrive-comments"
+product = "thrive-comments"
+pattern = '/wp-content/plugins/thrive-comments/.+\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "thrive-leads"
+product = "thrive-leads"
+pattern = '/wp-content/plugins/thrive-leads/.+\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "thrive-quiz-builder"
+product = "thrive-quiz-builder"
+pattern = '/wp-content/plugins/thrive-quiz-builder/.+\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "thrive-ultimatum"
+product = "thrive-ultimatum"
+pattern = '/wp-content/plugins/thrive-ultimatum/.+\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "tiny-slider"
+product = "tiny-slider"
+pattern = '(?:/([\d\.]+)/min/)?tiny-slider(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "tippy-js"
+product = "tippy-js"
+pattern = '/tippy\.js(?:@|/)?([\d\.]+)?'
+
+[[asset_pattern]]
+name = "tito"
+product = "tito"
+pattern = 'js\.tito\.io/v([\d.]+)'
+
+[[asset_pattern]]
+name = "totango"
+product = "totango"
+pattern = '\.totango\.com/totango([\d\.]+)\.js'
+
+[[asset_pattern]]
+name = "translate-wordpress"
+product = "translate-wordpress"
+pattern = '/wp-content/plugins/google-language-translator/.+scripts\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "true-fit"
+product = "true-fit"
+pattern = 'cdn\.truefitcorp\.com/(?:.+/([\d\.]+))?'
+
+[[asset_pattern]]
+name = "trynow"
+product = "trynow"
+pattern = '\.trynow\.net/shopify/([\d\.]+)/'
+
+[[asset_pattern]]
+name = "typed-js"
+product = "typed-js"
+pattern = 'typed(?:\.min)?\.js(?:\?v(?:er)?=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "typer-js"
+product = "typer-js"
+pattern = 'unpkg\.com/typer-dot-js@([\d\.]+)/typer\.js'
+
+[[asset_pattern]]
+name = "typesense"
+product = "typesense"
+pattern = '/typesense@([\d\.]+)/dist/typesense\.min\.js'
+
+[[asset_pattern]]
+name = "underscore-js"
+product = "underscore-js"
+pattern = 'underscore.*\.js(?:\?ver=([\d.]+))?'
+
+[[asset_pattern]]
+name = "unpoly"
+product = "unpoly"
+pattern = '/unpoly@([\d\.]+)/unpoly\.min\.js'
+
+[[asset_pattern]]
+name = "upsolution-zephyr"
+product = "upsolution-zephyr"
+pattern = '/wp-content/themes/zephyr/.+us\.theme\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "vaptcha"
+product = "vaptcha"
+pattern = '\.vaptcha\.com/v([\d\.]+)\.js'
+
+[[asset_pattern]]
+name = "vwo"
+product = "vwo"
+pattern = '/visual-website-optimizer/([\d\.])'
+
+[[asset_pattern]]
+name = "vaadin"
+product = "vaadin"
+pattern = 'vaadinbootstrap\.js(?:\?v=([\d.]+))?'
+
+[[asset_pattern]]
+name = "videojs"
+product = "videojs"
+pattern = 'cdnjs\.cloudflare\.com\/ajax\/libs\/video\.js\/([\d\.]+)\/'
+
+[[asset_pattern]]
+name = "volusion"
+product = "volusion"
+pattern = '/volusion\.js(?:\?([\d.]*))?'
+
+[[asset_pattern]]
+name = "vue-js-1"
+product = "vue-js"
+pattern = '(?:/([\d.]+))?/vue(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "vue-js-2"
+product = "vue-js"
+pattern = 'vue[.-]([\d.]*\d)[^/]*\.js'
+
+[[asset_pattern]]
+name = "vuestrap"
+product = "vuestrap"
+pattern = '/vue-strap/([\d\.]+)/vue-strap\.min\.js'
+
+[[asset_pattern]]
+name = "wow"
+product = "wow"
+pattern = 'wow(?:\.min)?\.js(?:\?ver=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "wp-courseware"
+product = "wp-courseware"
+pattern = '/wp-content/plugins/wp-courseware/.+frontend\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "wp-google-map-plugin"
+product = "wp-google-map-plugin"
+pattern = '/wp-content/plugins/wp-google-map-plugin/.+\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "wp-grid-builder"
+product = "wp-grid-builder"
+pattern = '/wp-content/plugins/wp-grid-builder/frontend/assets/js/layout\.js\?ver=([\d.]+)'
+
+[[asset_pattern]]
+name = "wp-job-openings"
+product = "wp-job-openings"
+pattern = '/wp-content/plugins/wp-job-openings/.+\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "wp-maintenance-mode"
+product = "wp-maintenance-mode"
+pattern = '/wp-content/plugins/wp-maintenance-mode/.+wpmm\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "wp-portfolio"
+product = "wp-portfolio"
+pattern = '/wp-content/plugins/astra-portfolio/.+\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "wpforms"
+product = "wpforms"
+pattern = '/wp-content/plugins/wpforms(?:-lite)?/.+(?:frontend\.min|wpforms)\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "wpmu-dev-smush"
+product = "wpmu-dev-smush"
+pattern = '/wp-content/plugins/wp-smushit(?:-pro)?/.+\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "wallkit"
+product = "wallkit"
+pattern = '\.wallkit\.net/js/integration/latest/wallkit-integration-library\.min\.js\?ver=([\d\.]+)'
+
+[[asset_pattern]]
+name = "weaver-xtreme"
+product = "weaver-xtreme"
+pattern = '/wp-content/themes/weaver-xtreme/.+weaverxjslib-end\.min\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "web-font-loader"
+product = "web-font-loader"
+pattern = '(?:((?:\d+\.)+\d+)\/)?webfontloader(?:\.min)?(?:[-\.][\d\w]{0,32})?\.js'
+
+[[asset_pattern]]
+name = "wijmo"
+product = "wijmo"
+pattern = '/scripts/acts/wijmo/wijmo\.min\.js\?v=([\d]+\.\d+)'
+
+[[asset_pattern]]
+name = "wizpay"
+product = "wizpay"
+pattern = 'wp-content/plugins/creditcorp-wizardpay/.+\?ver=([\d\.]+)'
+
+[[asset_pattern]]
+name = "woocommerce"
+product = "woocommerce"
+pattern = '/woocommerce(?:\.min)?\.js(?:\?ver=([0-9.]+))?'
+
+[[asset_pattern]]
+name = "woocommerce-multilingual"
+product = "woocommerce-multilingual"
+pattern = '/wp-content/plugins/woocommerce-multilingual/.+\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "woocommerce-paypal-checkout-payment-gateway"
+product = "woocommerce-paypal-checkout-payment-gateway"
+pattern = '/wp-content/plugins/woocommerce-gateway-paypal-express-checkout/.+\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "woocommerce-paypal-payments"
+product = "woocommerce-paypal-payments"
+pattern = '/wp-content/plugins/woocommerce-paypal-payments/.+\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "wookmark"
+product = "wookmark"
+pattern = 'wookmark\.min\.js(?:\?ver=([\d\.]+))?'
+
+[[asset_pattern]]
+name = "wordpress-popular-posts"
+product = "wordpress-popular-posts"
+pattern = '/wp-content/plugins/wordpress-popular-posts/.+wpp\.min\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "wordfence"
+product = "wordfence"
+pattern = '/wp-content/plugins/wordfence/.+admin\.ajaxwatcher\.\d+\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "wordfence-login-security"
+product = "wordfence-login-security"
+pattern = '/wp-content/plugins/wordfence/.+login\.\d+\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "worldshopping"
+product = "worldshopping"
+pattern = 'checkout-api\.worldshopping\.jp/(v\d+)?'
+
+[[asset_pattern]]
+name = "xregexp-1"
+product = "xregexp"
+pattern = '/([\d.]+)/xregexp(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "xregexp-2"
+product = "xregexp"
+pattern = 'xregexp[.-]([\d.]*\d)[^/]*\.js'
+
+[[asset_pattern]]
+name = "xtra"
+product = "xtra"
+pattern = '/wp-content/themes/xtra/.+custom\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "xzero-js"
+product = "xzero-js"
+pattern = 'xzero-js@([\d.]+)/xzero\.min\.js.*'
+
+[[asset_pattern]]
+name = "yett"
+product = "yett"
+pattern = '/yett@([\d\.]+)/dist/yett\.min\.js'
+
+[[asset_pattern]]
+name = "zakeke-interactive-product-designer"
+product = "zakeke-interactive-product-designer"
+pattern = '/wp-content/plugins/zakeke-interactive-product-designer/.+\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "zoodpay"
+product = "zoodpay"
+pattern = 'wp-content/plugins/zoodpay/(?:.+\?ver=([\d\.]+))?'
+
+[[asset_pattern]]
+name = "hyperscript-1"
+product = "hyperscript"
+pattern = '//unpkg\.com/hyperscript\.org@([\d\.]+)'
+
+[[asset_pattern]]
+name = "hyperscript-2"
+product = "hyperscript"
+pattern = '//unpkg\.com/hyperscript\.org@([\d\.]+)'
+
+[[asset_pattern]]
+name = "a3-lazy-load"
+product = "a3-lazy-load"
+pattern = '/wp-content/plugins/a3-lazy-load/.+\.js(?:\?ver=(\d+(?:\.\d+)+))?'
+
+[[asset_pattern]]
+name = "autocomplete-js"
+product = "autocomplete-js"
+pattern = '@tarekraafat/autocomplete\.js@([\d\.]+)/'
+
+[[asset_pattern]]
+name = "bowser"
+product = "bowser"
+pattern = '(?:((?:\d+\.)+\d+)\/)?bowser(?:\.min)?(?:[-\.][\d\w]{0,64})?\.js'
+
+[[asset_pattern]]
+name = "bxslider"
+product = "bxslider"
+pattern = 'bxslider(?:\.min)?\.js(?:\?ver=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "chroma-js-1"
+product = "chroma-js"
+pattern = '(?:((?:\d+\.)+\d+)\/)?chroma(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "chroma-js-2"
+product = "chroma-js"
+pattern = 'chroma(?:\.min)?\.js(?:\?ver=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "dc-js"
+product = "dc-js"
+pattern = '(?:((?:\d+\.)+\d+)\/(?:dc\/)?)?(?:/|-)dc(?:\.leaflet)?\.js'
+
+[[asset_pattern]]
+name = "decimal-js-1"
+product = "decimal-js"
+pattern = '/([\d.]*\d+)/decimal(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "decimal-js-2"
+product = "decimal-js"
+pattern = 'decimal(?:\.min)?\.js(?:\?ver(?:sion)?=([\d.]*\d+))?'
+
+[[asset_pattern]]
+name = "decimal-js-3"
+product = "decimal-js"
+pattern = 'decimal[.-]([\d.]*\d+)(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "dimple"
+product = "dimple"
+pattern = 'dimple(?:\/lib\/[\w\.]+)?(?:\/theme\/js\/[\w\.-]+)?\.js(?:\?ver=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "emblue"
+product = "emblue"
+pattern = '\.embluemail\.com/(?:library/([\d.]+))?'
+
+[[asset_pattern]]
+name = "framework7-1"
+product = "framework7"
+pattern = '(?:((?:\d+\.)+\d+)\/(?:js\/)?)?framework7(?:-)?(?:\.custom)?(?:\.min)?(?:-vue)?_?[\w\.]{0,29}\.js'
+
+[[asset_pattern]]
+name = "framework7-2"
+product = "framework7"
+pattern = '(?:\/(?:js\/)?)?framework7(?:-((?:\d+\.)+\d+))?(?:\.custom)?(?:\.min)?(?:-vue)?_?[\w\.]{0,29}\.js'
+
+[[asset_pattern]]
+name = "fullpage-js"
+product = "fullpage-js"
+pattern = '/fullpage\.js(?:/([\d\.]+)/)?'
+
+[[asset_pattern]]
+name = "hcaptcha"
+product = "hcaptcha"
+pattern = 'hcaptcha\.com/([\d]+?)/api\.js'
+
+[[asset_pattern]]
+name = "html2canvas-1"
+product = "html2canvas"
+pattern = '(?:((?:\d+\.)+\d+)\/)?html2canvas(?:\.min)?(?:[_\w]{0,8})?\.js'
+
+[[asset_pattern]]
+name = "html2canvas-2"
+product = "html2canvas"
+pattern = 'html2canvas(?:\.min)?(?:[_\w]{0,8})?\.js(?:\?v(?:er)?=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "imagesloaded"
+product = "imagesloaded"
+pattern = 'imagesloaded(?:\.min)?\.js(?:\?v(?:er)?=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "jquery-1"
+product = "jquery"
+pattern = '/(\d+\.\d+\.\d+)/jquery(?:\.slim)?(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "jquery-2"
+product = "jquery"
+pattern = '/jquery(?:-(\d+\.\d+\.\d+))[/.-]'
+
+[[asset_pattern]]
+name = "jquery-devbridge-autocomplete"
+product = "jquery-devbridge-autocomplete"
+pattern = '/jquery\.devbridge-autocomplete/([0-9.]+)/jquery\.autocomplete(?:.min)?\.js'
+
+[[asset_pattern]]
+name = "jquery-modal"
+product = "jquery-modal"
+pattern = 'jquery-modal/([\d\.]+)/jquery\.modal\.min\.js'
+
+[[asset_pattern]]
+name = "jquery-popup-overlay"
+product = "jquery-popup-overlay"
+pattern = '(\d+\.\d+\.\d+)/jquery\.popupoverlay\.js'
+
+[[asset_pattern]]
+name = "jquery-ui-1"
+product = "jquery-ui"
+pattern = '([\d.]+)/jquery-ui(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "jquery-ui-2"
+product = "jquery-ui"
+pattern = 'jquery-ui[.-]([\d.]*\d)[^/]*\.js'
+
+[[asset_pattern]]
+name = "libphonenumber"
+product = "libphonenumber"
+pattern = '(?:/([\d\.]+))?/libphonenumber(?:-js\.min)?\.js'
+
+[[asset_pattern]]
+name = "metismenu"
+product = "metismenu"
+pattern = '(?:/|\.)metismenu(?:js)?(?:\.min)?\.js(?:\?([\d\.]+))?'
+
+[[asset_pattern]]
+name = "mobile-detect-js"
+product = "mobile-detect-js"
+pattern = 'mobile-detect(?:\.min)?\.js(?:\?ver=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "p5-js"
+product = "p5-js"
+pattern = '(?:((?:\d+\.)+\d+)\/(?:addons\/)?)?p5(?:\.sound)?(?:\.dom)?(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "parallax-js-1"
+product = "parallax-js"
+pattern = '(?:((?:\d+\.)+\d+)\/)?parallax(?:\/assets\/js)?(?:\/jquery)?(?:\/scripts)?(?:\/wow)?(?:[_\.]move)?(?:\.inview)?(?:\.pkgd)?(?:\.scrolling)?(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "parallax-js-2"
+product = "parallax-js"
+pattern = 'parallax(?:\/assets\/js)?(?:\/jquery)?(?:\/scripts)?(?:\/wow)?(?:[_\.]move)?(?:\.inview)?(?:\.pkgd)?(?:\.scrolling)?(?:\.min)?\.js(?:\?v(?:er)?=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "pdfmake"
+product = "pdfmake"
+pattern = 'pdfmake(?:[\/-]((?:\d+\.)+\d+)\/(?:build\/)?)?(?:pdfmake)?(?:vfs_fonts)?(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "pickadate-js"
+product = "pickadate-js"
+pattern = 'pickadate(?:\/translations)?(?:\/de_de)?(?:\/picker)?(?:\.date)?(?:\.time)?(?:\.min)?\.js(?:\?v(?:er)?=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "punycode"
+product = "punycode"
+pattern = 'punycode(?:\.min)?\.js(?:\?v(?:er)?=((?:\d+\.){1,2}\d+))?'
+
+[[asset_pattern]]
+name = "sidr"
+product = "sidr"
+pattern = 'sidr(?:\.min)?\.js(?:\?v(?:er)?=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "slideout-1"
+product = "slideout"
+pattern = '(?:((?:\d+\.)+\d+)\/)?slideout(?:-init)?(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "slideout-2"
+product = "slideout"
+pattern = 'slideout(?:-init)?(?:\.min)?\.js(?:\?v(?:er)?=((?:\d+\.)+\d+))?'
+
+[[asset_pattern]]
+name = "timeago"
+product = "timeago"
+pattern = '(?:((?:\d+\.)+\d+)\/)?(?:jquery\.)?[tt]imeago(?:_mkdocs_material)?(?:\.full)?(?:\.locales)?(?:\.native)?(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "waitforimages-1"
+product = "waitforimages"
+pattern = '(?:((?:\d+\.)+\d+)\/(?:jquery\.)?)?waitforimages(?:-modded)?(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "waitforimages-2"
+product = "waitforimages"
+pattern = '(?:(?:jquery\.)?)?waitforimages(?:-((?:\d+\.)+\d+)-modded)?(?:\.min)?\.js'
+
+[[asset_pattern]]
+name = "web-vitals"
+product = "web-vitals"
+pattern = 'web-vitals@([\d.]+)/dist/web-vitals.*\.js'

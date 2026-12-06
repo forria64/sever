@@ -1,0 +1,184 @@
+# sever configuration.
+#
+# This file is binary-owned. The sever binary rewrites it at every
+# startup, so editing it is a waste of good paranoia: your changes will
+# be gone by dawn. To tune, drop a file in the same directory - anything
+# named *.toml that is not default.toml - and set the keys you want.
+# Later files win. The rest of this file's keys keep their defaults.
+# Unknown keys fail startup loudly, which is the machine's way of
+# telling you that you typed something it never agreed to.
+#
+# What is in here: budgets, timeouts, and worker counts for every stage
+# of a run. Each key sits above its default with a plain-language
+# comment. Nothing in this file turns the server into something it is
+# not - no API keys, no exploits, no dark patterns. It just decides how
+# hard and how fast the machinery breathes.
+
+[jobs]
+
+# One background run at a time; raise to run several targets in parallel.
+max_concurrent_jobs = 1
+
+[scout]
+
+# DNS budget for permutation resolution, one unit per candidate name.
+max_resolution_queries = 1000
+
+# Per-source timeout for the keyless enum fetches.
+enum_timeout_seconds = 35
+
+# Whole-stage timeout for the four archive pulls.
+archive_timeout_seconds = 75
+
+# Archive fetch fan-out width.
+archive_workers = 4
+
+# Permutation resolution worker count.
+resolution_workers = 8
+
+# Timeout for one DNS exchange.
+dns_query_timeout_seconds = 5.0
+
+# Sanity cap over merged archive URLs.
+archive_url_cap = 100000
+
+takeover_max_subdomains = 500
+takeover_max_candidates = 50
+
+[dns]
+
+# Resolver upstream: empty uses the system resolv.conf; otherwise
+# host:port.
+upstream = ""
+
+[internetdb]
+
+# Shodan InternetDB is paced conservatively and backs off once on 429.
+requests_per_second = 1.0
+backoff_seconds = 60
+
+[ip]
+
+# Attribution cap over unique IPs, prioritized by subdomain count.
+max_unique_ips = 200
+
+# PTR reverse sweep budget over expanded prefixes.
+max_reverse_queries = 2000
+
+# Wall clock cap for one ASN's reverse sweep; the sweep ends with a
+# coverage line when either the budget or the cap exhausts.
+sweep_deadline_seconds = 120
+
+# Worker count for the per-subdomain resolve pass.
+resolve_workers = 8
+ripestat_pace_seconds = 1.0
+ripestat_timeout_seconds = 30
+
+[surface]
+
+crawl_max_depth = 3
+max_pages_per_host = 75
+max_links_per_page = 100
+max_bundles_per_host = 25
+max_chunks_per_bundle = 50
+max_endpoints_per_source = 300
+max_secrets_per_source = 25
+max_sitemaps_per_host = 10
+max_forms_per_page = 25
+max_custom_fields = 20
+max_custom_field_matches = 100
+
+# Asset URL version claims mined per page or bundle body (the
+# tech_versions input behind CVE matching).
+max_asset_versions_per_source = 100
+max_map_fetches_per_run = 5
+max_tech_labels_per_page = 40
+
+# Concurrent crawl lane width (hosts crawled in parallel).
+crawl_lanes = 4
+
+# Jitter fraction over the token-bucket wait (0.5 = up to half).
+crawl_jitter = 0.5
+
+# Jitter fraction over the pulse limiter wait.
+pulse_jitter = 0.2
+
+# Sanity ceiling over pulse URLs; exceeding it fails loudly.
+pulse_urls_cap = 60000
+
+# Crawl token bucket, ceiling 50 rps.
+max_requests_per_second = 2.0
+
+# Crawl burst, ceiling 20.
+burst = 5
+pulse_requests_per_second = 5.0
+pulse_max_workers = 16
+
+[fetch]
+
+timeout_seconds = 15.0
+max_redirect_hops = 5
+max_body_bytes = 524288
+bundle_body_max_bytes = 16777216
+
+# Default row cap and log tail when the tool caller omits them.
+default_view_limit = 50
+default_log_tail = 50
+
+[gate]
+
+platform_light_tier = true
+
+# Operator-confirmed customer class; these hosts always get the full crawl.
+force_active = []
+
+# Operator says never touch; these hosts always record only.
+force_inactive = []
+
+attribution_retry_count = 1
+attribution_retry_backoff_seconds = 2.0
+
+# Dynamic provider CIDR feeds (the [[cidr_source]] tables in the
+# signatures default.toml): proxy edge ranges fetched at run start and
+# cached under the data dir. Per-source refresh_hours in the signature
+# file governs caching: 0 fetches every run, larger values cache for
+# the interval with last-good degradation when a feed fails. There are
+# no embedded fallback ranges - a feed with no cache contributes
+# nothing until its first successful fetch.
+dynamic_cidrs = true
+
+# ASN org name substrings (case-insensitive) that label hosts as
+# third-party-hosted context (e.g. "Hetzner", "DigitalOcean", "OVH").
+# Labels only: the gate class and action never change.
+hosting_asn_orgs = []
+
+[cve]
+
+nvd_pace_seconds = 6.5
+
+# Harvest-scale inventories reach several hundred distinct products;
+# the cap truncates unpinned products last (pinned-first sort).
+max_products_per_pass = 150
+result_cap = 50
+epss_batch_size = 100
+
+[logs]
+
+keep_runs = 5
+max_events_per_run = 20000
+
+[storage]
+
+max_section_records = 5000
+
+[nmap]
+
+# Lane C is optional: the binary missing means the lane skips loudly.
+enabled = true
+binary_path = ""
+extra_ports = []
+timeout_seconds = 300.0
+max_ips_per_run = 25
+
+# auto | syn | connect
+scan_type = "auto"

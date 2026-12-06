@@ -1,0 +1,545 @@
+package store
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+)
+
+func openTestDB(t *testing.T) *DB {
+	t.Helper()
+	st, err := New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := st.Open(context.Background(), "example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
+func TestUpsertTechVersionDedupes(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+
+	for i := 0; i < 3; i++ {
+		if err := db.UpsertTechVersion(ctx, TechVersion{
+			Product: "jquery", Version: "3.6.0",
+			Source: "asset_url", SourceURL: "https://example.com/",
+		}); err != nil {
+			t.Fatalf("UpsertTechVersion: %v", err)
+		}
+	}
+	rows, err := db.ListTechVersions(ctx, "", 100)
+	if err != nil {
+		t.Fatalf("ListTechVersions: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("repeated evidence produced %d rows, want 1", len(rows))
+	}
+
+	if err := db.UpsertTechVersion(ctx, TechVersion{
+		Product: "jquery", Version: "3.6.0",
+		Source: "tech_regex", SourceURL: "https://example.com/",
+	}); err != nil {
+		t.Fatalf("UpsertTechVersion: %v", err)
+	}
+	rows, err = db.ListTechVersions(ctx, "", 100)
+	if err != nil {
+		t.Fatalf("ListTechVersions: %v", err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("different sources must keep both rows: %d", len(rows))
+	}
+}
+
+func TestListTechVersionsStableOrderAndFilter(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	seed := []TechVersion{
+		{Product: "zebra", Version: "1.0", Source: "tech_regex", SourceURL: "https://z/"},
+		{Product: "alpha", Version: "9.9", Source: "custom_field", SourceURL: "https://a/"},
+		{Product: "alpha", Version: "1.0", Source: "tech_regex", SourceURL: "https://a2/"},
+	}
+	for _, record := range seed {
+		if err := db.UpsertTechVersion(ctx, record); err != nil {
+			t.Fatalf("UpsertTechVersion: %v", err)
+		}
+	}
+	rows, err := db.ListTechVersions(ctx, "", 100)
+	if err != nil {
+		t.Fatalf("ListTechVersions: %v", err)
+	}
+	if len(rows) != 3 || rows[0].Product != "alpha" || rows[0].Version != "1.0" ||
+		rows[1].Version != "9.9" || rows[2].Product != "zebra" {
+		t.Fatalf("unstable order: %+v", rows)
+	}
+	filtered, err := db.ListTechVersions(ctx, "alpha", 100)
+	if err != nil {
+		t.Fatalf("ListTechVersions filtered: %v", err)
+	}
+	if len(filtered) != 2 || filtered[0].Product != "alpha" {
+		t.Fatalf("product filter wrong: %+v", filtered)
+	}
+}
+
+func TestRunLifecycle(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+
+	runID, err := db.StartRun(ctx, time.Now())
+	if err != nil {
+		t.Fatalf("StartRun: %v", err)
+	}
+	run, err := db.RunByID(ctx, runID)
+	if err != nil {
+		t.Fatalf("RunByID: %v", err)
+	}
+	if run.State != RunStateRunning || run.Stage != "scout" {
+		t.Fatalf("unexpected run: %+v", run)
+	}
+
+	if err := db.SetRunStage(ctx, runID, "surface", 3, 10, 40, 400); err != nil {
+		t.Fatalf("SetRunStage: %v", err)
+	}
+	if err := db.CompleteRun(ctx, runID, time.Now()); err != nil {
+		t.Fatalf("CompleteRun: %v", err)
+	}
+	run, err = db.RunByID(ctx, runID)
+	if err != nil {
+		t.Fatalf("RunByID: %v", err)
+	}
+	if run.State != RunStateCompleted || !run.FinishedAt.Valid {
+		t.Fatalf("completion not recorded: %+v", run)
+	}
+	if run.Stage != "" || run.HostsDone != 0 || run.HostsTotal != 0 ||
+		run.URLsDone != 0 || run.URLsTotal != 0 ||
+		run.PagesDone != 0 || run.PagesTotal != 0 {
+		t.Fatalf("completed run must clear stage and counters: %+v", run)
+	}
+}
+
+// TestSetRunPages pins the counter separation: page counts live in
+// their own columns and never touch the stage or the host/url pairs.
+func TestSetRunPages(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	runID, err := db.StartRun(ctx, time.Now())
+	if err != nil {
+		t.Fatalf("StartRun: %v", err)
+	}
+	if err := db.SetRunStage(ctx, runID, "surface", 3, 10, 5, 20); err != nil {
+		t.Fatalf("SetRunStage: %v", err)
+	}
+	if err := db.SetRunPages(ctx, runID, 42, 0); err != nil {
+		t.Fatalf("SetRunPages: %v", err)
+	}
+	run, err := db.RunByID(ctx, runID)
+	if err != nil {
+		t.Fatalf("RunByID: %v", err)
+	}
+	if run.PagesDone != 42 || run.PagesTotal != 0 {
+		t.Fatalf("page counters wrong: %+v", run)
+	}
+	if run.Stage != "surface" || run.HostsDone != 3 || run.URLsDone != 5 {
+		t.Fatalf("SetRunPages disturbed the other pairs: %+v", run)
+	}
+}
+
+func TestRestartRecoveryMarksInterrupted(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+
+	runID, err := db.StartRun(ctx, time.Now())
+	if err != nil {
+		t.Fatalf("StartRun: %v", err)
+	}
+	running, err := db.RunningRuns(ctx)
+	if err != nil {
+		t.Fatalf("RunningRuns: %v", err)
+	}
+	if len(running) != 1 {
+		t.Fatalf("expected 1 running run, got %d", len(running))
+	}
+	if err := db.MarkRunInterrupted(ctx, runID); err != nil {
+		t.Fatalf("MarkRunInterrupted: %v", err)
+	}
+	running, err = db.RunningRuns(ctx)
+	if err != nil {
+		t.Fatalf("RunningRuns: %v", err)
+	}
+	if len(running) != 0 {
+		t.Fatalf("expected 0 running runs after recovery, got %d", len(running))
+	}
+}
+
+func TestSubdomainSourceAccumulation(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+
+	if err := db.UpsertSubdomain(ctx, "a.example.com", []string{"crt.sh"}, time.Now()); err != nil {
+		t.Fatalf("UpsertSubdomain: %v", err)
+	}
+	if err := db.UpsertSubdomain(ctx, "a.example.com", []string{"otx", "crt.sh"}, time.Now()); err != nil {
+		t.Fatalf("UpsertSubdomain: %v", err)
+	}
+	rows, err := db.ListSubdomains(ctx, "", 100)
+	if err != nil {
+		t.Fatalf("ListSubdomains: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("expected 1 row, got %d", len(rows))
+	}
+	if got := strings.Join(rows[0].Sources, ","); got != "crt.sh,otx" {
+		t.Fatalf("sources not deduped: %q", got)
+	}
+	if err := db.SetSubdomainIPs(ctx, "a.example.com", []string{"192.0.2.1"}); err != nil {
+		t.Fatalf("SetSubdomainIPs: %v", err)
+	}
+	if err := db.SetSubdomainGate(ctx, "a.example.com", "customer", "direct-a"); err != nil {
+		t.Fatalf("SetSubdomainGate: %v", err)
+	}
+	// The view query is a substring filter over hostname/gate_class.
+	rows, _ = db.ListSubdomains(ctx, "a.example", 10)
+	if len(rows) != 1 {
+		t.Fatalf("gate filter failed: %d", len(rows))
+	}
+	rows, _ = db.ListSubdomains(ctx, "nomatch", 10)
+	if len(rows) != 0 {
+		t.Fatalf("gate filter matched wrong class: %d", len(rows))
+	}
+	unresolved, err := db.UnresolvedHostnames(ctx, 10)
+	if err != nil {
+		t.Fatalf("UnresolvedHostnames: %v", err)
+	}
+	if len(unresolved) != 0 {
+		t.Fatalf("resolved host leaked into unresolved: %v", unresolved)
+	}
+	if err := db.UpsertSubdomain(ctx, "b.example.com", []string{"anubis"}, time.Now()); err != nil {
+		t.Fatalf("UpsertSubdomain: %v", err)
+	}
+	unresolved, _ = db.UnresolvedHostnames(ctx, 10)
+	if len(unresolved) != 1 || unresolved[0] != "b.example.com" {
+		t.Fatalf("unresolved detection wrong: %v", unresolved)
+	}
+}
+
+// TestDormantMarking pins the live-target dead-host case: a typed
+// NXDOMAIN crawl error marks the subdomain dormant, the marker is
+// idempotent, and DormantHostnames lists it for crawl resumption skip.
+func TestDormantMarking(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+
+	if err := db.UpsertSubdomain(ctx, "hu.example.com", []string{"crt.sh"}, time.Now()); err != nil {
+		t.Fatalf("UpsertSubdomain: %v", err)
+	}
+	if err := db.SetSubdomainGate(ctx, "hu.example.com", "customer", "direct-a"); err != nil {
+		t.Fatalf("SetSubdomainGate: %v", err)
+	}
+	if err := db.MarkSubdomainDormant(ctx, "hu.example.com"); err != nil {
+		t.Fatalf("MarkSubdomainDormant: %v", err)
+	}
+	if err := db.MarkSubdomainDormant(ctx, "hu.example.com"); err != nil {
+		t.Fatalf("MarkSubdomainDormant second: %v", err)
+	}
+	dormant, err := db.DormantHostnames(ctx, 10)
+	if err != nil {
+		t.Fatalf("DormantHostnames: %v", err)
+	}
+	if !dormant["hu.example.com"] {
+		t.Fatalf("hu.example.com not dormant: %v", dormant)
+	}
+	if len(dormant) != 1 {
+		t.Fatalf("dormant list wrong: %v", dormant)
+	}
+	rows, err := db.ListSubdomains(ctx, "", 10)
+	if err != nil {
+		t.Fatalf("ListSubdomains: %v", err)
+	}
+	if rows[0].GateClass != "customer" {
+		t.Fatalf("dormant marker must not touch class: %+v", rows[0])
+	}
+	if !strings.Contains(rows[0].GateSignal, "dormant") ||
+		strings.Count(rows[0].GateSignal, "dormant") != 1 {
+		t.Fatalf("signal marker wrong: %q", rows[0].GateSignal)
+	}
+	if err := db.MarkSubdomainDormant(ctx, "missing.example.com"); err != nil {
+		t.Fatalf("marking unknown host must be a no-op: %v", err)
+	}
+}
+
+func TestPackRoundTrip(t *testing.T) {
+	values := []string{"has|pipe", "plain"}
+	packed := joinPack(values)
+	got := splitPack(packed)
+	if len(got) != 2 || got[0] != "has|pipe" || got[1] != "plain" {
+		t.Fatalf("pack round trip broken: %q -> %v", packed, got)
+	}
+	if splitPack("") != nil {
+		t.Fatal("empty pack must split to nil")
+	}
+}
+
+func TestDNSUpsertDedupes(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	if err := db.UpsertDNS(ctx, "example.com", "A", "192.0.2.1", 300); err != nil {
+		t.Fatalf("UpsertDNS: %v", err)
+	}
+	if err := db.UpsertDNS(ctx, "example.com", "A", "192.0.2.1", 300); err != nil {
+		t.Fatalf("UpsertDNS second: %v", err)
+	}
+	records, err := db.ListDNS(ctx, "A", 10)
+	if err != nil {
+		t.Fatalf("ListDNS: %v", err)
+	}
+	if len(records) != 1 {
+		t.Fatalf("dns dedupe failed: %d records", len(records))
+	}
+	records, _ = db.ListDNS(ctx, "AAAA", 10)
+	if len(records) != 0 {
+		t.Fatal("rtype filter failed")
+	}
+}
+
+func TestPagesAndPulse(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+
+	page := Page{
+		Hostname:    "example.com",
+		URL:         "https://example.com/",
+		StatusCode:  200,
+		Title:       "home",
+		ContentType: "text/html",
+		Tech:        []string{"nextjs"},
+		BodyHash:    "abc123",
+	}
+	if err := db.UpsertPage(ctx, page); err != nil {
+		t.Fatalf("UpsertPage: %v", err)
+	}
+	page.Tech = append(page.Tech, "jquery")
+	if err := db.UpsertPage(ctx, page); err != nil {
+		t.Fatalf("UpsertPage overwrite: %v", err)
+	}
+	pages, err := db.ListPages(ctx, "example.com", 10)
+	if err != nil {
+		t.Fatalf("ListPages: %v", err)
+	}
+	if len(pages) != 1 || len(pages[0].Tech) != 2 {
+		t.Fatalf("page upsert wrong: %+v", pages)
+	}
+
+	now := time.Now()
+	if err := db.UpsertPulseResult(ctx, PulseResult{
+		URL:            "https://example.com/old",
+		Classification: "dead",
+		StatusCode:     404,
+	}, now); err != nil {
+		t.Fatalf("UpsertPulseResult: %v", err)
+	}
+	results, err := db.ListPulseResults(ctx, "example.com", 10)
+	if err != nil {
+		t.Fatalf("ListPulseResults: %v", err)
+	}
+	if len(results) != 1 || results[0].Classification != "dead" {
+		t.Fatalf("pulse rows wrong: %+v", results)
+	}
+}
+
+func TestCVEMemoRoundTrip(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+
+	_, err := db.GetCVEMemo(ctx, "nginx", "k=nginx")
+	if err == nil {
+		t.Fatal("memo miss must error")
+	}
+	if err := db.PutCVEMemo(ctx, "nginx", "k=nginx", `[{"id":"CVE-1"}]`, time.Now()); err != nil {
+		t.Fatalf("PutCVEMemo: %v", err)
+	}
+	result, err := db.GetCVEMemo(ctx, "nginx", "k=nginx")
+	if err != nil {
+		t.Fatalf("GetCVEMemo: %v", err)
+	}
+	if result != `[{"id":"CVE-1"}]` {
+		t.Fatalf("memo value wrong: %q", result)
+	}
+}
+
+func TestLogEventsFilterAndTail(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+
+	runID, err := db.StartRun(ctx, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 5; i++ {
+		stage := "scout"
+		level := "info"
+		if i == 3 {
+			stage = "surface"
+			level = "error"
+		}
+		if err := db.AddLogEvent(ctx, runID, time.Now(), stage, level,
+			"host.example.com", "event", "detail"); err != nil {
+			t.Fatalf("AddLogEvent: %v", err)
+		}
+	}
+
+	events, err := db.ListLogEvents(ctx, LogFilter{RunID: runID, Tail: 10})
+	if err != nil {
+		t.Fatalf("ListLogEvents: %v", err)
+	}
+	if len(events) != 5 {
+		t.Fatalf("expected 5 events, got %d", len(events))
+	}
+	if events[0].ID > events[len(events)-1].ID {
+		t.Fatal("tail not returned in chronological order")
+	}
+
+	events, err = db.ListLogEvents(ctx, LogFilter{RunID: runID, Stage: "surface", Tail: 10})
+	if err != nil {
+		t.Fatalf("ListLogEvents: %v", err)
+	}
+	if len(events) != 1 || events[0].Stage != "surface" {
+		t.Fatalf("stage filter wrong: %+v", events)
+	}
+
+	events, err = db.ListLogEvents(ctx, LogFilter{RunID: runID, Level: "error", Tail: 10})
+	if err != nil {
+		t.Fatalf("ListLogEvents: %v", err)
+	}
+	if len(events) != 1 {
+		t.Fatalf("level filter wrong: %+v", events)
+	}
+}
+
+func TestTrimRunsAndLogRetention(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+
+	for i := 0; i < 3; i++ {
+		runID, err := db.StartRun(ctx, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.AddLogEvent(ctx, runID, time.Now(), "scout", "info", "", "e", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.TrimRuns(ctx, 2); err != nil {
+		t.Fatalf("TrimRuns: %v", err)
+	}
+	runs, err := db.ListRuns(ctx, 10)
+	if err != nil {
+		t.Fatalf("ListRuns: %v", err)
+	}
+	if len(runs) != 2 {
+		t.Fatalf("expected 2 runs after trim, got %d", len(runs))
+	}
+	for _, run := range runs {
+		events, err := db.ListLogEvents(ctx, LogFilter{RunID: run.ID, Tail: 100})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(events) != 1 {
+			t.Fatalf("orphan logs for run %d", run.ID)
+		}
+	}
+}
+
+func TestSanitizeDomain(t *testing.T) {
+	if _, err := sanitizeDomain("../evil"); err == nil {
+		t.Fatal("path traversal must fail")
+	}
+	if _, err := sanitizeDomain(""); err == nil {
+		t.Fatal("empty domain must fail")
+	}
+	if got, err := sanitizeDomain("Example.COM."); err != nil || got != "example.com" {
+		t.Fatalf("normalization wrong: %q %v", got, err)
+	}
+}
+
+func TestStoreDeleteAndList(t *testing.T) {
+	dir := t.TempDir()
+	st, err := New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := st.Open(context.Background(), "example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+
+	domains, err := st.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(domains) != 1 || domains[0] != "example.com" {
+		t.Fatalf("list wrong: %v", domains)
+	}
+	if err := st.Delete("example.com"); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	domains, _ = st.List()
+	if len(domains) != 0 {
+		t.Fatalf("delete left files: %v", domains)
+	}
+}
+
+// TestListEndpointsEscapesLIKE pins the literal-match contract for the
+// endpoints query: a percent in the filter must not act as a wildcard.
+func TestListEndpointsEscapesLIKE(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	if err := db.UpsertEndpoint(ctx, "/api/100%_ready", "https://example.com/b.js", true); err != nil {
+		t.Fatalf("UpsertEndpoint: %v", err)
+	}
+	if err := db.UpsertEndpoint(ctx, "/api/v1/users", "https://example.com/b.js", true); err != nil {
+		t.Fatalf("UpsertEndpoint: %v", err)
+	}
+
+	rows, err := db.ListEndpoints(ctx, "100%_ready", 10)
+	if err != nil {
+		t.Fatalf("ListEndpoints: %v", err)
+	}
+	if len(rows) != 1 || rows[0].Endpoint != "/api/100%_ready" {
+		t.Fatalf("literal percent must match exactly, got %+v", rows)
+	}
+}
+
+func TestSchemaVersionDowngradeFails(t *testing.T) {
+	dir := t.TempDir()
+	st, err := New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := st.Open(context.Background(), "example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.db.Exec(`UPDATE schema_version SET version = 999`); err != nil {
+		t.Fatal(err)
+	}
+	// Reopen the same file through a fresh store handle: the newer
+	// schema must fail loudly instead of half-working.
+	st2, err := New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := st2.Open(context.Background(), "example.com")
+	if err == nil {
+		_ = reopened.Close()
+		t.Fatal("newer schema must fail to open")
+	}
+	if !strings.Contains(err.Error(), "newer") {
+		t.Fatalf("wrong error: %v", err)
+	}
+}

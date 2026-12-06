@@ -1,0 +1,256 @@
+// Package config test: strict decode, layering, validation, seeding.
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestStrictDecodeRejectsUnknownKeys(t *testing.T) {
+	dir := writeConfigDir(t, defaultConfigTOML+"\n[future_section]\nkey = 1\n")
+	_, err := Load(dir)
+	if err == nil {
+		t.Fatal("unknown section must fail")
+	}
+	if !strings.Contains(err.Error(), "unknown config keys") ||
+		!strings.Contains(err.Error(), "future_section.key") {
+		t.Fatalf("wrong error: %v", err)
+	}
+}
+
+func TestStrictDecodeRejectsUnknownKeyInKnownSection(t *testing.T) {
+	dir := writeConfigDir(t, strings.Replace(defaultConfigTOML,
+		"max_concurrent_jobs = 1", "max_concurrent_jobs = 1\nwrong_key = 2", 1))
+	_, err := Load(dir)
+	if err == nil || !strings.Contains(err.Error(), "jobs.wrong_key") {
+		t.Fatalf("wrong error: %v", err)
+	}
+}
+
+func TestOperatorValuesOverrideTemplate(t *testing.T) {
+	dir := writeConfigDir(t, strings.Replace(defaultConfigTOML,
+		"max_concurrent_jobs = 1", "max_concurrent_jobs = 3", 1))
+	cfg, err := Load(dir)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Jobs.MaxConcurrentJobs != 3 {
+		t.Fatalf("operator value lost: %d", cfg.Jobs.MaxConcurrentJobs)
+	}
+	if cfg.Surface.MaxPagesPerHost != 75 {
+		t.Fatalf("template default lost: %d", cfg.Surface.MaxPagesPerHost)
+	}
+}
+
+func TestValidationRejectsBadValues(t *testing.T) {
+	dir := writeConfigDir(t, strings.Replace(defaultConfigTOML,
+		"max_requests_per_second = 2.0", "max_requests_per_second = 200.0", 1))
+	_, err := Load(dir)
+	if err == nil || !strings.Contains(err.Error(), "max_requests_per_second") {
+		t.Fatalf("rate ceiling must fail validation: %v", err)
+	}
+}
+
+func TestValidationRejectsBadScanType(t *testing.T) {
+	dir := writeConfigDir(t, strings.Replace(defaultConfigTOML,
+		"scan_type = \"auto\"", "scan_type = \"stealth\"", 1))
+	_, err := Load(dir)
+	if err == nil || !strings.Contains(err.Error(), "scan_type") {
+		t.Fatalf("bad scan_type must fail: %v", err)
+	}
+}
+
+// writeConfigDir materializes a config tree with the given content as
+// its default.toml.
+func writeConfigDir(t *testing.T, content string) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "default.toml"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestResolvePathsHonorsEnvOverrides(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	override := t.TempDir()
+	t.Setenv("SEVER_CONFIG", override)
+
+	paths, err := ResolvePaths()
+	if err != nil {
+		t.Fatalf("ResolvePaths: %v", err)
+	}
+	if filepath.Base(paths.ConfigDir) != "config" || filepath.Dir(paths.ConfigDir) != override {
+		t.Fatalf("SEVER_CONFIG override lost: %s", paths.ConfigDir)
+	}
+	if filepath.Base(paths.SignaturesDir) != "signatures" || filepath.Dir(paths.SignaturesDir) != override {
+		t.Fatalf("signatures dir not relocated with the tree: %s", paths.SignaturesDir)
+	}
+	if filepath.Base(filepath.Dir(paths.TargetsDir)) != "sever" {
+		t.Fatalf("unexpected targets dir: %s", paths.TargetsDir)
+	}
+}
+
+// TestSeedRestoresBaseAndLeavesOperatorFiles pins the ownership
+// contract: a modified base file is rewritten from the embedded set,
+// an operator overlay outside base/ stays byte-identical.
+func TestSeedRestoresBaseAndLeavesOperatorFiles(t *testing.T) {
+	paths := Paths{
+		ConfigDir:     filepath.Join(t.TempDir(), "config"),
+		SignaturesDir: filepath.Join(t.TempDir(), "signatures"),
+		TargetsDir:    t.TempDir(),
+		CacheDir:      t.TempDir(),
+	}
+	base := []SeedFile{
+		{Name: "tech-literals.toml", Content: []byte("schema_version = 1\n")},
+		{Name: "secrets.toml", Content: []byte("schema_version = 1\n")},
+	}
+	if err := Seed(paths, base); err != nil {
+		t.Fatalf("Seed: %v", err)
+	}
+
+	basePath := filepath.Join(paths.SignaturesDir, "base", "tech-literals.toml")
+	if err := os.WriteFile(basePath, []byte("# operator tampering\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	overlayPath := filepath.Join(paths.SignaturesDir, "20-operator.toml")
+	if err := os.WriteFile(overlayPath, []byte("# operator overlay\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfgBasePath := filepath.Join(paths.ConfigDir, "default.toml")
+	original, err := os.ReadFile(cfgBasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfgBasePath, []byte("# tampered template\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := Seed(paths, base); err != nil {
+		t.Fatalf("second Seed: %v", err)
+	}
+
+	restored, err := os.ReadFile(basePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(restored) != "schema_version = 1\n" {
+		t.Fatalf("modified base file not restored: %q", restored)
+	}
+	cfgRestored, err := os.ReadFile(cfgBasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(cfgRestored) != string(original) {
+		t.Fatal("modified config template not restored")
+	}
+	overlay, err := os.ReadFile(overlayPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(overlay) != "# operator overlay\n" {
+		t.Fatal("seed touched an operator overlay")
+	}
+}
+
+// TestSeedReconcilesStaleBaseFiles pins the reconciliation rule: a
+// base-side file the embedded set no longer carries is removed at the
+// next startup.
+func TestSeedReconcilesStaleBaseFiles(t *testing.T) {
+	paths := Paths{
+		ConfigDir:     filepath.Join(t.TempDir(), "config"),
+		SignaturesDir: filepath.Join(t.TempDir(), "signatures"),
+		TargetsDir:    t.TempDir(),
+		CacheDir:      t.TempDir(),
+	}
+	base := []SeedFile{{Name: "tech-literals.toml", Content: []byte("schema_version = 1\n")}}
+	if err := Seed(paths, base); err != nil {
+		t.Fatalf("Seed: %v", err)
+	}
+	retired := filepath.Join(paths.SignaturesDir, "base", "retired.toml")
+	if err := os.WriteFile(retired, []byte("schema_version = 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := Seed(paths, base); err != nil {
+		t.Fatalf("second Seed: %v", err)
+	}
+	if _, err := os.Stat(retired); !os.IsNotExist(err) {
+		t.Fatalf("stale base file survived reconciliation: %v", err)
+	}
+}
+
+// TestLoadLayersOperatorFilesOverDefault pins the directory layering:
+// later operator files win field-level replacement, keys only in an
+// earlier file survive, and an unknown key fails naming its file.
+func TestLoadLayersOperatorFilesOverDefault(t *testing.T) {
+	dir := writeConfigDir(t, defaultConfigTOML)
+	first := filepath.Join(dir, "10-first.toml")
+	firstContent := "[jobs]\nmax_concurrent_jobs = 4\n\n[surface]\nmax_requests_per_second = 3.0\n"
+	if err := os.WriteFile(first, []byte(firstContent), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	second := filepath.Join(dir, "20-second.toml")
+	secondContent := "[jobs]\nmax_concurrent_jobs = 6\n"
+	if err := os.WriteFile(second, []byte(secondContent), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := Load(dir)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Jobs.MaxConcurrentJobs != 6 {
+		t.Fatalf("later operator file must win: %d", cfg.Jobs.MaxConcurrentJobs)
+	}
+	if cfg.Surface.MaxRequestsPerSecond != 3.0 {
+		t.Fatalf("key only in the earlier file lost: %v", cfg.Surface.MaxRequestsPerSecond)
+	}
+
+	if err := os.WriteFile(second, []byte("[jobs]\nwrong_key = 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err = Load(dir)
+	if err == nil {
+		t.Fatal("unknown key in the second operator file must fail")
+	}
+}
+
+func TestLoadRejectsMissingDefault(t *testing.T) {
+	_, err := Load(filepath.Join(t.TempDir(), "missing"))
+	if err == nil {
+		t.Fatal("missing config default must fail")
+	}
+}
+
+func TestLoadRejectsEmptyPath(t *testing.T) {
+	_, err := Load("")
+	if err == nil || !strings.Contains(err.Error(), "empty") {
+		t.Fatalf("empty path must fail: %v", err)
+	}
+}
+
+func TestNewTunableKeysLoad(t *testing.T) {
+	cfg, err := LoadDefault()
+	if err != nil {
+		t.Fatalf("LoadDefault: %v", err)
+	}
+	if cfg.Scout.ArchiveTimeoutSeconds != 75 ||
+		cfg.Scout.ArchiveWorkers != 4 ||
+		cfg.Scout.ResolutionWorkers != 8 ||
+		cfg.Scout.DNSQueryTimeoutSeconds != 5.0 ||
+		cfg.IP.ResolveWorkers != 8 ||
+		cfg.Surface.CrawlLanes != 4 ||
+		cfg.Surface.CrawlJitter != 0.5 ||
+		cfg.Surface.PulseJitter != 0.2 ||
+		cfg.Fetch.DefaultViewLimit != 50 ||
+		cfg.Fetch.DefaultLogTail != 50 {
+		t.Fatalf("new tunable defaults wrong: %+v %+v", cfg.Scout, cfg.Surface)
+	}
+	// Removed keys must be gone from the template: loading fails
+	// loudly if the TOML still carried them.
+	// (PlatformMaxPages and MaxFileBytes no longer exist as fields,
+	// so their presence in the TOML would fail strict decode above.)
+}

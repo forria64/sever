@@ -1,0 +1,2479 @@
+schema_version = 1
+
+# Binary-owned base: gated tech regexes.
+#
+# The sever binary rewrites this file at every startup. Do not fall in
+# love with anything you write here; it will not survive the night.
+# To add your own patterns, put a *.toml file one level up, in the
+# signatures directory, and declare a [[tech_regex]] table. Same shape
+# as below: name, source, mode, and a pattern list where every regex
+# drags a gate literal along as its cheap bodyguard.
+#
+# What lives here: regular expressions for the fingerprints that need
+# to count things - versions, mostly. The gate is a plain substring
+# that must appear in the text before the regex gets to try, so the
+# expensive pattern never runs in the wrong neighborhood. If your
+# regex captures something, capture group one had better be the
+# version: the loader walks the pattern and rejects any group one
+# that can swallow text that is not a number. It has no sense of
+# humor about this. Neither should you.
+#
+# Gated regex signatures. The gate literal runs before the pattern as a
+# cheap prefilter; the gate is a plain substring that must be present in
+# the source text for the pattern to be tried. A capture group one, when
+# present, is the product version (the group-1 convention): the loader
+# rejects entries whose group one can capture non-version text. The
+# optional product field names the canonical NVD/CPE product; absent
+# fields fall back to the normalized entry name.
+
+[[tech_regex]]
+name = "nextjs"
+source = "header"
+mode = "any"
+product = "next"
+pattern = [{ regex = '(?i)x-powered-by: *Next\.js ?([0-9][0-9.]*)', gate = "x-powered-by:" }]
+
+[[tech_regex]]
+name = "vite"
+source = "body"
+mode = "any"
+pattern = [{ regex = '/assets/[a-z0-9_-]+-[a-z0-9_-]{8}\.(?:js|mjs|css)', gate = "/assets/" }]
+
+[[tech_regex]]
+name = "aerocms"
+source = "body"
+mode = "all"
+pattern = [{ regex = 'content="[^"]*aerocms', gate = 'content="' }]
+
+[[tech_regex]]
+name = "akamai-bot-manager"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'set-cookie:\s*_abck=|set-cookie:\s*bm_sv=|set-cookie:\s*ak_bmsc=|set-cookie:\s*bm_sz=|set-cookie:\s*bm_mi=', gate = "set-cookie:s" }]
+
+[[tech_regex]]
+name = "apache"
+aliases = [
+  { from = "Apache", to = "apache_httpd" },
+]
+source = "header"
+mode = "all"
+pattern = [{ regex = "apache+", gate = "server:" }]
+
+[[tech_regex]]
+name = "default-apache-test-all"
+source = "body"
+mode = "any"
+pattern = [{ regex = '<title>.*?apache(|\d+) .*?(default|test).*?</title>|<title>(default|test).*? apache(|\d+).*?</title>', gate = "</title>" }]
+
+[[tech_regex]]
+name = "apostrophecms"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'window\.apos\s*=|/modules/apostrophe-', gate = "/modules/apostrophe-" }]
+
+[[tech_regex]]
+name = "appcms"
+source = "body"
+mode = "all"
+pattern = [{ regex = '<!-- powerd by appcms (?:.*) -->', gate = "<!-- powerd by appcms " }]
+
+[[tech_regex]]
+name = "apprise-api"
+source = "body"
+mode = "all"
+pattern = [{ regex = '<title>\s*apprise api\s*</title>', gate = "apprise apis" }]
+
+[[tech_regex]]
+name = "autobahn-python"
+source = "body"
+mode = "all"
+pattern = [{ regex = '<h1>autobahnpython([ 0-9.]+)<\/h1>', gate = "<h1>autobahnpython" }]
+
+[[tech_regex]]
+name = "bagisto"
+source = "body"
+mode = "all"
+pattern = [{ regex = '<meta\s+name="generator"\s+content="bagisto"', gate = 'name="generator"s' }]
+
+[[tech_regex]]
+name = "bahmni"
+source = "body"
+mode = "all"
+pattern = [{ regex = "<title>bahmni(?: home)?</title>", gate = "<title>bahmni" }]
+
+[[tech_regex]]
+name = "basic-auth"
+source = "header"
+mode = "all"
+pattern = [{ regex = "www-authenticate: basic", gate = "www-authenticate: basic" }]
+
+[[tech_regex]]
+name = "boa-web-server"
+source = "header"
+mode = "any"
+pattern = [{ regex = "server: boa/", gate = "server: boa/" }]
+
+[[tech_regex]]
+name = "bulma"
+source = "body"
+mode = "any"
+pattern = [{ regex = '(?:/|")bulma(?:\.min)?\.css', gate = "bulma" }]
+
+[[tech_regex]]
+name = "caobox-cms"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'caobox|caobox\s+(v[0-9.]+)|<title>caobox cms', gate = "<title>caobox cms" }]
+
+[[tech_regex]]
+name = "chevereto"
+source = "body"
+mode = "all"
+pattern = [{ regex = 'content="chevereto(?:.*)">', gate = 'content="chevereto' }]
+
+[[tech_regex]]
+name = "ckan"
+source = "body"
+mode = "all"
+pattern = [{ regex = '<meta name="generator" content="ckan [^"<]+"\s*/?>', gate = '<meta name="generator" content="ckan ' }]
+
+[[tech_regex]]
+name = "cmsimple"
+source = "body"
+mode = "any"
+pattern = [{ regex = "content=[\"']cmsimple(?:[\"'\\s>])", gate = "content=" }]
+
+[[tech_regex]]
+name = "craft-cms"
+source = "header"
+mode = "any"
+pattern = [{ regex = "set-cookie: (?:craft|craft)", gate = "set-cookie: " }]
+
+[[tech_regex]]
+name = "craft-cms"
+source = "body"
+mode = "any"
+pattern = [{ regex = "craft_csrf_token", gate = "craft_csrf_token" }]
+
+[[tech_regex]]
+name = "cups"
+source = "header"
+mode = "any"
+pattern = [{ regex = '(?mi)^server: cups\b', gate = "server: cupsb" }]
+
+[[tech_regex]]
+name = "cvsweb"
+source = "body"
+mode = "all"
+pattern = [{ regex = 'content=".*cvsweb.*"', gate = 'content="' }]
+
+[[tech_regex]]
+name = "dataverse"
+source = "body"
+mode = "all"
+pattern = [{ regex = "<title>[^<]*dataverse[^<]*</title>", gate = "dataverse" }]
+
+[[tech_regex]]
+name = "default-codeigniter-page"
+source = "body"
+mode = "all"
+pattern = [{ regex = '^<title>welcome to codeigniter\s?(?:[0-9]!)?</title>$', gate = "<title>welcome to codeigniters" }]
+
+[[tech_regex]]
+name = "docusaurus"
+source = "body"
+mode = "all"
+pattern = [{ regex = '<meta name="generator" content="docusaurus v[0-9]+\.[0-9]+', gate = '<meta name="generator" content="docusaurus v' }]
+
+[[tech_regex]]
+name = "easyappointments"
+source = "body"
+mode = "all"
+pattern = [{ regex = '<title>[^<]+\| easy!appointments</title>', gate = "| easy!appointments</title>" }]
+
+[[tech_regex]]
+name = "empirecms"
+source = "body"
+mode = "any"
+pattern = [{ regex = "<meta (?:.*)empirecms(?:.*)>", gate = "empirecms" }]
+
+[[tech_regex]]
+name = "centos-eol"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'apache/(?:\d+\.\d+\.\d+) \((?:centos|centos)\)', gate = "apache/" }]
+
+[[tech_regex]]
+name = "erxes"
+source = "body"
+mode = "all"
+pattern = [{ regex = "<title>erxes(?:.*)</title>", gate = "<title>erxes" }]
+
+[[tech_regex]]
+name = "evershop"
+source = "body"
+mode = "all"
+pattern = [{ regex = "<(?:script|link)[^>]+/assets/frontstore/", gate = "/assets/frontstore/" }]
+
+[[tech_regex]]
+name = "filerun"
+source = "body"
+mode = "all"
+pattern = [{ regex = "<title>[^<]*filerun[^<]*</title>", gate = "</title>" }]
+
+[[tech_regex]]
+name = "firezone"
+source = "body"
+mode = "all"
+pattern = [{ regex = "<title>[^<]*firezone[^<]*</title>", gate = "firezone" }]
+
+[[tech_regex]]
+name = "flagsmith"
+source = "body"
+mode = "all"
+pattern = [{ regex = "<title>flagsmith - feature flags, feature toggles and remote config[^<]*</title>", gate = "<title>flagsmith - feature flags, feature toggles and remote config" }]
+
+[[tech_regex]]
+name = "flowweb"
+source = "header"
+mode = "any"
+pattern = [{ regex = "flowweb/[0-9.]+", gate = "flowweb/" }]
+
+[[tech_regex]]
+name = "frontaccounting"
+source = "body"
+mode = "all"
+pattern = [{ regex = "<title>frontaccounting[^<]+login</title>", gate = "<title>frontaccounting" }]
+
+[[tech_regex]]
+name = "funkwhale"
+source = "body"
+mode = "all"
+pattern = [{ regex = '''<meta\s+name=["']?generator["']?\s+content=["']?funkwhale["']?''', gate = "name=\"generator\"" }]
+
+[[tech_regex]]
+name = "gabia-server"
+source = "header"
+mode = "all"
+pattern = [{ regex = "server: gabia", gate = "server: gabia" }]
+
+[[tech_regex]]
+name = "galaxy-project"
+source = "body"
+mode = "all"
+pattern = [{ regex = '(?is)<title>\s*galaxy(?:\s*\|[^<]*)?\s*</title>', gate = "<title>s" }]
+
+[[tech_regex]]
+name = "gitbook"
+source = "body"
+mode = "any"
+pattern = [{ regex = "<title>.*[gg]it[bb]ook</title>|<title>.*· [gg]it[bb]ook.*</title>", gate = "ook</title>" }]
+
+[[tech_regex]]
+name = "goliath"
+source = "header"
+mode = "any"
+pattern = [{ regex = "goliath+", gate = "x-goliath" }]
+
+[[tech_regex]]
+name = "firebase-urls"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'firebaseio\.com' }]
+
+[[tech_regex]]
+name = "growthbook"
+source = "body"
+mode = "all"
+pattern = [{ regex = "<title[^>]*>growthbook</title>", gate = ">growthbook</title>" }]
+
+[[tech_regex]]
+name = "gunicorn"
+source = "header"
+mode = "any"
+pattern = [{ regex = "gunicorn+", gate = "gunicorn" }]
+
+[[tech_regex]]
+name = "htmly"
+source = "body"
+mode = "all"
+pattern = [
+  { regex = '<meta name="generator" content="htmly(?: v[0-9.]+)?"\s*/?>', gate = '<meta name="generator" content="htmly' },
+  { regex = "href=[\"'][^\"']*/feed/rss[\"']", gate = "/feed/rss" },
+]
+
+[[tech_regex]]
+name = "impresscms"
+source = "body"
+mode = "all"
+pattern = [{ regex = "(?:impresscms)", gate = "impresscms" }]
+
+[[tech_regex]]
+name = "inertiajs"
+source = "body"
+mode = "any"
+pattern = [{ regex = "data-page=\"[^\"]*&quot;component&quot;[^\"]*&quot;props&quot;[^\"]*&quot;url&quot;|data-page='[^']*\"component\":[^']*\"props\":[^']*\"url\":|<script[^>]*data-page=[\"'][^>]*>[^<]*\"component\":[^<]*\"props\":[^<]*\"url\":", gate = "&quot;component&quot;" }]
+
+[[tech_regex]]
+name = "inertiajs"
+source = "header"
+mode = "any"
+pattern = [{ regex = '(?im)^vary:[^\r\n]*x-inertia', gate = "x-inertia" }]
+
+[[tech_regex]]
+name = "jboss"
+source = "body"
+mode = "any"
+pattern = [{ regex = "<title>welcome to jboss(?:.*)</title>", gate = "<title>welcome to jboss" }]
+
+[[tech_regex]]
+name = "jirafeau"
+source = "body"
+mode = "all"
+pattern = [{ regex = "<title>jirafeau[^<]*</title>", gate = "<title>jirafeau" }]
+
+[[tech_regex]]
+name = "keila"
+source = "body"
+mode = "all"
+pattern = [{ regex = '(?is)<title>\s*sign in\s*·\s*keila\s*</title>', gate = "<title>s" }]
+
+[[tech_regex]]
+name = "kener"
+source = "body"
+mode = "all"
+pattern = [{ regex = "<title>kener - (?:open source )?status page system</title>", gate = "status page system</title>" }]
+
+[[tech_regex]]
+name = "kodexplorer"
+source = "body"
+mode = "any"
+pattern = [{ regex = "<title>.* - powered by kodexplorer</title>", gate = " - powered by kodexplorer</title>" }]
+
+[[tech_regex]]
+name = "lexmark"
+source = "body"
+mode = "all"
+pattern = [{ regex = "<title>lexmark (?:.*)</title>", gate = "<title>lexmark " }]
+
+[[tech_regex]]
+name = "libretime"
+source = "body"
+mode = "all"
+pattern = [{ regex = "<title>[^<]*libretime</title>", gate = "libretime</title>" }]
+
+[[tech_regex]]
+name = "lizmap"
+source = "body"
+mode = "all"
+pattern = [{ regex = "<title>[^<]*lizmap[^<]*</title>", gate = "</title>" }]
+
+[[tech_regex]]
+name = "magento"
+source = "body"
+mode = "any"
+pattern = [{ regex = "^magento/.*$", gate = "magento/" }]
+
+[[tech_regex]]
+name = "mailu"
+source = "body"
+mode = "all"
+pattern = [{ regex = '<title>mailu-admin\s*\|[^<]+</title>', gate = "<title>mailu-admins" }]
+
+[[tech_regex]]
+name = "materialize-css"
+source = "body"
+mode = "any"
+pattern = [{ regex = '''href=["'][^"']*materialize(?:[\.-]min)?\.css|src=["'][^"']*materialize(?:[\.-]min)?\.js|class=["'][^"']*waves-effect|class=["'][^"']*materialize-textarea''', gate = "materialize-textarea" }]
+
+[[tech_regex]]
+name = "mathesar"
+source = "body"
+mode = "all"
+pattern = [{ regex = '/static/icons/favicon\.[a-f0-9]+\.ico', gate = "/static/icons/favicon." }]
+
+[[tech_regex]]
+name = "metasfresh"
+source = "body"
+mode = "all"
+pattern = [
+  { regex = "<title>metasfresh</title>", gate = "<title>metasfresh</title>" },
+  { regex = '/bundle-[a-z0-9-]+\.js', gate = "/bundle-" },
+]
+
+[[tech_regex]]
+name = "mezzanine-cms"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'mezzanine\s+(v[0-9.]+)|<title>mezzanine cms', gate = "<title>mezzanine cms" }]
+
+[[tech_regex]]
+name = "microsoft-sharepoint"
+aliases = [
+  { from = "microsoft-sharepoint", to = "sharepoint-server" },
+]
+source = "header"
+mode = "any"
+pattern = [{ regex = "(?:microsoftsharepointteamservices:)", gate = "microsoftsharepointteamservices:" }]
+
+[[tech_regex]]
+name = "miniupnpd"
+source = "header"
+mode = "any"
+pattern = [{ regex = "miniupnpd", gate = "miniupnpd" }]
+
+[[tech_regex]]
+name = "mochiweb"
+source = "header"
+mode = "any"
+pattern = [{ regex = "mochiweb", gate = "mochiweb" }]
+
+[[tech_regex]]
+name = "mojoportal"
+source = "body"
+mode = "all"
+pattern = [
+  { regex = "powered by mojoportal", gate = "powered by mojoportal" },
+  { regex = "title=['\"]mojoportal", gate = "mojoportal" },
+  { regex = "alt=['\"]mojoportal", gate = "mojoportal" },
+]
+
+[[tech_regex]]
+name = "nginx"
+source = "header"
+mode = "all"
+pattern = [{ regex = "nginx/[0-9.]+", gate = "nginx/" }]
+
+[[tech_regex]]
+name = "nymea"
+source = "header"
+mode = "all"
+pattern = [{ regex = '(?mi)^server:\s*nymea/[0-9]', gate = "server:s" }]
+
+[[tech_regex]]
+name = "omeka-s"
+source = "body"
+mode = "all"
+pattern = [{ regex = "<title>[^<]*omeka s[^<]*</title>", gate = "</title>" }]
+
+[[tech_regex]]
+name = "open-journal-systems"
+source = "body"
+mode = "all"
+pattern = [{ regex = '''<meta\s+name=["']generator["']\s+content=["']open\s+journal\s+systems''', gate = "name=\"generator\"" }]
+
+[[tech_regex]]
+name = "openelis"
+source = "body"
+mode = "all"
+pattern = [{ regex = "<title>openelis</title>", gate = "<title>openelis</title>" }]
+
+[[tech_regex]]
+name = "openmrs"
+source = "body"
+mode = "all"
+pattern = [{ regex = "<title>[^<]*openmrs[^<]*</title>", gate = "</title>" }]
+
+[[tech_regex]]
+name = "parseable"
+source = "body"
+mode = "all"
+pattern = [{ regex = '<title>parseable(?: log storage| \| (?:fast )?observability[^<]*)</title>', gate = "<title>parseable" }]
+
+[[tech_regex]]
+name = "pbootcms"
+source = "body"
+mode = "any"
+pattern = [{ regex = "<title>pbootcms(?:.*)</title>", gate = "<title>pbootcms" }]
+
+[[tech_regex]]
+name = "pingvin-share"
+source = "body"
+mode = "all"
+pattern = [{ regex = "<title>[^<]*pingvin share[^<]*</title>", gate = "pingvin share" }]
+
+[[tech_regex]]
+name = "pluxml"
+source = "body"
+mode = "all"
+pattern = [
+  { regex = '''href=["'][^"']*/themes/[^/]+/css/plucss(?:\.min)?\.css\?v=[0-9.]+''', gate = "/css/plucss" },
+  { regex = '''href=["'][^"']*/feed\.php\?rss/commentaires["']''', gate = "/feed.php?rss/commentaires" },
+]
+
+[[tech_regex]]
+name = "posthog-rum"
+source = "body"
+mode = "any"
+pattern = [{ regex = '''window\.posthog|api_host["']?\s*:\s*["'][^"']*posthog|posthog\.init\s*\(''', gate = "window.posthog" }]
+
+[[tech_regex]]
+name = "prestashop"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'powered by <a\s+[^>]+>prestashop|<!-- /block [a-z ]+ module (?:header|top)?\s?-->|<!-- /module block [a-z ]+ -->', gate = "<!-- /module block " }]
+
+[[tech_regex]]
+name = "projectsend"
+source = "body"
+mode = "all"
+pattern = [{ regex = 'provided by <a href="https?:\/\/www\.projectsend\.org\/" target="_blank">projectsend<\/a>', gate = '://www.projectsend.org/" target="_blank">projectsend</a>' }]
+
+[[tech_regex]]
+name = "publii"
+source = "body"
+mode = "all"
+pattern = [{ regex = '''href=["'][^"']*/assets/css/style\.css\?v=[a-f0-9]+''', gate = "/assets/css/style.css?v=" }]
+
+[[tech_regex]]
+name = "rseenet"
+source = "body"
+mode = "any"
+pattern = [{ regex = "<title>r-seenet (?:.*)</title>", gate = "<title>r-seenet " }]
+
+[[tech_regex]]
+name = "sailsjs"
+source = "header"
+mode = "all"
+pattern = [{ regex = 'set-cookie:\s*sails\.sid=', gate = "set-cookie:s" }]
+
+[[tech_regex]]
+name = "semantic-ui"
+source = "body"
+mode = "any"
+pattern = [{ regex = '''href=["'][^"']*semantic(?:[\.-]min)?\.css|src=["'][^"']*semantic(?:[\.-]min)?\.js''', gate = "semantic.min.css" }]
+
+[[tech_regex]]
+name = "senaite"
+source = "body"
+mode = "all"
+pattern = [{ regex = "<title>[^<]*senaite[^<]*</title>", gate = "</title>" }]
+
+[[tech_regex]]
+name = "smartstore"
+source = "body"
+mode = "all"
+pattern = [{ regex = '<meta name="generator" content="smartstore (?:.*)" />', gate = '<meta name="generator" content="smartstore ' }]
+
+[[tech_regex]]
+name = "spip"
+source = "header"
+mode = "all"
+pattern = [
+  { regex = "composed-by: spip", gate = "composed-by: spip" },
+  { regex = "x-spip-cache:", gate = "x-spip-cache:" },
+]
+
+[[tech_regex]]
+name = "statamic"
+source = "header"
+mode = "any"
+pattern = [{ regex = "x-powered-by:(?:.*)statamic", gate = "x-powered-by:" }]
+
+[[tech_regex]]
+name = "statping-ng"
+source = "body"
+mode = "all"
+pattern = [{ regex = "<title>[^<]*statping[^<]* - service monitoring</title>", gate = " - service monitoring</title>" }]
+
+[[tech_regex]]
+name = "sylius"
+source = "body"
+mode = "all"
+pattern = [{ regex = '(?:id="sylius-cart-button"|class="[^"]*sylius-product-name|data-route="sylius_shop_|/build/sylius-shop-|<title>sylius \|)', gate = ':id="sylius-cart-button"' }]
+
+[[tech_regex]]
+name = "uni-gui-framework"
+source = "body"
+mode = "all"
+pattern = [
+  { regex = 'uni-(\d+\.\d+\.\d+\.\d+)/', gate = "uni-" },
+  { regex = 'univars._extver="(\d+\.\d+\.\d+)"', gate = '_extver="' },
+]
+
+[[tech_regex]]
+name = "uptrace"
+source = "body"
+mode = "all"
+pattern = [{ regex = "<title>uptrace(?:|: open source apm)</title>", gate = ": open source apm" }]
+
+[[tech_regex]]
+name = "weberp"
+source = "body"
+mode = "all"
+pattern = [{ regex = "<title>weberp login screen</title>", gate = "<title>weberp login screen</title>" }]
+
+[[tech_regex]]
+name = "websphere"
+aliases = [
+  { from = "websphere", to = "websphere-application-server" },
+]
+source = "header"
+mode = "any"
+pattern = [{ regex = "websphere application server", gate = "websphere application server" }]
+
+[[tech_regex]]
+name = "winstone"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'server:\s*winstone servlet engine\s*v?[0-9.]+|winstone/[0-9.]+|x-powered-by:\s*servlet/[0-9.]+\s*\(winstone/[0-9.]+\)', gate = "winstone servlet engines" }]
+
+[[tech_regex]]
+name = "zigbee2mqtt"
+source = "body"
+mode = "all"
+pattern = [{ regex = 'href="\./assets/favicon-[a-f0-9]+\.ico"', gate = 'href="./assets/favicon-' }]
+
+[[tech_regex]]
+name = "zincsearch"
+source = "body"
+mode = "all"
+pattern = [{ regex = '\./assets/index[.-][a-za-z0-9_-]+\.js', gate = "./assets/index" }]
+
+[[tech_regex]]
+name = "zk-framework"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'zk framework v?([0-9.]+)|<!-- zk v?([0-9.]+) [\d\s\w]+ -->|zkau/web/js/zk/zk\.wpd\?v=([0-9.]+)|zkau/web/js/zk/zk\.js\?v=([0-9.]+)', gate = "zkau/web/js/zk/zk.wpd?v=" }]
+
+[[tech_regex]]
+name = "zurb-foundation"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'foundation(?:\.min)?\.(?:css|js)', gate = "foundation.min.css" }]
+
+[[tech_regex]]
+name = "aolserver"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'aolserver/?([\d.]+)?', gate = "server:" }]
+
+[[tech_regex]]
+name = "abhicms"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'abhicms\s([\d\.]+)', gate = "abhicms" }]
+
+[[tech_regex]]
+name = "act-on"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'src="[^"]*/cdnr/\d+/acton/bn/tracker/\d+', gate = "/acton/" }]
+
+[[tech_regex]]
+name = "adminer"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = 'adminer</a> <span class="version">([\d.]+)</span>', gate = "adminer</a> <span class=\"version\">" },
+  { regex = '''onclick="bodyclick\(event\);" onload="verifyversion\('([\d.]+)'\);">''', gate = "onclick=\"bodyclickevent;\" onload=\"verifyversion'" }
+]
+
+[[tech_regex]]
+name = "adobe-golive"
+aliases = [
+  { from = "adobe-golive", to = "golive" },
+]
+source = "body"
+mode = "any"
+product = "golive"
+pattern = [{ regex = 'adobe golive(?:\s([\d.]+))?', gate = "adobe golive" }]
+
+[[tech_regex]]
+name = "aegea"
+source = "header"
+mode = "any"
+pattern = [{ regex = '(?:e2\s)?aegea\s(?:v)?([\d\.]+)', gate = "x-powered-by:" }]
+
+[[tech_regex]]
+name = "akka-http"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'akka-http(?:/([\d.]+))?', gate = "server:" }]
+
+[[tech_regex]]
+name = "alinea"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'alinea ([\d.]+)', gate = "alinea " }]
+
+[[tech_regex]]
+name = "all-in-one-seo"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = '<!-- all in one seo ([\d.]+) ', gate = "<!-- all in one seo " },
+  { regex = '<!-- all in one seo pack ([\d.]+) ', gate = "<!-- all in one seo pack " },
+  { regex = 'all in one seo \(aioseo\) ([\d\.]+)', gate = "all in one seo aioseo " }
+]
+
+[[tech_regex]]
+name = "all-in-one-seo-pack"
+aliases = [
+  { from = "all-in-one-seo-pack", to = "all-in-one-seo" },
+]
+source = "body"
+mode = "any"
+product = "all-in-one-seo"
+pattern = [
+  { regex = '<!-- all in one seo pack ([\d.]+) ', gate = "<!-- all in one seo pack " },
+  { regex = 'all in one seo \(aioseo\)\s([\d.]+)', gate = "all in one seo aioseo" }
+]
+
+[[tech_regex]]
+name = "alvandcms"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'alvandcms\s([\d\.]+)', gate = "alvandcms" }]
+
+[[tech_regex]]
+name = "angie"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'angie(?:/([\d\.]+))?', gate = "server:" }]
+
+[[tech_regex]]
+name = "antibot-cloud"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'antibot\.cloud\sv\.\s([\d\.]+)', gate = "antibotcloud" }]
+
+[[tech_regex]]
+name = "apache-apisix"
+aliases = [
+  { from = "apache-apisix", to = "apisix" },
+]
+source = "header"
+mode = "any"
+product = "apisix"
+pattern = [{ regex = 'apisix(?:/([\d\.]+))?', gate = "server:" }]
+
+[[tech_regex]]
+name = "apache-http-server"
+aliases = [
+  { from = "apache-http-server", to = "http-server" },
+]
+source = "header"
+mode = "any"
+product = "http-server"
+pattern = [{ regex = '(?:apache(?:$|/([\d.]+)|[^/-])|(?:^|\b)httpd)', gate = "server:" }]
+
+[[tech_regex]]
+name = "apache-tomcat"
+source = "header"
+mode = "any"
+product = "tomcat"
+pattern = [{ regex = '\btomcat\b(?:-([\d.]+))?', gate = "x-powered-by:" }]
+
+[[tech_regex]]
+name = "apache-traffic-server"
+aliases = [
+  { from = "apache-traffic-server", to = "traffic-server" },
+]
+source = "header"
+mode = "any"
+product = "traffic-server"
+pattern = [{ regex = 'ats/?([\d.]+)?', gate = "server:" }]
+
+[[tech_regex]]
+name = "application-request-routing"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'arr/([\d\.]+)', gate = "x-powered-by:" }]
+
+[[tech_regex]]
+name = "artifactory-web-server"
+aliases = [
+  { from = "artifactory-web-server", to = "artifactory" },
+]
+source = "header"
+mode = "any"
+product = "artifactory"
+pattern = [{ regex = 'artifactory(?:/([\d.]+))?', gate = "server:" }]
+
+[[tech_regex]]
+name = "asciidoctor"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'asciidoctor\s([\d\.]+)', gate = "asciidoctor" }]
+
+[[tech_regex]]
+name = "atlassian-fisheye"
+aliases = [
+  { from = "atlassian-fisheye", to = "fisheye" },
+]
+source = "body"
+mode = "any"
+product = "fisheye"
+pattern = [{ regex = '<title>(?:log in to )?fisheye (?:and crucible )?([\d.]+)?</title>', gate = "<title>" }]
+
+[[tech_regex]]
+name = "bigace"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'bigace ([\d.]+)', gate = "bigace " }]
+
+[[tech_regex]]
+name = "backdrop"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'backdrop cms(?:\s([\d.]+))?', gate = "x-generator:" }]
+
+[[tech_regex]]
+name = "banshee"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'banshee php framework v([\d\.]+)', gate = "x-powered-by:" }]
+
+[[tech_regex]]
+name = "blitz-js"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'blitz\.js?([0-9.]+)?', gate = "x-powered-by:" }]
+
+[[tech_regex]]
+name = "bluefish"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'name="generator" content="bluefish(?:\s([\d.]+))?"', gate = "name=\"generator\"" }]
+
+[[tech_regex]]
+name = "breadcrumb-navxt"
+source = "body"
+mode = "any"
+pattern = [{ regex = '<!-- breadcrumb navxt ([\d\.]+)', gate = "<!-- breadcrumb navxt " }]
+
+[[tech_regex]]
+name = "browsercms"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'browsercms ([\d.]+)', gate = "browsercms " }]
+
+[[tech_regex]]
+name = "chamilo"
+aliases = [
+  { from = "chamilo", to = "chamilo-lms" },
+]
+source = "header"
+mode = "any"
+product = "chamilo-lms"
+pattern = [{ regex = 'chamilo ([\d.]+)', gate = "x-powered-by:" }]
+
+[[tech_regex]]
+name = "chamilo"
+aliases = [
+  { from = "chamilo", to = "chamilo-lms" },
+]
+source = "body"
+mode = "any"
+product = "chamilo-lms"
+pattern = [{ regex = 'chamilo ([\d.]+)', gate = "chamilo " }]
+
+[[tech_regex]]
+name = "cherokee"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'cherokee(?:/([\d.]+))?', gate = "server:" }]
+
+[[tech_regex]]
+name = "cherrypy"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'cherrypy(?:/([\d.]+))?', gate = "server:" }]
+
+[[tech_regex]]
+name = "clockwork"
+source = "header"
+mode = "any"
+pattern = [{ regex = '([\d\.]+)', gate = "x-clockwork-version:" }]
+
+[[tech_regex]]
+name = "coaster-cms"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'coaster cms v([\d.]+)', gate = "coaster cms v" }]
+
+[[tech_regex]]
+name = "contenido"
+aliases = [
+  { from = "contenido", to = "contendio" },
+]
+source = "body"
+mode = "any"
+product = "contendio"
+pattern = [{ regex = 'contenido ([\d.]+)', gate = "contenido " }]
+
+[[tech_regex]]
+name = "contensis"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'contensis cms version ([\d.]+)', gate = "contensis cms version " }]
+
+[[tech_regex]]
+name = "coppermine"
+aliases = [
+  { from = "coppermine", to = "coppermine-photo-gallery" },
+]
+source = "body"
+mode = "any"
+product = "coppermine-photo-gallery"
+pattern = [{ regex = '<!--coppermine photo gallery ([\d.]+)', gate = "<!--coppermine photo gallery " }]
+
+[[tech_regex]]
+name = "couchdb"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'couchdb/([\d.]+)', gate = "server:" }]
+
+[[tech_regex]]
+name = "cppcms"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'cppcms/([\d.]+)', gate = "x-powered-by:" }]
+
+[[tech_regex]]
+name = "dancer"
+source = "header"
+mode = "any"
+pattern = [
+  { regex = 'perl dancer ([\d.]+)', gate = "server:" },
+  { regex = 'perl dancer ([\d.]+)', gate = "x-powered-by:" }
+]
+
+[[tech_regex]]
+name = "danneo-cms"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'cms danneo ([\d.]+)', gate = "x-powered-by:" }]
+
+[[tech_regex]]
+name = "danneo-cms"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'danneo cms ([\d.]+)', gate = "danneo cms " }]
+
+[[tech_regex]]
+name = "directadmin"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'directadmin daemon v([\d.]+)', gate = "server:" }]
+
+[[tech_regex]]
+name = "divi"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'name="generator" content="divi(?:\sv\.([\d\.]+))?"', gate = "name=\"generator\"" }]
+
+[[tech_regex]]
+name = "dotser"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'dotser\scommerce\s((?:\d+\.)+\d+)/', gate = "dotser" }]
+
+[[tech_regex]]
+name = "doxygen"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = '(?:<!-- generated by doxygen ([\d.]+)|<link[^>]+doxygen\.css)', gate = "" },
+  { regex = 'doxygen ([\d.]+)', gate = "doxygen " }
+]
+
+[[tech_regex]]
+name = "dragon"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'dragon native ([\d.]+)', gate = "x-powered-by:" }]
+
+[[tech_regex]]
+name = "dynamicweb"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'dynamicweb ([\d.]+)', gate = "dynamicweb " }]
+
+[[tech_regex]]
+name = "e37"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'e37 triton ([\d.]+)', gate = "e37 triton " }]
+
+[[tech_regex]]
+name = "eleventy"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'eleventy\sv([\d\.]+)', gate = "eleventy" }]
+
+[[tech_regex]]
+name = "embed-optimizer"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'embed-optimizer ([\d.]+)?', gate = "embed-optimizer " }]
+
+[[tech_regex]]
+name = "embedthis-appweb"
+aliases = [
+  { from = "embedthis-appweb", to = "appweb" },
+]
+source = "header"
+mode = "any"
+product = "appweb"
+pattern = [{ regex = 'mbedthis-appweb(?:/([\d.]+))?', gate = "server:" }]
+
+[[tech_regex]]
+name = "enhanced-responsive-images"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'auto-sizes ([\d.]+)?', gate = "auto-sizes " }]
+
+[[tech_regex]]
+name = "everweb"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'everweb ([\d.]+)', gate = "everweb " }]
+
+[[tech_regex]]
+name = "fireside"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'name="generator" content="fireside ([\d\.]+)"', gate = "name=\"generator\"" }]
+
+[[tech_regex]]
+name = "flask"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'werkzeug/?([\d\.]+)?', gate = "server:" }]
+
+[[tech_regex]]
+name = "flexcmp"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'flexcmp.+\[v\. ([\d.]+)', gate = "x-powered-by:" }]
+
+[[tech_regex]]
+name = "flexcmp"
+source = "body"
+mode = "any"
+pattern = [{ regex = '<!--[^>]+flexcmp[^>v]+v\. ([\d.]+)', gate = "<!--" }]
+
+[[tech_regex]]
+name = "flipbuilder"
+aliases = [
+  { from = "flipbuilder", to = "flip-pdf" },
+]
+source = "body"
+mode = "any"
+product = "flip-pdf"
+pattern = [{ regex = 'flip pdf professional ([\d\.]+) at https?://www\.flipbuilder\.com', gate = "flip pdf professional " }]
+
+[[tech_regex]]
+name = "flywheel"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'flywheel(?:/([\d.]+))?', gate = "x-fw-server:" }]
+
+[[tech_regex]]
+name = "freebsd"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'freebsd(?: ([\d.]+))?', gate = "server:" }]
+
+[[tech_regex]]
+name = "gx-webmanager"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'gx webmanager(?: ([\d.]+))?', gate = "gx webmanager" }]
+
+[[tech_regex]]
+name = "ghost"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'name="generator" content="ghost(?:\s([\d.]+))?"', gate = "name=\"generator\"" }]
+
+[[tech_regex]]
+name = "gitea"
+source = "body"
+mode = "any"
+pattern = [{ regex = '<div class="ui left">\n\s+© gitea version: ([\d.]+)', gate = "<div class=\"ui left\">n" }]
+
+[[tech_regex]]
+name = "glassfish"
+aliases = [
+  { from = "glassfish", to = "glassfish-server" },
+]
+source = "header"
+mode = "any"
+product = "glassfish-server"
+pattern = [{ regex = 'glassfish(?: server)?(?: open source edition)?(?: ?/?([\d.]+))?', gate = "server:" }]
+
+[[tech_regex]]
+name = "google-pagespeed"
+source = "header"
+mode = "any"
+pattern = [{ regex = '([\d.]+)', gate = "x-mod-pagespeed:" }]
+
+[[tech_regex]]
+name = "grav"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'gravcms(?:\s([\d.]+))?', gate = "gravcms" }]
+
+[[tech_regex]]
+name = "gridsome"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'gridsome v([\d.]+)', gate = "gridsome v" }]
+
+[[tech_regex]]
+name = "hhvm"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'hhvm/?([\d.]+)?', gate = "x-powered-by:" }]
+
+[[tech_regex]]
+name = "hp-compact-server"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'hp_compact_server(?:/([\d.]+))?', gate = "server:" }]
+
+[[tech_regex]]
+name = "hp-ilo"
+aliases = [
+  { from = "hp-ilo", to = "integrated-lights-out" },
+]
+source = "header"
+mode = "any"
+product = "integrated-lights-out"
+pattern = [{ regex = 'hp-ilo-server(?:/([\d.]+))?', gate = "server:" }]
+
+[[tech_regex]]
+name = "haddock"
+source = "body"
+mode = "any"
+pattern = [{ regex = '<p>produced by <a href="http://www\.haskell\.org/haddock/">haddock</a> version ([0-9.]+)</p>', gate = "<p>produced by <a href=\"http://wwwhaskellorg/haddock/\">haddock</a> version " }]
+
+[[tech_regex]]
+name = "halo"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'name="generator" content="halo ([\d.]+)?"', gate = "name=\"generator\"" }]
+
+[[tech_regex]]
+name = "hiawatha"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'hiawatha v([\d.]+)', gate = "server:" }]
+
+[[tech_regex]]
+name = "highstock"
+source = "body"
+mode = "any"
+pattern = [{ regex = '<svg[^>]*><desc>created with highstock ([\d.]*)', gate = "<svg" }]
+
+[[tech_regex]]
+name = "hydra-shield"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'hydra-shield\sv([\d\.]+)', gate = "server:" }]
+
+[[tech_regex]]
+name = "ibm-http-server"
+aliases = [
+  { from = "ibm-http-server", to = "http-server" },
+]
+source = "header"
+mode = "any"
+product = "http-server"
+pattern = [{ regex = 'ibm_http_server(?:/([\d.]+))?', gate = "server:" }]
+
+[[tech_regex]]
+name = "iis"
+aliases = [
+  { from = "iis", to = "internet-information-server" },
+]
+source = "header"
+mode = "any"
+product = "internet-information-server"
+pattern = [{ regex = '(?:microsoft-)?iis(?:/([\d.]+))?', gate = "server:" }]
+
+[[tech_regex]]
+name = "ibexa-dxp"
+source = "header"
+mode = "any"
+pattern = [
+  { regex = 'ibexa\sexperience\sv([\d\.]+)', gate = "x-powered-by:" },
+  { regex = 'ibexa\sexperience\sv([\d\.]+)', gate = "x-powered-by:" }
+]
+
+[[tech_regex]]
+name = "image-placeholders"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'dominant-color-images ([\d.]+)?', gate = "dominant-color-images " }]
+
+[[tech_regex]]
+name = "image-prioritizer"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'image-prioritizer ([\d.]+)?', gate = "image-prioritizer " }]
+
+[[tech_regex]]
+name = "impresspages"
+aliases = [
+  { from = "impresspages", to = "impresspages-cms" },
+]
+source = "body"
+mode = "any"
+product = "impresspages-cms"
+pattern = [{ regex = 'impresspages(?: cms)?( [\d.]*)?', gate = "impresspages" }]
+
+[[tech_regex]]
+name = "imunify360"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'imunify360-webshield/([\d\.]+)', gate = "server:" }]
+
+[[tech_regex]]
+name = "indico"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'powered by\s+(?:cern )?<a href="http://(?:cdsware\.cern\.ch/indico/|indico-software\.org|cern\.ch/indico)">(?:cds )?indico( [\d\.]+)?', gate = "powered by" }]
+
+[[tech_regex]]
+name = "indy"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'indy(?:/([\d.]+))?', gate = "server:" }]
+
+[[tech_regex]]
+name = "intel-active-management-technology"
+aliases = [
+  { from = "intel-active-management-technology", to = "active-management-technology" },
+]
+source = "header"
+mode = "any"
+product = "active-management-technology"
+pattern = [{ regex = 'intel\(r\) active management technology(?: ([\d.]+))?', gate = "server:" }]
+
+[[tech_regex]]
+name = "intercom"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'src="[^"]*(?:static\.intercomcdn\.com|api\.intercom\.io/api)', gate = "intercomcdn.com" }]
+
+[[tech_regex]]
+name = "invenio"
+source = "body"
+mode = "any"
+pattern = [{ regex = '(?:powered by|system)\s+(?:cern )?<a (?:class="footer" )?href="http://(?:cdsware\.cern\.ch(?:/invenio)?|invenio-software\.org|cern\.ch/invenio)(?:/)?">(?:cds )?invenio</a>\s*v?([\d\.]+)?', gate = "" }]
+
+[[tech_regex]]
+name = "jalbum"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'jalbum( [\d.]+)?', gate = "jalbum" }]
+
+[[tech_regex]]
+name = "jboss-application-server"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'jboss(?:-([\d.]+))?', gate = "x-powered-by:" }]
+
+[[tech_regex]]
+name = "jboss-web"
+aliases = [
+  { from = "jboss-web", to = "jbossweb" },
+]
+source = "header"
+mode = "any"
+product = "jbossweb"
+pattern = [{ regex = 'jbossweb(?:-([\d.]+))?', gate = "x-powered-by:" }]
+
+[[tech_regex]]
+name = "java-servlet"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'servlet(?:\/([\d.]+))?', gate = "x-powered-by:" }]
+
+[[tech_regex]]
+name = "javaserver-faces"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'jsf(?:/([\d.]+))?', gate = "x-powered-by:" }]
+
+[[tech_regex]]
+name = "javaserver-pages"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'jsp(?:/([\d.]+))?', gate = "x-powered-by:" }]
+
+[[tech_regex]]
+name = "jenkins"
+source = "header"
+mode = "any"
+pattern = [{ regex = '([\d.]+)', gate = "x-jenkins:" }]
+
+[[tech_regex]]
+name = "jetty"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'jetty(?:\(([\d\.]*\d+))?', gate = "server:" }]
+
+[[tech_regex]]
+name = "joomla"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'joomla! ([\d.]+)', gate = "x-content-encoded-by:" }]
+
+[[tech_regex]]
+name = "kphp"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'kphp/([\d\.]+)', gate = "x-powered-by:" }]
+
+[[tech_regex]]
+name = "kangle"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'kangle(?:/([\d\.]+))?', gate = "server:" }]
+
+[[tech_regex]]
+name = "koha"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'koha ([\d.]+)', gate = "koha " }]
+
+[[tech_regex]]
+name = "koken"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'koken ([\d.]+)', gate = "koken " }]
+
+[[tech_regex]]
+name = "kooomo"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'kooomo(?: v([\d.]+))?', gate = "kooomo" }]
+
+[[tech_regex]]
+name = "liferay"
+aliases = [
+  { from = "liferay", to = "liferay-portal" },
+]
+source = "header"
+mode = "any"
+product = "liferay-portal"
+pattern = [{ regex = '[a-z\s]+([\d.]+)', gate = "liferay-portal:" }]
+
+[[tech_regex]]
+name = "lodel"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'lodel ([\d.]+)?', gate = "lodel " }]
+
+[[tech_regex]]
+name = "lua"
+source = "header"
+mode = "any"
+pattern = [{ regex = '\blua(?: ([\d.]+))?', gate = "x-powered-by:" }]
+
+[[tech_regex]]
+name = "lume"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'lume\sv([\d\.]+)', gate = "lume" }]
+
+[[tech_regex]]
+name = "mahara"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'mahara ([\d\.]+)', gate = "mahara " }]
+
+[[tech_regex]]
+name = "mercurycloud"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'mercurycloud cdn v([\d\.]+)', gate = "x-powered-by:" }]
+
+[[tech_regex]]
+name = "microsoft-excel"
+aliases = [
+  { from = "microsoft-excel", to = "excel" },
+]
+source = "body"
+mode = "any"
+product = "excel"
+pattern = [{ regex = 'microsoft excel( [\d.]+)?', gate = "microsoft excel" }]
+
+[[tech_regex]]
+name = "microsoft-httpapi"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'microsoft-httpapi(?:/([\d.]+))?', gate = "server:" }]
+
+[[tech_regex]]
+name = "microsoft-powerpoint"
+aliases = [
+  { from = "microsoft-powerpoint", to = "powerpoint" },
+]
+source = "body"
+mode = "any"
+product = "powerpoint"
+pattern = [
+  { regex = '(?:<html [^>]*xmlns:w="urn:schemas-microsoft-com:office:powerpoint"|<link rel="?presentation-xml"? href="?[^"]+\.xml"?>|<o:presentationformat>[^<]+</o:presentationformat>[^!]+<o:slides>\d+</o:slides>(?:[^!]+<o:version>([\d.]+)</o:version>)?)', gate = "" },
+  { regex = 'microsoft powerpoint ( [\d.]+)?', gate = "microsoft powerpoint " }
+]
+
+[[tech_regex]]
+name = "microsoft-publisher"
+aliases = [
+  { from = "microsoft-publisher", to = "publisher" },
+]
+source = "body"
+mode = "any"
+product = "publisher"
+pattern = [{ regex = 'microsoft publisher( [\d.]+)?', gate = "microsoft publisher" }]
+
+[[tech_regex]]
+name = "microsoft-word"
+aliases = [
+  { from = "microsoft-word", to = "word" },
+]
+source = "body"
+mode = "any"
+product = "word"
+pattern = [{ regex = 'microsoft word( [\d.]+)?', gate = "microsoft word" }]
+
+[[tech_regex]]
+name = "milestone-cms"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'milestone\scms\s([\d\.]+)', gate = "milestone cms" }]
+
+[[tech_regex]]
+name = "miniserv"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'miniserv/([\d\.]+)', gate = "server:" }]
+
+[[tech_regex]]
+name = "mkdocs"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'mkdocs-([\d.]+)', gate = "mkdocs-" }]
+
+[[tech_regex]]
+name = "mobirise"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = '<!-- site made with mobirise website builder v([\d.]+)', gate = "<!-- site made with mobirise website builder v" },
+  { regex = 'mobirise v([\d.]+)', gate = "mobirise v" }
+]
+
+[[tech_regex]]
+name = "modern-image-formats"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'webp-uploads ([\d.]+)?', gate = "webp-uploads " }]
+
+[[tech_regex]]
+name = "monkey-http-server"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'monkey/?([\d.]+)?', gate = "server:" }]
+
+[[tech_regex]]
+name = "mura-cms"
+aliases = [
+  { from = "mura-cms", to = "muracms" },
+]
+source = "body"
+mode = "any"
+product = "muracms"
+pattern = [{ regex = 'mura\scms\s([\d\.]+)', gate = "mura cms" }]
+
+[[tech_regex]]
+name = "next-js"
+aliases = [
+  { from = "next-js", to = "next.js" },
+]
+source = "header"
+mode = "any"
+product = "next.js"
+pattern = [{ regex = 'next\.js ?([0-9.]+)?', gate = "x-powered-by:" }]
+
+[[tech_regex]]
+name = "nrdevo"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'nrdevo(?: ([0-9.]+))?', gate = "nrdevo" }]
+
+[[tech_regex]]
+name = "nucleus-cms"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'nucleus(?: cms)?\s+v?(\d+\.\d+(?:\.\d+)?)', gate = "nucleus cms" }]
+
+[[tech_regex]]
+name = "oxid-eshop-community-edition"
+source = "body"
+mode = "any"
+pattern = [{ regex = '<!--[^-]*oxid eshop community edition, version (\d+)', gate = "<!--" }]
+
+[[tech_regex]]
+name = "oxid-eshop-enterprise-edition"
+source = "body"
+mode = "any"
+pattern = [{ regex = '<!--[^-]*oxid eshop enterprise edition, version (\d+)', gate = "<!--" }]
+
+[[tech_regex]]
+name = "oxid-eshop-professional-edition"
+source = "body"
+mode = "any"
+pattern = [{ regex = '<!--[^-]*oxid eshop professional edition, version (\d+)', gate = "<!--" }]
+
+[[tech_regex]]
+name = "oat"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'oatpp/?([\d.]+)?', gate = "server:" }]
+
+[[tech_regex]]
+name = "open-classifieds"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'open classifieds ?([0-9.]+)?', gate = "open classifieds " }]
+
+[[tech_regex]]
+name = "open-eshop"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'open eshop ?([0-9.]+)?', gate = "open eshop " }]
+
+[[tech_regex]]
+name = "opengrok"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'opengrok(?: v?([\d.]+))?', gate = "opengrok" }]
+
+[[tech_regex]]
+name = "openresty"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'openresty(?:/([\d.]+))?', gate = "server:" }]
+
+[[tech_regex]]
+name = "openswoole"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'openswoole(?:/([\d.]+))?', gate = "server:" }]
+
+[[tech_regex]]
+name = "optimization-detective"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'optimization-detective ([\d.]+)?', gate = "optimization-detective " }]
+
+[[tech_regex]]
+name = "oracle-commerce"
+aliases = [
+  { from = "oracle-commerce", to = "commerce-platform" },
+]
+source = "header"
+mode = "any"
+product = "commerce-platform"
+pattern = [{ regex = '(?:atgplatform/([\d.]+))?', gate = "x-atg-version:" }]
+
+[[tech_regex]]
+name = "oracle-http-server"
+aliases = [
+  { from = "oracle-http-server", to = "http-server" },
+]
+source = "header"
+mode = "any"
+product = "http-server"
+pattern = [{ regex = 'oracle-http-server(?:/([\d.]+))?', gate = "server:" }]
+
+[[tech_regex]]
+name = "outlook-web-app"
+aliases = [
+  { from = "outlook-web-app", to = "outlook-web-access" },
+]
+source = "header"
+mode = "any"
+product = "outlook-web-access"
+pattern = [{ regex = '([\d\.]+)?', gate = "x-owa-version:" }]
+
+[[tech_regex]]
+name = "pronote"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'pronote\s[\d]{4}\s-\s([\d\.]+)', gate = "server:" }]
+
+[[tech_regex]]
+name = "parentapps"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'parentapps(?: v\.([\d.]+))?', gate = "parentapps" }]
+
+[[tech_regex]]
+name = "performant-translations"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'performant-translations ([\d.]+)?', gate = "performant-translations " }]
+
+[[tech_regex]]
+name = "perl"
+source = "header"
+mode = "any"
+pattern = [{ regex = '\bperl\b(?: ?/?v?([\d.]+))?', gate = "server:" }]
+
+[[tech_regex]]
+name = "phusion-passenger"
+source = "header"
+mode = "any"
+pattern = [
+  { regex = 'phusion passenger ([\d.]+)', gate = "server:" },
+  { regex = 'phusion passenger(?:\(r\))? ?([\d.]+)?', gate = "x-powered-by:" }
+]
+
+[[tech_regex]]
+name = "planet"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'name="generator" content="planet(?:/([\d.]+))?"', gate = "name=\"generator\"" }]
+
+[[tech_regex]]
+name = "marked"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'src="[^"]*/marked(?:\.min)?\.js', gate = "marked." }]
+
+[[tech_regex]]
+name = "turbo"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'src="[^"]*/turbo(?:\.min)?\.js', gate = "turbo.min.js" }]
+
+[[tech_regex]]
+name = "pure-css"
+source = "body"
+mode = "any"
+pattern = [{ regex = '<link[^>]+(?:([\d.])+/)?pure(?:-min)?\.css', gate = "<link" }]
+
+[[tech_regex]]
+name = "python"
+source = "header"
+mode = "any"
+pattern = [{ regex = '(?:^|\s)python(?:/([\d.]+))?', gate = "server:" }]
+
+[[tech_regex]]
+name = "quick-cms"
+aliases = [
+  { from = "quick-cms", to = "quick.cms" },
+]
+source = "body"
+mode = "any"
+product = "quick.cms"
+pattern = [{ regex = 'quick\.cms(?: v([\d.]+))?', gate = "quickcms" }]
+
+[[tech_regex]]
+name = "quick-cart"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'quick\.cart(?: v([\d.]+))?', gate = "quickcart" }]
+
+[[tech_regex]]
+name = "redux-framework"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = 'redux\s([\d\.]+)', gate = "redux.min.js" }
+]
+
+[[tech_regex]]
+name = "retype"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'name="generator" content="retype\s([\d\.]+)?"', gate = "name=\"generator\"" }]
+
+[[tech_regex]]
+name = "rickshaw"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'src="[^"]*/rickshaw(?:\.min)?\.js', gate = "rickshaw." }]
+
+[[tech_regex]]
+name = "shoppy"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'src="[^"]*shoppy\.gg/', gate = "shoppy.gg" }]
+
+[[tech_regex]]
+name = "showdown"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'src="[^"]*(?:dist/)?showdown(?:\.min)?\.js', gate = "showdown." }]
+
+[[tech_regex]]
+name = "roadiz-cms"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'roadiz ?(?:master|develop)? v?([0-9\.]+)', gate = "roadiz " }]
+
+[[tech_regex]]
+name = "rockrms"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'rock v([0-9.]+)', gate = "rock v" }]
+
+[[tech_regex]]
+name = "rocketfy"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'rocketfy\smaker\s-\sv([\d\.]+)', gate = "rocketfy" }]
+
+[[tech_regex]]
+name = "rspress"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'rspress\sv([\d\.]+)', gate = "rspress" }]
+
+[[tech_regex]]
+name = "ruby"
+source = "header"
+mode = "any"
+pattern = [{ regex = '(?:mongrel|ruby(?:/([\d\.]+))?)', gate = "server:" }]
+
+[[tech_regex]]
+name = "slaed-cms"
+source = "body"
+mode = "any"
+pattern = [{ regex = '(?:slaed cms(?: ([\d.]+))?|open slaed)', gate = "name=\"generator\"" }]
+
+[[tech_regex]]
+name = "suse"
+source = "header"
+mode = "any"
+pattern = [
+  { regex = 'suse(?:/?\s?-?([\d.]+))?', gate = "server:" },
+  { regex = 'suse(?:/?\s?-?([\d.]+))?', gate = "x-powered-by:" }
+]
+
+[[tech_regex]]
+name = "saber"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'saber v([\d.]+)', gate = "saber v" }]
+
+[[tech_regex]]
+name = "sarka-spip"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'sarka-spip(?:\s([\d.]+))?', gate = "sarka-spip" }]
+
+[[tech_regex]]
+name = "serendipity"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = 'name="generator" content="serendipity(?: v\.([\d.]+))?"', gate = "name=\"generator\"" }
+]
+
+[[tech_regex]]
+name = "shopfactory"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'shopfactory v([0-9.]+) www\.shopfactory\.com', gate = "shopfactory v" }]
+
+[[tech_regex]]
+name = "shopsite"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'shopsite pro (\d+\.\d+)', gate = "shopsite pro " }]
+
+[[tech_regex]]
+name = "shopfa"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'shopfa ([\d.]+)', gate = "x-powered-by:" }]
+
+[[tech_regex]]
+name = "silex"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'silex v([\d.]+)', gate = "silex v" }]
+
+[[tech_regex]]
+name = "simplehttp"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'simplehttp(?:/([\d.]+))?', gate = "server:" }]
+
+[[tech_regex]]
+name = "site-kit"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'site kit by google ?([\d.]+)?', gate = "site kit by google " }]
+
+[[tech_regex]]
+name = "sitepad"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'sitepad(?:\s([\d\.]+))?', gate = "sitepad" }]
+
+[[tech_regex]]
+name = "sitepark-ies"
+aliases = [
+  { from = "sitepark-ies", to = "information-enterprise-server" },
+]
+source = "body"
+mode = "any"
+product = "information-enterprise-server"
+pattern = [{ regex = 'sitepark\sinformation\senterprise\sserver\s-\sies\sgenerator\sv([\d\.]+)', gate = "sitepark" }]
+
+[[tech_regex]]
+name = "sitepark-infosite"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'infosite\s([\d\.]+)\s-\ssitepark\sinformation\senterprise\sserver', gate = "infosite" }]
+
+[[tech_regex]]
+name = "slick"
+source = "body"
+mode = "any"
+pattern = [{ regex = '<link [^>]+(?:/([\d.]+)/)?slick-theme\.css', gate = "<link " }]
+
+[[tech_regex]]
+name = "smallbox"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'smallbox\scms\s(?:([\d.]+))?', gate = "smallbox" }]
+
+[[tech_regex]]
+name = "smartfront"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'smartfront(?: ([\d.]+))?', gate = "smartfront" }]
+
+[[tech_regex]]
+name = "snap"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'snap/([.\d]+)', gate = "server:" }]
+
+[[tech_regex]]
+name = "sourcey"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'sourcey(?: ([\d.]+))?', gate = "sourcey" }]
+
+[[tech_regex]]
+name = "speculative-loading"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'speculation-rules ([\d.]+)?', gate = "speculation-rules " }]
+
+[[tech_regex]]
+name = "stackpath"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'stackcdn(?: ([\d.]+))?', gate = "x-provided-by:" }]
+
+[[tech_regex]]
+name = "starlight"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'name="generator" content="starlight v([\d\.]+)"', gate = "name=\"generator\"" }]
+
+[[tech_regex]]
+name = "staytus"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'staytus/([\d\.]+)', gate = "staytus/" }]
+
+[[tech_regex]]
+name = "subversion"
+source = "header"
+mode = "any"
+pattern = [{ regex = '\ssvn/([\d\.]+)\s', gate = "server:" }]
+
+[[tech_regex]]
+name = "sunos"
+source = "header"
+mode = "any"
+pattern = [
+  { regex = 'sunos( [\d\.]+)?', gate = "server:" },
+  { regex = 'sunos( [\d\.]+)?', gate = "servlet-engine:" }
+]
+
+[[tech_regex]]
+name = "tessitura"
+source = "body"
+mode = "any"
+pattern = [{ regex = '<!--[^>]+tessitura version: (\d*\.\d*\.\d*)?', gate = "<!--" }]
+
+[[tech_regex]]
+name = "the-church-co"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'thechurchco\s([\d\.]+)', gate = "thechurchco" }]
+
+[[tech_regex]]
+name = "themegrill-estore"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'estore v\.([\d\.]+)', gate = "estore v" }]
+
+[[tech_regex]]
+name = "tornadoserver"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'tornadoserver(?:/([\d.]+))?', gate = "server:" }]
+
+[[tech_regex]]
+name = "trac"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'powered by <a href="[^"]*"><strong>trac(?:[ /]([\d.]+))?', gate = "powered by <a href=\"" }]
+
+[[tech_regex]]
+name = "twistedweb"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'twistedweb(?:/([\d.]+))?', gate = "server:" }]
+
+[[tech_regex]]
+name = "ultimate-bulletin-board"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'ubb\.threads\s([\d\.]+)', gate = "ubbthreads" }]
+
+[[tech_regex]]
+name = "varnish"
+aliases = [
+  { from = "varnish", to = "varnish-cache" },
+]
+source = "header"
+mode = "any"
+product = "varnish-cache"
+pattern = [{ regex = 'varnish(?: \(varnish/([\d.]+)\))?', gate = "via:" }]
+
+[[tech_regex]]
+name = "verseone"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'verseone (?:ecm|cms) v([\d.]+)', gate = "verseone " }]
+
+[[tech_regex]]
+name = "vertex"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'vertex v\.([\d.]+)', gate = "vertex v" }]
+
+[[tech_regex]]
+name = "virtuoso"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'virtuoso/?([0-9.]+)?', gate = "server:" }]
+
+[[tech_regex]]
+name = "vue-storefront"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'vue storefront ([0-9.]+)?', gate = "vue storefront " }]
+
+[[tech_regex]]
+name = "w3-total-cache"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'w3 total cache(?:/([\d.]+))?', gate = "x-powered-by:" }]
+
+[[tech_regex]]
+name = "webdev"
+source = "body"
+mode = "any"
+pattern = [{ regex = '<!-- [a-za-z0-9_]+ [\d/]+ [\d:]+ webdev \d\d ([\d.]+) -->', gate = "<!-- " }]
+
+[[tech_regex]]
+name = "webrick"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'webrick/([\d\.]+)', gate = "server:" }]
+
+[[tech_regex]]
+name = "wp-rocket"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'wp rocket(?:/([\d.]+))?', gate = "x-powered-by:" }]
+
+[[tech_regex]]
+name = "wpml"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'wpml\sver\:([\d\.]+)', gate = "wpml" }]
+
+[[tech_regex]]
+name = "warp"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'warp/(\d+(?:\.\d+)+)?', gate = "server:" }]
+
+[[tech_regex]]
+name = "web-wiz-forums"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'web\swiz\sforums(?:\s([\d\.]+))?', gate = "name=\"generator\"" }]
+
+[[tech_regex]]
+name = "web-worker-offloading"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'web-worker-offloading ([\d.]+)?', gate = "web-worker-offloading " }]
+
+[[tech_regex]]
+name = "webboss"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'webboss ([\d.]+)', gate = "webboss " }]
+
+[[tech_regex]]
+name = "webgui"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'webgui ([\d.]+)', gate = "webgui " }]
+
+[[tech_regex]]
+name = "weblogic-server"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'weblogic\sserver\s([\d\.]+)?', gate = "server:" }]
+
+[[tech_regex]]
+name = "welcart"
+source = "body"
+mode = "any"
+pattern = [{ regex = '<!-- welcart version : v([\d.]+)', gate = "<!-- welcart version : v" }]
+
+[[tech_regex]]
+name = "winstone-servlet-container"
+source = "header"
+mode = "any"
+pattern = [
+  { regex = 'winstone servlet (?:container|engine) v?([\d.]+)?', gate = "server:" },
+  { regex = 'winstone(?:\/([\d.]+))?', gate = "x-powered-by:" }
+]
+
+[[tech_regex]]
+name = "xampp"
+source = "body"
+mode = "any"
+pattern = [{ regex = '<title>xampp(?: version ([\d\.]+))?</title>', gate = "<title>xampp" }]
+
+[[tech_regex]]
+name = "xitami"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'xitami(?:/([\d.]+))?', gate = "server:" }]
+
+[[tech_regex]]
+name = "xiuno-bbs"
+aliases = [
+  { from = "xiuno-bbs", to = "xiunobbs" },
+]
+source = "body"
+mode = "any"
+product = "xiunobbs"
+pattern = [{ regex = 'xiunobbs\s([\d\.]+)', gate = "xiunobbs" }]
+
+[[tech_regex]]
+name = "yaws"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'yaws(?: ([\d.]+))?', gate = "server:" }]
+
+[[tech_regex]]
+name = "yclas"
+aliases = [
+  { from = "yclas", to = "open-classifieds" },
+]
+source = "body"
+mode = "any"
+product = "open-classifieds"
+pattern = [{ regex = '(?:open classifieds|yclas)\s([0-9.]+)?', gate = "name=\"copyright\"" }]
+
+[[tech_regex]]
+name = "youtrack"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'data-reactid="[^"]+">youtrack ([0-9.]+)<', gate = "data-reactid=\"" }]
+
+[[tech_regex]]
+name = "zensical"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'zensical-([\d\.]+)', gate = "zensical-" }]
+
+[[tech_regex]]
+name = "zeta-producer"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'zeta producer ([\d\.]+)', gate = "zeta producer " }]
+
+[[tech_regex]]
+name = "zoho-sites"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'zoho sites ([\d\.]+)', gate = "zoho sites " }]
+
+[[tech_regex]]
+name = "cstate"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'cstate v([\d\.]+)', gate = "cstate v" }]
+
+[[tech_regex]]
+name = "captain-up"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'src="[^"]*captainup\.com/', gate = "captainup.com" }]
+
+[[tech_regex]]
+name = "choices"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'src="[^"]*choices(?:\.min)?\.js', gate = "choices." }]
+
+[[tech_regex]]
+name = "clicky"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'src="[^"]*static\.getclicky\.com', gate = "getclicky.com" }]
+
+[[tech_regex]]
+name = "conversant-consent-tool"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'src="[^"]*cdn\.conversant\.mgr\.consensu\.org/', gate = "consensu.org" }]
+
+[[tech_regex]]
+name = "discourse"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'generator" content="discourse', gate = "name=\"generator\"" }]
+
+[[tech_regex]]
+name = "doorbell"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'src="[^"]*embed\.doorbell\.io/', gate = "doorbell.io" }]
+
+[[tech_regex]]
+name = "dotter"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'src="[^"]*apps\.dotter\.me', gate = "dotter.me" }]
+
+[[tech_regex]]
+name = "fondue"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'src="[^"]*public\.getfondue\.com/', gate = "getfondue.com" }]
+
+[[tech_regex]]
+name = "forethought-ai"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'id="forethought-chat"', gate = "forethought-chat" }]
+
+[[tech_regex]]
+name = "frase"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'src="[^"]*frase\.io/', gate = "frase.io" }]
+
+[[tech_regex]]
+name = "gladly"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'src="[^"]*cdn\.gladly\.com', gate = "gladly.com" }]
+
+[[tech_regex]]
+name = "gleam"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'src="[^"]*\.gleamjs\.io/', gate = "gleamjs.io" }]
+
+[[tech_regex]]
+name = "hogan-js"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'src="[^"]*/hogan(?:\.min)?\.js', gate = "hogan." }]
+
+[[tech_regex]]
+name = "insider"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'src="[^"]*(?:useinsider|playinsider)\.com', gate = "insider.com" }]
+
+[[tech_regex]]
+name = "inveterate"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'src="[^"]*\.inveterate\.js', gate = "inveterate.js" }]
+
+[[tech_regex]]
+name = "iterate"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'src="[^"]*\.iteratehq\.com/', gate = "iteratehq.com" }]
+
+[[tech_regex]]
+name = "knack"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'src="[^"]*loader\.knack\.com/', gate = "knack.com" }]
+
+[[tech_regex]]
+name = "layers"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'src="[^"]*uselayers\.com/', gate = "uselayers" }]
+
+[[tech_regex]]
+name = "glide-js"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'src="[^"]*/@glidejs/glide', gate = "glidejs" }]
+
+[[tech_regex]]
+name = "casaas"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'casaas ([\d.]+)', gate = "casaas " }]
+
+[[tech_regex]]
+name = "canny"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'src="[^"]*(?:cdn\.)?canny\.io/', gate = "canny.io" }]
+
+[[tech_regex]]
+name = "git"
+source = "body"
+mode = "any"
+pattern = [{ regex = '\bgit/([\d.]+\d)', gate = "name=\"generator\"" }]
+
+[[tech_regex]]
+name = "gitlist"
+source = "body"
+mode = "any"
+pattern = [{ regex = '<p>powered by <a[^>]+>gitlist ([\d.]+)', gate = "<p>powered by <a" }]
+
+[[tech_regex]]
+name = "gitweb"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = '<!-- git web interface version ([\d.]+)?', gate = "<!-- git web interface version " },
+  { regex = 'gitweb(?:/([\d.]+\d))?', gate = "gitweb" }
+]
+
+[[tech_regex]]
+name = "govcms"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'drupal ([\d]+) \(http:\/\/drupal\.org\) \+ govcms', gate = "+ govcms" }]
+
+[[tech_regex]]
+name = "iweb"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'iweb( [\d.]+)?', gate = "iweb" }]
+
+[[tech_regex]]
+name = "libwww-perl-daemon"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'libwww-perl-daemon(?:/([\d\.]+))?', gate = "server:" }]
+
+[[tech_regex]]
+name = "lighttpd"
+source = "header"
+mode = "any"
+pattern = [{ regex = '(?:l|l)ight(?:y)?(?:tpd)?(?:/([\d\.]+))?', gate = "server:" }]
+
+[[tech_regex]]
+name = "mini-httpd"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'mini_httpd(?:/([\d.]+))?', gate = "server:" }]
+
+[[tech_regex]]
+name = "mod-auth-pam"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'mod_auth_pam(?:/([\d\.]+))?', gate = "server:" }]
+
+[[tech_regex]]
+name = "mod-dav"
+source = "header"
+mode = "any"
+pattern = [{ regex = '\b(?:mod_)?dav\b(?:/([\d.]+))?', gate = "server:" }]
+
+[[tech_regex]]
+name = "mod-fastcgi"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'mod_fastcgi(?:/([\d.]+))?', gate = "server:" }]
+
+[[tech_regex]]
+name = "mod-jk"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'mod_jk(?:/([\d\.]+))?', gate = "server:" }]
+
+[[tech_regex]]
+name = "mod-perl"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'mod_perl(?:/([\d\.]+))?', gate = "server:" }]
+
+[[tech_regex]]
+name = "mod-python"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'mod_python(?:/([\d.]+))?', gate = "server:" }]
+
+[[tech_regex]]
+name = "mod-rack"
+source = "header"
+mode = "any"
+pattern = [
+  { regex = 'mod_rack(?:/([\d.]+))?', gate = "server:" },
+  { regex = 'mod_rack(?:/([\d.]+))?', gate = "x-powered-by:" }
+]
+
+[[tech_regex]]
+name = "mod-rails"
+source = "header"
+mode = "any"
+pattern = [
+  { regex = 'mod_rails(?:/([\d.]+))?', gate = "server:" },
+  { regex = 'mod_rails(?:/([\d.]+))?', gate = "x-powered-by:" }
+]
+
+[[tech_regex]]
+name = "mod-ssl"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'mod_ssl(?:/([\d.]+))?', gate = "server:" }]
+
+[[tech_regex]]
+name = "mod-wsgi"
+source = "header"
+mode = "any"
+pattern = [
+  { regex = 'mod_wsgi(?:/([\d.]+))?', gate = "server:" },
+  { regex = 'mod_wsgi(?:/([\d.]+))?', gate = "x-powered-by:" }
+]
+
+[[tech_regex]]
+name = "nghttpx-http-2-proxy"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'nghttpx nghttp2/?([\d.]+)?', gate = "server:" }]
+
+[[tech_regex]]
+name = "onpublix"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'onpublix\s([\d\.]+)', gate = "onpublix" }]
+
+[[tech_regex]]
+name = "otrs"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'otrs ([\d.]+)', gate = "x-powered-by:" }]
+
+[[tech_regex]]
+name = "thttpd"
+source = "header"
+mode = "any"
+pattern = [{ regex = '\bthttpd(?:/([\d.]+))?', gate = "server:" }]
+
+[[tech_regex]]
+name = "uknowva"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'uknowva ([\d.]+)', gate = "x-content-encoded-by:" }]
+
+[[tech_regex]]
+name = "uknowva"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'uknowva (?: ([\d.]+))?', gate = "uknowva " }]
+
+[[tech_regex]]
+name = "wpcache"
+source = "header"
+mode = "any"
+pattern = [{ regex = 'wpcache(?:/([\d.]+))?', gate = "x-powered-by:" }]
+
+[[tech_regex]]
+name = "gleap"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'https://sdk\.gleap\.io/', gate = "sdk.gleap.io" }]
+
+[[tech_regex]]
+name = "esyndicat"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'name="generator" content="esyndicat ', gate = 'name="generator"' }]
+
+[[tech_regex]]
+name = "shoptet"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'https://cdn\.myshoptet\.com/', gate = "cdn.myshoptet.com" }]
+
+[[tech_regex]]
+name = "accesso"
+source = "body"
+mode = "any"
+pattern = [{ regex = '/embed/accesso\.js', gate = "/embed/accesso.js" }]
+
+[[tech_regex]]
+name = "ektron-cms"
+aliases = [
+  { from = "ektron-cms", to = "ektron-content-management-system" },
+]
+source = "body"
+mode = "any"
+pattern = [{ regex = '/ektron\.javascript\.ashx', gate = "/ektron.javascript.ashx" }]
+
+[[tech_regex]]
+name = "adimo"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'https://cdn\.adimo\.co/', gate = "cdn.adimo.co" }]
+
+[[tech_regex]]
+name = "omeka"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = '/omeka/plugins/', gate = "/omeka/plugins/" },
+  { regex = 'css/myomeka\.css', gate = "css/myomeka.css" },
+]
+
+[[tech_regex]]
+name = "hexo"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = 'name="generator" content="hexo(?: v?([\d.]+))?', gate = 'name="generator"' },
+  { regex = 'powered by <a href="https://hexo\.io/[^>]*>hexo', gate = "powered by <a href=\"https://hexo.io/" },
+]

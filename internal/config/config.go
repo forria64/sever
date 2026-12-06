@@ -1,0 +1,419 @@
+// Package config loads the sever TOML configuration with strict key
+// checking and validates every value before the process touches the
+// network.
+//
+// Loading is layered: the binary-owned default.toml decodes first, then
+// every operator *.toml directly under the config directory decodes on
+// top in lexicographic order, so a key the operator removed keeps its
+// base value and a key set by a later operator file wins. Any key a
+// file carries that the struct does not know fails startup and names
+// the offending key and section.
+package config
+
+import (
+	_ "embed"
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/BurntSushi/toml"
+)
+
+//go:embed default_config.toml
+var defaultConfigTOML string
+
+// ScanType selects the nmap scan mode for lane C.
+type ScanType string
+
+const (
+	ScanAuto    ScanType = "auto"
+	ScanSyn     ScanType = "syn"
+	ScanConnect ScanType = "connect"
+)
+
+// JobsConfig bounds background runs.
+type JobsConfig struct {
+	MaxConcurrentJobs int `toml:"max_concurrent_jobs"`
+}
+
+// ScoutConfig bounds the passive enumeration stage.
+type ScoutConfig struct {
+	MaxResolutionQueries   int     `toml:"max_resolution_queries"`
+	EnumTimeoutSeconds     int     `toml:"enum_timeout_seconds"`
+	ArchiveTimeoutSeconds  int     `toml:"archive_timeout_seconds"`
+	ArchiveWorkers         int     `toml:"archive_workers"`
+	ResolutionWorkers      int     `toml:"resolution_workers"`
+	DNSQueryTimeoutSeconds float64 `toml:"dns_query_timeout_seconds"`
+	ArchiveURLCap          int     `toml:"archive_url_cap"`
+	TakeoverMaxSubdomains  int     `toml:"takeover_max_subdomains"`
+	TakeoverMaxCandidates  int     `toml:"takeover_max_candidates"`
+}
+
+// DNSConfig selects the resolver upstream.
+type DNSConfig struct {
+	Upstream string `toml:"upstream"`
+}
+
+// InternetDBConfig paces Shodan InternetDB lookups.
+type InternetDBConfig struct {
+	RequestsPerSecond float64 `toml:"requests_per_second"`
+	BackoffSeconds    float64 `toml:"backoff_seconds"`
+}
+
+// IPConfig bounds attribution and expansion.
+type IPConfig struct {
+	MaxUniqueIPs           int     `toml:"max_unique_ips"`
+	MaxReverseQueries      int     `toml:"max_reverse_queries"`
+	ResolveWorkers         int     `toml:"resolve_workers"`
+	RipestatPaceSeconds    float64 `toml:"ripestat_pace_seconds"`
+	RipestatTimeoutSeconds float64 `toml:"ripestat_timeout_seconds"`
+	// SweepDeadlineSeconds caps one reverse sweep's wall clock time.
+	SweepDeadlineSeconds float64 `toml:"sweep_deadline_seconds"`
+}
+
+// SurfaceConfig bounds the active crawl, mining, and pulse lanes.
+type SurfaceConfig struct {
+	CrawlMaxDepth             int     `toml:"crawl_max_depth"`
+	MaxPagesPerHost           int     `toml:"max_pages_per_host"`
+	MaxLinksPerPage           int     `toml:"max_links_per_page"`
+	MaxBundlesPerHost         int     `toml:"max_bundles_per_host"`
+	MaxChunksPerBundle        int     `toml:"max_chunks_per_bundle"`
+	MaxEndpointsPerSource     int     `toml:"max_endpoints_per_source"`
+	MaxSecretsPerSource       int     `toml:"max_secrets_per_source"`
+	MaxSitemapsPerHost        int     `toml:"max_sitemaps_per_host"`
+	MaxFormsPerPage           int     `toml:"max_forms_per_page"`
+	MaxCustomFields           int     `toml:"max_custom_fields"`
+	MaxCustomFieldMatches     int     `toml:"max_custom_field_matches"`
+	MaxAssetVersionsPerSource int     `toml:"max_asset_versions_per_source"`
+	MaxMapFetchesPerRun       int     `toml:"max_map_fetches_per_run"`
+	MaxTechLabelsPerPage      int     `toml:"max_tech_labels_per_page"`
+	CrawlLanes                int     `toml:"crawl_lanes"`
+	CrawlJitter               float64 `toml:"crawl_jitter"`
+	PulseJitter               float64 `toml:"pulse_jitter"`
+	PulseURLsCap              int     `toml:"pulse_urls_cap"`
+	MaxRequestsPerSecond      float64 `toml:"max_requests_per_second"`
+	Burst                     int     `toml:"burst"`
+	PulseRequestsPerSecond    float64 `toml:"pulse_requests_per_second"`
+	PulseMaxWorkers           int     `toml:"pulse_max_workers"`
+}
+
+// FetchConfig bounds single HTTP requests.
+type FetchConfig struct {
+	TimeoutSeconds     float64 `toml:"timeout_seconds"`
+	MaxRedirectHops    int     `toml:"max_redirect_hops"`
+	MaxBodyBytes       int64   `toml:"max_body_bytes"`
+	BundleBodyMaxBytes int64   `toml:"bundle_body_max_bytes"`
+	DefaultViewLimit   int     `toml:"default_view_limit"`
+	DefaultLogTail     int     `toml:"default_log_tail"`
+}
+
+// GateConfig holds the policy layer and attribution retry behavior.
+type GateConfig struct {
+	PlatformLightTier              bool     `toml:"platform_light_tier"`
+	ForceActive                    []string `toml:"force_active"`
+	ForceInactive                  []string `toml:"force_inactive"`
+	AttributionRetryCount          int      `toml:"attribution_retry_count"`
+	AttributionRetryBackoffSeconds float64  `toml:"attribution_retry_backoff_seconds"`
+	// DynamicCIDRs enables the [[cidr_source]] feeds (proxy edge
+	// ranges fetched at run start, cached on disk). A source with
+	// refresh_hours = 0 fetches every run; others cache for their
+	// interval with last-good degradation.
+	DynamicCIDRs bool `toml:"dynamic_cidrs"`
+	// HostingASNOrgs labels hosts whose Cymru ASN org name contains
+	// one of these substrings (case-insensitive) as third-party
+	// hosting context. Labels only: the class and action never change.
+	HostingASNOrgs []string `toml:"hosting_asn_orgs"`
+}
+
+// CVEConfig paces and caps the CVE pass.
+type CVEConfig struct {
+	NVDPaceSeconds     float64 `toml:"nvd_pace_seconds"`
+	MaxProductsPerPass int     `toml:"max_products_per_pass"`
+	ResultCap          int     `toml:"result_cap"`
+	EPSSBatchSize      int     `toml:"epss_batch_size"`
+}
+
+// LogsConfig bounds run retention.
+type LogsConfig struct {
+	KeepRuns        int `toml:"keep_runs"`
+	MaxEventsPerRun int `toml:"max_events_per_run"`
+}
+
+// StorageConfig caps section reads and database size.
+type StorageConfig struct {
+	MaxSectionRecords int `toml:"max_section_records"`
+}
+
+// NmapConfig controls the optional lane C.
+type NmapConfig struct {
+	Enabled        bool     `toml:"enabled"`
+	BinaryPath     string   `toml:"binary_path"`
+	ExtraPorts     []int    `toml:"extra_ports"`
+	TimeoutSeconds float64  `toml:"timeout_seconds"`
+	MaxIPsPerRun   int      `toml:"max_ips_per_run"`
+	ScanType       ScanType `toml:"scan_type"`
+}
+
+// Rate ceilings (hardcoded law).
+const (
+	maxRateCeiling  = 50.0
+	maxBurstCeiling = 20
+)
+
+// Config is the full configuration. Treat it as read-only after Load
+// returns; stages share one instance for the process lifetime.
+type Config struct {
+	Jobs       JobsConfig       `toml:"jobs"`
+	Scout      ScoutConfig      `toml:"scout"`
+	DNS        DNSConfig        `toml:"dns"`
+	InternetDB InternetDBConfig `toml:"internetdb"`
+	IP         IPConfig         `toml:"ip"`
+	Surface    SurfaceConfig    `toml:"surface"`
+	Fetch      FetchConfig      `toml:"fetch"`
+	Gate       GateConfig       `toml:"gate"`
+	CVE        CVEConfig        `toml:"cve"`
+	Logs       LogsConfig       `toml:"logs"`
+	Storage    StorageConfig    `toml:"storage"`
+	Nmap       NmapConfig       `toml:"nmap"`
+}
+
+// LoadDefault decodes the embedded template alone; the server layer's
+// test harness uses it to build a fully-default config without touching
+// the filesystem.
+func LoadDefault() (*Config, error) {
+	cfg := &Config{}
+	if err := toml.Unmarshal([]byte(defaultConfigTOML), cfg); err != nil {
+		return nil, fmt.Errorf("decoding embedded defaults: %w", err)
+	}
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	return cfg, nil
+}
+
+// Load reads the config tree layered over the embedded defaults and
+// validates the result. The binary-owned default.toml must exist under
+// dir; first-run seeding creates it before Load runs. Every operator
+// *.toml directly under dir decodes on top in lexicographic order,
+// later files winning field-level replacement, and nested directories
+// are ignored. An empty dir fails loudly.
+func Load(dir string) (*Config, error) {
+	if dir == "" {
+		return nil, errors.New("config dir is empty; set SEVER_CONFIG or allow first-run seeding")
+	}
+
+	cfg := &Config{}
+	if err := toml.Unmarshal([]byte(defaultConfigTOML), cfg); err != nil {
+		return nil, fmt.Errorf("decoding embedded defaults: %w", err)
+	}
+
+	defaultPath := filepath.Join(dir, "default.toml")
+	if _, err := os.Stat(defaultPath); err != nil {
+		return nil, fmt.Errorf("reading %s: %w", defaultPath, err)
+	}
+	files, err := operatorFiles(dir)
+	if err != nil {
+		return nil, err
+	}
+	paths := append([]string{defaultPath}, files...)
+	for _, path := range paths {
+		metadata, err := toml.DecodeFile(path, cfg)
+		if err != nil {
+			return nil, fmt.Errorf("reading %s: %w", path, err)
+		}
+		if err := strictCheck(metadata); err != nil {
+			return nil, err
+		}
+	}
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	return cfg, nil
+}
+
+// operatorFiles lists the operator *.toml files directly under dir in
+// lexicographic order, excluding the binary-owned default.toml. Nested
+// directories are ignored.
+func operatorFiles(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, fmt.Errorf("reading %s: %w", dir, err)
+	}
+	var files []string
+	for _, entry := range entries {
+		if entry.IsDir() || entry.Name() == "default.toml" {
+			continue
+		}
+		if filepath.Ext(entry.Name()) != ".toml" {
+			continue
+		}
+		files = append(files, filepath.Join(dir, entry.Name()))
+	}
+	return files, nil
+}
+
+func strictCheck(metadata toml.MetaData) error {
+	undecoded := metadata.Undecoded()
+	if len(undecoded) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(undecoded))
+	for _, key := range undecoded {
+		keys = append(keys, strings.Join(key, "."))
+	}
+	return fmt.Errorf("unknown config keys: %s", strings.Join(keys, ", "))
+}
+
+// Validate rejects values that would make stages misbehave: zero or
+// negative limits, and rate settings past the hardcoded ceilings.
+func (c *Config) Validate() error {
+	var errs []error
+
+	positiveInt := func(section, key string, value int) {
+		if value <= 0 {
+			errs = append(errs, fmt.Errorf("%s.%s must be positive, got %d", section, key, value))
+		}
+	}
+	nonNegativeInt := func(section, key string, value int) {
+		if value < 0 {
+			errs = append(errs, fmt.Errorf("%s.%s must not be negative, got %d", section, key, value))
+		}
+	}
+	positiveFloat := func(section, key string, value float64) {
+		if value <= 0 || math.IsNaN(value) || math.IsInf(value, 0) {
+			errs = append(errs, fmt.Errorf("%s.%s must be positive and finite, got %v", section, key, value))
+		}
+	}
+	nonNegativeFloat := func(section, key string, value float64) {
+		if value < 0 || math.IsNaN(value) || math.IsInf(value, 0) {
+			errs = append(errs, fmt.Errorf("%s.%s must not be negative or infinite, got %v", section, key, value))
+		}
+	}
+
+	positiveInt("jobs", "max_concurrent_jobs", c.Jobs.MaxConcurrentJobs)
+
+	positiveInt("scout", "max_resolution_queries", c.Scout.MaxResolutionQueries)
+	positiveInt("scout", "enum_timeout_seconds", c.Scout.EnumTimeoutSeconds)
+	positiveInt("scout", "archive_timeout_seconds", c.Scout.ArchiveTimeoutSeconds)
+	positiveInt("scout", "archive_workers", c.Scout.ArchiveWorkers)
+	positiveInt("scout", "resolution_workers", c.Scout.ResolutionWorkers)
+	positiveFloat("scout", "dns_query_timeout_seconds", c.Scout.DNSQueryTimeoutSeconds)
+	nonNegativeInt("scout", "archive_url_cap", c.Scout.ArchiveURLCap)
+	positiveInt("scout", "takeover_max_subdomains", c.Scout.TakeoverMaxSubdomains)
+	positiveInt("scout", "takeover_max_candidates", c.Scout.TakeoverMaxCandidates)
+
+	positiveFloat("internetdb", "requests_per_second", c.InternetDB.RequestsPerSecond)
+	nonNegativeFloat("internetdb", "backoff_seconds", c.InternetDB.BackoffSeconds)
+
+	positiveInt("ip", "max_unique_ips", c.IP.MaxUniqueIPs)
+	nonNegativeInt("ip", "max_reverse_queries", c.IP.MaxReverseQueries)
+	positiveInt("ip", "resolve_workers", c.IP.ResolveWorkers)
+	positiveFloat("ip", "ripestat_pace_seconds", c.IP.RipestatPaceSeconds)
+	positiveFloat("ip", "ripestat_timeout_seconds", c.IP.RipestatTimeoutSeconds)
+	positiveFloat("ip", "sweep_deadline_seconds", c.IP.SweepDeadlineSeconds)
+
+	positiveInt("surface", "crawl_max_depth", c.Surface.CrawlMaxDepth)
+	positiveInt("surface", "max_pages_per_host", c.Surface.MaxPagesPerHost)
+	positiveInt("surface", "max_links_per_page", c.Surface.MaxLinksPerPage)
+	positiveInt("surface", "max_bundles_per_host", c.Surface.MaxBundlesPerHost)
+	positiveInt("surface", "max_chunks_per_bundle", c.Surface.MaxChunksPerBundle)
+	positiveInt("surface", "max_endpoints_per_source", c.Surface.MaxEndpointsPerSource)
+	positiveInt("surface", "max_secrets_per_source", c.Surface.MaxSecretsPerSource)
+	nonNegativeInt("surface", "max_sitemaps_per_host", c.Surface.MaxSitemapsPerHost)
+	nonNegativeInt("surface", "max_forms_per_page", c.Surface.MaxFormsPerPage)
+	nonNegativeInt("surface", "max_custom_fields", c.Surface.MaxCustomFields)
+	positiveInt("surface", "max_asset_versions_per_source", c.Surface.MaxAssetVersionsPerSource)
+	nonNegativeInt("surface", "max_custom_field_matches", c.Surface.MaxCustomFieldMatches)
+	nonNegativeInt("surface", "max_map_fetches_per_run", c.Surface.MaxMapFetchesPerRun)
+	positiveInt("surface", "max_tech_labels_per_page", c.Surface.MaxTechLabelsPerPage)
+	positiveInt("surface", "crawl_lanes", c.Surface.CrawlLanes)
+	nonNegativeFloat("surface", "crawl_jitter", c.Surface.CrawlJitter)
+	nonNegativeFloat("surface", "pulse_jitter", c.Surface.PulseJitter)
+	nonNegativeInt("surface", "pulse_urls_cap", c.Surface.PulseURLsCap)
+	positiveFloat("surface", "max_requests_per_second", c.Surface.MaxRequestsPerSecond)
+	if c.Surface.MaxRequestsPerSecond > maxRateCeiling {
+		errs = append(errs, fmt.Errorf(
+			"surface.max_requests_per_second exceeds the ceiling of %v", maxRateCeiling))
+	}
+	positiveInt("surface", "burst", c.Surface.Burst)
+	if c.Surface.Burst > maxBurstCeiling {
+		errs = append(errs, fmt.Errorf(
+			"surface.burst exceeds the ceiling of %d", maxBurstCeiling))
+	}
+	positiveFloat("surface", "pulse_requests_per_second", c.Surface.PulseRequestsPerSecond)
+	positiveInt("surface", "pulse_max_workers", c.Surface.PulseMaxWorkers)
+
+	positiveFloat("fetch", "timeout_seconds", c.Fetch.TimeoutSeconds)
+	positiveInt("fetch", "max_redirect_hops", c.Fetch.MaxRedirectHops)
+	positiveInt64 := func(section, key string, value int64) {
+		if value <= 0 {
+			errs = append(errs, fmt.Errorf("%s.%s must be positive, got %d", section, key, value))
+		}
+	}
+	positiveInt64("fetch", "max_body_bytes", c.Fetch.MaxBodyBytes)
+	positiveInt64("fetch", "bundle_body_max_bytes", c.Fetch.BundleBodyMaxBytes)
+	positiveInt("fetch", "default_view_limit", c.Fetch.DefaultViewLimit)
+	positiveInt("fetch", "default_log_tail", c.Fetch.DefaultLogTail)
+
+	nonNegativeInt("gate", "attribution_retry_count", c.Gate.AttributionRetryCount)
+	nonNegativeFloat("gate", "attribution_retry_backoff_seconds", c.Gate.AttributionRetryBackoffSeconds)
+	for i, org := range c.Gate.HostingASNOrgs {
+		if strings.TrimSpace(org) == "" {
+			errs = append(errs, fmt.Errorf("gate.hosting_asn_orgs[%d] must not be blank", i))
+		}
+	}
+	if len(c.Gate.ForceActive) > 0 {
+		if err := validateHostnames("gate.force_active", c.Gate.ForceActive); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if len(c.Gate.ForceInactive) > 0 {
+		if err := validateHostnames("gate.force_inactive", c.Gate.ForceInactive); err != nil {
+			errs = append(errs, err)
+		}
+	}
+
+	positiveFloat("cve", "nvd_pace_seconds", c.CVE.NVDPaceSeconds)
+	positiveInt("cve", "max_products_per_pass", c.CVE.MaxProductsPerPass)
+	positiveInt("cve", "result_cap", c.CVE.ResultCap)
+	positiveInt("cve", "epss_batch_size", c.CVE.EPSSBatchSize)
+
+	positiveInt("logs", "keep_runs", c.Logs.KeepRuns)
+	positiveInt("logs", "max_events_per_run", c.Logs.MaxEventsPerRun)
+
+	positiveInt("storage", "max_section_records", c.Storage.MaxSectionRecords)
+
+	positiveFloat("nmap", "timeout_seconds", c.Nmap.TimeoutSeconds)
+	positiveInt("nmap", "max_ips_per_run", c.Nmap.MaxIPsPerRun)
+	switch c.Nmap.ScanType {
+	case ScanAuto, ScanSyn, ScanConnect:
+	default:
+		errs = append(errs, fmt.Errorf("nmap.scan_type must be auto, syn, or connect, got %q", c.Nmap.ScanType))
+	}
+	for _, port := range c.Nmap.ExtraPorts {
+		if port <= 0 || port > 65535 {
+			errs = append(errs, fmt.Errorf("nmap.extra_ports entry %d is not a valid TCP port", port))
+		}
+	}
+
+	if len(errs) > 0 {
+		return errors.Join(errs...)
+	}
+	return nil
+}
+
+func validateHostnames(section string, hostnames []string) error {
+	var errs []error
+	for _, hostname := range hostnames {
+		if hostname == "" || strings.ContainsAny(hostname, " /\\") {
+			errs = append(errs, fmt.Errorf("%s entry %q is not a hostname", section, hostname))
+		}
+	}
+	if len(errs) > 0 {
+		return errors.Join(errs...)
+	}
+	return nil
+}

@@ -1,0 +1,95 @@
+schema_version = 1
+
+# Binary-owned base: non-endpoint hosts.
+#
+# The sever binary rewrites this file at every startup. Anything you
+# write here is a sandcastle and the tide is scheduled. To add groups
+# of your own, put a *.toml file one level up, in the signatures
+# directory, with a [[non_endpoint_host]] table. Same shape as below:
+# name and a hosts list. A group name claimed twice across overlays
+# fails startup loudly; one overlay may override a base group by name.
+#
+# What lives here: the no-fly list for endpoint extraction - hosts
+# whose URLs are references, not the target's surface. Documentation
+# sites, package registries, font CDNs, spec pages, the video-player
+# ecosystem, the tracker crowd. None of it is the target. None of it
+# ever was. The crawl wants the target's API surface, not a tour of
+# other people's infrastructure, and this list is how it stays
+# honest. Production auth endpoints stay off the list on purpose:
+# those carry the target's posture, and posture is what we came for.
+
+[[non_endpoint_host]]
+name = "xml-namespaces"
+hosts = ["www.w3.org"]
+
+[[non_endpoint_host]]
+name = "example-domains"
+hosts = ["example.com", "www.example.com", "example.org", "example.net"]
+
+[[non_endpoint_host]]
+name = "framework-docs"
+hosts = ["react.dev", "nextjs.org", "vuejs.org", "angular.dev", "vitejs.dev", "webpack.js.org", "nodejs.org", "developer.mozilla.org", "tc39.es", "tc39.eu", "swagger.io", "spec.openapis.org", "schema.org", "json-schema.org", "base-ui.com", "www.base-ui.com", "xml.apache.org"]
+
+[[non_endpoint_host]]
+name = "package-registries"
+hosts = ["github.com", "raw.githubusercontent.com", "objects.githubusercontent.com", "registry.npmjs.org", "www.npmjs.com", "yarnpkg.com", "cdn.jsdelivr.net", "unpkg.com", "cdnjs.cloudflare.com"]
+
+[[non_endpoint_host]]
+name = "font-cdns"
+hosts = ["fonts.googleapis.com", "fonts.gstatic.com", "fonts.googleapis.cn"]
+
+[[non_endpoint_host]]
+name = "widget-cdns"
+hosts = ["challenges.cloudflare.com", "challenges.cloudflare.com.cn", "js.stripe.com", "connect.facebook.net", "static.cloudflareinsights.com", "polyfill.io", "cdn.polyfill.io"]
+
+[[non_endpoint_host]]
+name = "analytics"
+hosts = ["www.googletagmanager.com", "googleads.g.doubleclick.net", "www.google-analytics.com", "ssl.google-analytics.com", "api.mapbox.com", "maps.googleapis.com"]
+
+[[non_endpoint_host]]
+name = "error-tracking"
+hosts = ["sentry.io", "browser.sentry-cdn.com"]
+
+[[non_endpoint_host]]
+name = "video-players"
+hosts = ["www.youtube.com", "youtube.com", "www.youtube-nocookie.com", "i.ytimg.com", "player.vimeo.com", "vimeo.com", "cdn.plyr.io", "go.aniview.com", "imasdk.googleapis.com", "apps.apple.com"]
+
+[[non_endpoint_host]]
+name = "firebase-sandbox"
+hosts = ["staging-securetoken.sandbox.googleapis.com", "test-securetoken.sandbox.googleapis.com", "staging-www.sandbox.googleapis.com", "www-googleapis-test.sandbox.google.com"]
+
+[[non_endpoint_host]]
+name = "tracker-analytics"
+hosts = ["2o7.net", "addthisedge.com", "amplitude.com", "chartbeat.com", "chartbeat.net", "clicktale.net", "cnzz.com", "criteo.net", "demdex.net", "everesttech.net", "google-analytics.com", "googleoptimize.com", "googletagmanager.com", "growingio.com", "hotjar.io", "iam-rum-intake.datadoghq.com", "inspectlet.com", "kameleoon.com", "kissmetrics.com", "logrocket.io", "logs.datadoghq.com", "matomo.cloud", "mixpanel.com", "omniconvert.com", "omtrdc.net", "quantserve.com", "scorecardresearch.com", "segment.com", "segment.io", "sensorsdata.cn", "statcounter.com", "tealiumiq.com", "woopra.com"]
+
+[[non_endpoint_host]]
+name = "tracker-session"
+hosts = ["cdn-eu.usefathom.com", "cdn.usefathom.com", "collect.usefathom.com", "crazyegg.com", "fullstory.com", "heapanalytics.com", "hotjar.com", "logrocket.com", "logx.optimizely.com", "mouseflow.com", "rum.optimizely.com", "survicate.com", "usabilla.com"]
+
+[[non_endpoint_host]]
+name = "tracker-adnetworks"
+hosts = ["ade.googlesyndication.com", "bidswitch.net", "criteo.com", "outbrain.com", "taboola.com", "td.doubleclick.net", "video-ad-stats.googlesyndication.com"]
+
+[[non_endpoint_host]]
+name = "tracker-social"
+hosts = ["analytics-sg.tiktok.com", "analytics.pointdrive.linkedin.com", "analytics.tiktok.com", "intg.snapchat.com", "tr.snapchat.com", "tr6.snapchat.com"]
+
+[[non_endpoint_host]]
+name = "tracker-error"
+hosts = ["bugsnag.com", "cloudflareinsights.com", "datadoghq.eu", "newrelic.com", "nr-data.net", "rollbar.com"]
+
+[[non_endpoint_host]]
+name = "tracker-support"
+hosts = ["addthis.com", "apac.zendesk.com", "count-server.sharethis.com", "datasphere-sbsvc.sharethis.com", "email.social.qualtrics.com", "event.api.drift.com", "go.zendesk.com", "join.zendesk.com", "l.sharethis.com", "log.olark.com", "metrics.api.drift.com", "pushwoosh.com", "seg.sharethis.com", "stats.olark.com", "t.sharethis.com", "ws.sharethis.com"]
+
+[[non_endpoint_host]]
+name = "tracker-video"
+hosts = ["analytics.kaltura.com", "distillery.wistia.com", "fcmatch.youtube.com", "fresnel-events.vimeocdn.com", "kalstats.kaltura.com", "livestats.kaltura.com", "metrics.brightcove.com", "pipedream.wistia.com", "raw.vidyard.com", "stats.kaltura.com"]
+
+[[non_endpoint_host]]
+name = "tracker-consent"
+hosts = ["getclicky.com", "onetrust.com", "plausible.io", "privacy-analytics-proxy.cookiebot.com"]
+
+[[non_endpoint_host]]
+name = "tracker-cdn-stats"
+hosts = ["sofire.bdstatic.com", "zz.bdstatic.com"]

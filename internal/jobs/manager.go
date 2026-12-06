@@ -1,0 +1,326 @@
+// Package jobs owns the run lifecycle: registry keyed by domain, the
+// one-job-at-a-time limit, spawn, cancel, resume, and restart
+// recovery. jobs composes the stage packages and issues the outbound
+// calls they need; each stage is idempotent per host so resume is a
+// query over completed records.
+package jobs
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+
+	"golang.org/x/net/idna"
+	"golang.org/x/net/publicsuffix"
+
+	"github.com/forria/sever/internal/config"
+	"github.com/forria/sever/internal/store"
+)
+
+// Domain is the validated, normalized target identity.
+type Domain string
+
+// NormalizeDomain validates and normalizes user input before anything
+// touches the filesystem: lowercase, trailing dot stripped, IDNA
+// encoded, path separators rejected, PSL promotion to apex.
+func NormalizeDomain(input string) (Domain, error) {
+	cleaned := strings.ToLower(strings.TrimSpace(input))
+	cleaned = strings.TrimSuffix(cleaned, ".")
+	if cleaned == "" {
+		return "", fmt.Errorf("empty domain")
+	}
+	if strings.ContainsAny(cleaned, " /\\:*?\"<>|@#%") {
+		return "", fmt.Errorf("invalid domain %q", input)
+	}
+	if strings.ContainsFunc(cleaned, func(r rune) bool { return r < 0x20 || r == 0x7f || r == unicode.ReplacementChar }) {
+		return "", fmt.Errorf("invalid domain %q", input)
+	}
+	ascii, err := idnaASCII(cleaned)
+	if err != nil {
+		return "", fmt.Errorf("invalid domain %q: %w", input, err)
+	}
+	cleaned = ascii
+	apex, err := publicsuffix.EffectiveTLDPlusOne(cleaned)
+	if err != nil {
+		return "", fmt.Errorf("invalid domain %q: %w", input, err)
+	}
+	return Domain(apex), nil
+}
+
+// idnaASCII converts a domain to its ASCII (punycode) form. A domain
+// that fails IDNA encoding is not a domain: the error is the result,
+// never a pass-through of the unvalidated input.
+func idnaASCII(domain string) (string, error) {
+	ascii, err := idna.Lookup.ToASCII(domain)
+	if err != nil {
+		return "", err
+	}
+	return ascii, nil
+}
+
+// Status is one run's observable state.
+type Status struct {
+	Domain     string
+	RunID      int64
+	State      string
+	Stage      string
+	HostsDone  int
+	HostsTotal int
+	URLsDone   int
+	URLsTotal  int
+	PagesDone  int
+	PagesTotal int
+	StartedAt  string
+}
+
+// Manager owns the registry and the store.
+type Manager struct {
+	store  *store.Store
+	cfg    *config.Config
+	logger *slog.Logger
+
+	mu      sync.Mutex
+	running map[Domain]*runHandle
+	sem     chan struct{}
+}
+
+type runHandle struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+// NewManager builds the registry.
+func NewManager(targetStore *store.Store, cfg *config.Config, logger *slog.Logger) *Manager {
+	return &Manager{
+		store:   targetStore,
+		cfg:     cfg,
+		logger:  logger,
+		running: map[Domain]*runHandle{},
+		sem:     make(chan struct{}, cfg.Jobs.MaxConcurrentJobs),
+	}
+}
+
+// Runner builds and drives one run's stages. The jobs package defines
+// the seam; the composition wires the real stage implementations.
+type Runner interface {
+	Run(ctx context.Context, db *store.DB, domain Domain, runID int64, progress Progress) error
+}
+
+// Spawn starts a background run for the domain. A duplicate probe call
+// on an active run returns the existing run id, never a second run.
+func (m *Manager) Spawn(ctx context.Context, runner Runner, input string) (Domain, int64, error) {
+	domain, err := NormalizeDomain(input)
+	if err != nil {
+		return "", 0, err
+	}
+
+	m.mu.Lock()
+	if _, active := m.running[domain]; active {
+		m.mu.Unlock()
+		// Re-read the existing run id from the target DB.
+		existing, err := m.latestRunID(domain)
+		if err != nil {
+			return domain, 0, fmt.Errorf("active run id: %w", err)
+		}
+		return domain, existing, nil
+	}
+
+	db, err := m.store.Open(ctx, string(domain))
+	if err != nil {
+		m.mu.Unlock()
+		return domain, 0, err
+	}
+
+	runID, err := db.StartRun(ctx, time.Now())
+	if err != nil {
+		_ = db.Close()
+		m.mu.Unlock()
+		return domain, 0, err
+	}
+
+	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	done := make(chan struct{})
+	m.running[domain] = &runHandle{cancel: cancel, done: done}
+	m.mu.Unlock()
+
+	go func() {
+		defer close(done)
+		// Detached from cancellation: the mark and close steps must
+		// run even when the run context was cancelled.
+		markCtx := context.WithoutCancel(ctx)
+		select {
+		case m.sem <- struct{}{}:
+			defer func() { <-m.sem }()
+		case <-runCtx.Done():
+			// Canceled while queued: nothing ran, so stop-and-keep is
+			// just the registry cleanup and the database close.
+			if err := db.MarkRunInterrupted(markCtx, runID); err != nil {
+				m.logger.Error("interrupted mark failed", "domain", string(domain), "run_id", runID, "error", err)
+			}
+			_ = db.Close()
+			m.mu.Lock()
+			delete(m.running, domain)
+			m.mu.Unlock()
+			return
+		}
+
+		m.logger.Info("run started", "domain", string(domain), "run_id", runID)
+		err := runner.Run(runCtx, db, domain, runID, Progress{
+			Store: db, RunID: runID, Logger: m.logger,
+		})
+		if err != nil {
+			if runCtx.Err() != nil {
+				m.logger.Info("run cancelled", "domain", string(domain), "run_id", runID)
+			} else {
+				m.logger.Error("run failed", "domain", string(domain), "run_id", runID, "error", err)
+			}
+			// Cancel means stop-and-keep: a cancelled or failed run is
+			// interrupted, not running, so list_targets stops showing a
+			// dead run as live and the next probe call can resume it.
+			if markErr := db.MarkRunInterrupted(markCtx, runID); markErr != nil {
+				m.logger.Error("interrupted mark failed", "domain", string(domain), "run_id", runID, "error", markErr)
+			}
+		}
+		_ = db.Close()
+
+		m.mu.Lock()
+		delete(m.running, domain)
+		m.mu.Unlock()
+	}()
+	return domain, runID, nil
+}
+
+// Cancel stops an active run; partial data is kept (cancel means
+// stop-and-keep). A run queued behind a full semaphore is cancelled
+// before it starts, so Cancel returns as soon as the registry reflects
+// it; a started run's Cancel waits for the run to exit. The registry
+// re-check after done closes: the waited-on handle may belong to a run
+// that finished and was replaced by a new spawn for the same domain,
+// and the caller's intent is to stop whatever is running now.
+func (m *Manager) Cancel(domain Domain) bool {
+	for {
+		m.mu.Lock()
+		handle, active := m.running[domain]
+		m.mu.Unlock()
+		if !active {
+			return false
+		}
+		handle.cancel()
+		<-handle.done
+		m.mu.Lock()
+		current, stillRunning := m.running[domain]
+		m.mu.Unlock()
+		if !stillRunning || current == handle {
+			return true
+		}
+	}
+}
+
+// IsActive reports whether a run is currently running.
+func (m *Manager) IsActive(domain Domain) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, active := m.running[domain]
+	return active
+}
+
+// CancelAll stops every active run (used by clear-all).
+func (m *Manager) CancelAll() {
+	m.mu.Lock()
+	domains := make([]Domain, 0, len(m.running))
+	for domain := range m.running {
+		domains = append(domains, domain)
+	}
+	m.mu.Unlock()
+	for _, domain := range domains {
+		m.Cancel(domain)
+	}
+}
+
+// DeleteTarget cancels any active run then deletes the DB in one
+// call: clear_targets never deletes under a live writer.
+func (m *Manager) DeleteTarget(input string) error {
+	domain, err := NormalizeDomain(input)
+	if err != nil {
+		return err
+	}
+	m.Cancel(domain)
+	return m.store.Delete(string(domain))
+}
+
+// Recover marks running runs interrupted at startup (restart
+// recovery): the process died mid-run, so its state is interrupted, and
+// resume skips completed hosts.
+func (m *Manager) Recover() error {
+	domains, err := m.store.List()
+	if err != nil {
+		return err
+	}
+	for _, domain := range domains {
+		db, err := m.store.Open(context.Background(), domain)
+		if err != nil {
+			m.logger.Warn("recovery open failed", "domain", domain, "error", err)
+			continue
+		}
+		running, err := db.RunningRuns(context.Background())
+		if err != nil {
+			_ = db.Close()
+			m.logger.Warn("recovery read failed", "domain", domain, "error", err)
+			continue
+		}
+		for _, run := range running {
+			if err := db.MarkRunInterrupted(context.Background(), run.ID); err != nil {
+				m.logger.Error("recovery mark failed", "domain", domain, "run_id", run.ID, "error", err)
+			}
+		}
+		_ = db.Close()
+	}
+	return nil
+}
+
+// StatusOf reads the latest run row for the domain.
+func (m *Manager) StatusOf(domain Domain) (Status, error) {
+	db, err := m.store.Open(context.Background(), string(domain))
+	if err != nil {
+		return Status{}, err
+	}
+	defer func() { _ = db.Close() }()
+	run, err := db.LatestRun(context.Background())
+	if err != nil {
+		return Status{}, fmt.Errorf("no runs for %s", domain)
+	}
+	status := Status{
+		Domain:     string(domain),
+		RunID:      run.ID,
+		State:      run.State,
+		Stage:      run.Stage,
+		HostsDone:  run.HostsDone,
+		HostsTotal: run.HostsTotal,
+		URLsDone:   run.URLsDone,
+		URLsTotal:  run.URLsTotal,
+		PagesDone:  run.PagesDone,
+		PagesTotal: run.PagesTotal,
+		StartedAt:  run.StartedAt,
+	}
+	if m.IsActive(domain) {
+		status.State = "running"
+	}
+	return status, nil
+}
+
+func (m *Manager) latestRunID(domain Domain) (int64, error) {
+	db, err := m.store.Open(context.Background(), string(domain))
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = db.Close() }()
+	run, err := db.LatestRun(context.Background())
+	if err != nil {
+		return 0, err
+	}
+	return run.ID, nil
+}

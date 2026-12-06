@@ -1,0 +1,78 @@
+[
+  {
+    "name": "probe_starts_run",
+    "tool": "probe",
+    "domain": "example.com",
+    "want": {"status": "started"}
+  },
+  {
+    "name": "probe_duplicate_returns_same_run",
+    "tool": "probe",
+    "domain": "example.com",
+    "want": {"status": "started"}
+  },
+  {
+    "name": "list_targets_reports_running",
+    "tool": "list_targets",
+    "want": {"state": "running", "count": 1}
+  },
+  {
+    "name": "view_summary_default",
+    "tool": "view_target",
+    "domain": "example.com",
+    "want": {"domain": "example.com"}
+  },
+  {
+    "name": "view_subdomains_slice",
+    "tool": "view_target",
+    "domain": "example.com",
+    "section": "subdomains",
+    "limit": 10,
+    "want": {"rows": 0}
+  },
+  {
+    "name": "view_unknown_section_fails",
+    "tool": "view_target",
+    "domain": "example.com",
+    "section": "nonsense",
+    "want": {"error": "unknown section"}
+  },
+  {
+    "name": "view_bad_domain_fails",
+    "tool": "view_target",
+    "domain": "bad//domain",
+    "want": {"error": "invalid domain"}
+  },
+  {
+    "name": "logs_latest_run",
+    "tool": "logs",
+    "domain": "example.com",
+    "tail": 10,
+    "want": {"events": 0}
+  },
+  {
+    "name": "logs_missing_run_fails",
+    "tool": "logs",
+    "domain": "nosuch.example.org",
+    "want": {"error": "no runs"}
+  },
+  {
+    "name": "clear_requires_confirm",
+    "tool": "clear_targets",
+    "domain": "example.com",
+    "confirm": false,
+    "want": {"error": "confirm=true is required"}
+  },
+  {
+    "name": "clear_with_confirm_deletes",
+    "tool": "clear_targets",
+    "domain": "example.com",
+    "confirm": true,
+    "want": {"deleted": "example.com"}
+  },
+  {
+    "name": "list_after_clear",
+    "tool": "list_targets",
+    "want": {"count": 0}
+  }
+]
