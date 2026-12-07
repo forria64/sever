@@ -31,17 +31,17 @@
     "want": {"rows": 0}
   },
   {
-    "name": "view_unknown_section_fails",
+    "name": "view_unknown_section_refused",
     "tool": "view_target",
     "domain": "example.com",
     "section": "nonsense",
-    "want": {"error": "unknown section"}
+    "want": {"outcome_status": "refused", "outcome_reason": "unknown_section"}
   },
   {
-    "name": "view_bad_domain_fails",
+    "name": "view_bad_domain_refused",
     "tool": "view_target",
     "domain": "bad//domain",
-    "want": {"error": "invalid domain"}
+    "want": {"outcome_status": "refused", "outcome_reason": "invalid_domain"}
   },
   {
     "name": "logs_latest_run",
@@ -51,17 +51,17 @@
     "want": {"events": 0}
   },
   {
-    "name": "logs_missing_run_fails",
+    "name": "logs_missing_run_refused",
     "tool": "logs",
     "domain": "nosuch.example.org",
-    "want": {"error": "no runs"}
+    "want": {"outcome_status": "refused", "outcome_reason": "no_runs"}
   },
   {
     "name": "clear_requires_confirm",
     "tool": "clear_targets",
     "domain": "example.com",
     "confirm": false,
-    "want": {"error": "confirm=true is required"}
+    "want": {"outcome_status": "refused", "outcome_reason": "confirm_required"}
   },
   {
     "name": "clear_with_confirm_deletes",

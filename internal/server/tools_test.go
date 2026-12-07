@@ -1,7 +1,6 @@
 package server
 
 import (
-	"strings"
 	"testing"
 )
 
@@ -48,13 +47,35 @@ func TestSectionEnumeration(t *testing.T) {
 	}
 }
 
-func TestUnknownSectionFails(t *testing.T) {
+func TestUnknownSectionRefused(t *testing.T) {
 	h := newHarness(t)
-	_, _, err := h.server.viewTarget(t.Context(), nil, viewTargetInput{
+	res, _, err := h.server.viewTarget(t.Context(), nil, viewTargetInput{
 		Domain: "example.com", Section: "wallet",
 	})
-	if err == nil || !strings.Contains(err.Error(), "unknown section") {
-		t.Fatalf("wrong error: %v", err)
+	if err != nil {
+		t.Fatalf("unknown section must refuse, not fail: %v", err)
+	}
+	if res == nil || !res.IsError {
+		t.Fatalf("unknown section must return an error result: %+v", res)
+	}
+	outcome := decodeOutcome(t, res)
+	if outcome.Status != StatusRefused || outcome.Reason != ReasonUnknownSection {
+		t.Fatalf("outcome = %+v, want refused/unknown_section", outcome)
+	}
+	if outcome.Domain != "example.com" {
+		t.Fatalf("outcome domain %q, want example.com", outcome.Domain)
+	}
+}
+
+func TestLogsNoRunsRefused(t *testing.T) {
+	h := newHarness(t)
+	res, _, err := h.server.logs(t.Context(), nil, logsInput{Domain: "nosuch.example.org"})
+	if err != nil {
+		t.Fatalf("no runs must refuse, not fail: %v", err)
+	}
+	outcome := decodeOutcome(t, res)
+	if outcome.Status != StatusRefused || outcome.Reason != ReasonNoRuns {
+		t.Fatalf("outcome = %+v, want refused/no_runs", outcome)
 	}
 }
 

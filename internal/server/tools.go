@@ -5,6 +5,8 @@ package server
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sort"
@@ -96,9 +98,13 @@ type probeOutput struct {
 func (s *Server) probe(
 	ctx context.Context, _ *mcp.CallToolRequest, input probeInput,
 ) (*mcp.CallToolResult, probeOutput, error) {
-	domain, runID, err := s.Manager.Spawn(ctx, s.Runner, input.Domain)
+	normalized, err := jobs.NormalizeDomain(input.Domain)
 	if err != nil {
-		return nil, probeOutput{}, err
+		return refusedResult(ReasonInvalidDomain, input.Domain, err.Error()), probeOutput{}, nil
+	}
+	domain, runID, err := s.Manager.Spawn(ctx, s.Runner, string(normalized))
+	if err != nil {
+		return failedResult(err, string(domain)), probeOutput{}, nil
 	}
 	return nil, probeOutput{
 		Domain: string(domain),
@@ -130,7 +136,7 @@ func (s *Server) listTargets(
 ) (*mcp.CallToolResult, []targetStatus, error) {
 	domains, err := s.Store.List()
 	if err != nil {
-		return nil, nil, err
+		return failedResult(err, ""), nil, nil
 	}
 	sort.Strings(domains)
 	out := make([]targetStatus, 0, len(domains))
@@ -173,11 +179,11 @@ func (s *Server) viewTarget(
 ) (*mcp.CallToolResult, map[string]any, error) {
 	domain, err := jobs.NormalizeDomain(input.Domain)
 	if err != nil {
-		return nil, nil, err
+		return refusedResult(ReasonInvalidDomain, input.Domain, err.Error()), nil, nil
 	}
 	db, err := s.Store.Open(ctx, string(domain))
 	if err != nil {
-		return nil, nil, err
+		return failedResult(err, string(domain)), nil, nil
 	}
 	defer func() { _ = db.Close() }()
 
@@ -193,69 +199,70 @@ func (s *Server) viewTarget(
 		return nil, renderSummary(ctx, db, string(domain)), nil
 	case "subdomains":
 		rows, err := db.ListSubdomains(ctx, input.Query, limit)
-		return rowsOf(rows, err)
+		return rowsOf(rows, err, string(domain))
 	case "urls":
 		rows, err := db.ListURLs(ctx, limit)
-		return rowsOf(rows, err)
+		return rowsOf(rows, err, string(domain))
 	case "dns":
 		rows, err := db.ListDNS(ctx, input.Query, limit)
-		return rowsOf(rows, err)
+		return rowsOf(rows, err, string(domain))
 	case "ips":
 		rows, err := db.ListIPRecords(ctx, input.Query, limit)
-		return rowsOf(rows, err)
+		return rowsOf(rows, err, string(domain))
 	case "pages":
 		rows, err := db.ListPages(ctx, input.Query, limit)
-		return rowsOf(rows, err)
+		return rowsOf(rows, err, string(domain))
 	case "docs":
 		rows, err := db.ListDocs(ctx, input.Query, limit)
-		return rowsOf(rows, err)
+		return rowsOf(rows, err, string(domain))
 	case "bundles":
 		rows, err := db.ListBundles(ctx, input.Query, limit)
-		return rowsOf(rows, err)
+		return rowsOf(rows, err, string(domain))
 	case "endpoints":
 		rows, err := db.ListEndpoints(ctx, input.Query, limit)
-		return rowsOf(rows, err)
+		return rowsOf(rows, err, string(domain))
 	case "secrets":
 		rows, err := db.ListSecrets(ctx, limit)
-		return rowsOf(rows, err)
+		return rowsOf(rows, err, string(domain))
 	case "maps":
 		rows, err := db.ListSourceMaps(ctx, limit)
-		return rowsOf(rows, err)
+		return rowsOf(rows, err, string(domain))
 	case "routes":
 		rows, err := db.ListRoutes(ctx, limit)
-		return rowsOf(rows, err)
+		return rowsOf(rows, err, string(domain))
 	case "deps":
 		rows, err := db.ListBundleDeps(ctx, limit)
-		return rowsOf(rows, err)
+		return rowsOf(rows, err, string(domain))
 	case "forms":
 		rows, err := db.ListForms(ctx, input.Query, limit)
-		return rowsOf(rows, err)
+		return rowsOf(rows, err, string(domain))
 	case "fields":
 		rows, err := db.ListCustomFields(ctx, limit)
-		return rowsOf(rows, err)
+		return rowsOf(rows, err, string(domain))
 	case "versions":
 		rows, err := db.ListTechVersions(ctx, input.Query, limit)
-		return rowsOf(rows, err)
+		return rowsOf(rows, err, string(domain))
 	case "pulse":
 		rows, err := db.ListPulseResults(ctx, input.Query, limit)
-		return rowsOf(rows, err)
+		return rowsOf(rows, err, string(domain))
 	case "takeover":
 		rows, err := db.ListTakeover(ctx, limit)
-		return rowsOf(rows, err)
+		return rowsOf(rows, err, string(domain))
 	case "ports":
 		rows, err := db.ListPorts(ctx, input.Query, limit)
-		return rowsOf(rows, err)
+		return rowsOf(rows, err, string(domain))
 	case "mail":
 		rows, err := db.ListMailFindings(ctx, limit)
-		return rowsOf(rows, err)
+		return rowsOf(rows, err, string(domain))
 	case "mail_records":
 		rows, err := db.ListMailRecords(ctx, input.Query, limit)
-		return rowsOf(rows, err)
+		return rowsOf(rows, err, string(domain))
 	case "cves":
 		rows, err := db.ListCVEs(ctx, limit)
-		return rowsOf(rows, err)
+		return rowsOf(rows, err, string(domain))
 	default:
-		return nil, nil, fmt.Errorf("unknown section %q", input.Section)
+		return refusedResult(ReasonUnknownSection, string(domain),
+			fmt.Sprintf("unknown section %q", input.Section)), nil, nil
 	}
 }
 
@@ -273,11 +280,11 @@ func (s *Server) logs(
 ) (*mcp.CallToolResult, map[string]any, error) {
 	domain, err := jobs.NormalizeDomain(input.Domain)
 	if err != nil {
-		return nil, nil, err
+		return refusedResult(ReasonInvalidDomain, input.Domain, err.Error()), nil, nil
 	}
 	db, err := s.Store.Open(ctx, string(domain))
 	if err != nil {
-		return nil, nil, err
+		return failedResult(err, string(domain)), nil, nil
 	}
 	defer func() { _ = db.Close() }()
 
@@ -285,7 +292,11 @@ func (s *Server) logs(
 	if runID == 0 {
 		latest, err := db.LatestRun(ctx)
 		if err != nil {
-			return nil, nil, fmt.Errorf("no runs for %s", domain)
+			if errors.Is(err, sql.ErrNoRows) {
+				return refusedResult(ReasonNoRuns, string(domain),
+					fmt.Sprintf("no runs for %s", domain)), nil, nil
+			}
+			return failedResult(err, string(domain)), nil, nil
 		}
 		runID = latest.ID
 	}
@@ -300,7 +311,7 @@ func (s *Server) logs(
 		RunID: runID, Stage: input.Stage, Level: strings.ToLower(input.Level), Tail: tail,
 	})
 	if err != nil {
-		return nil, nil, err
+		return failedResult(err, string(domain)), nil, nil
 	}
 	return nil, map[string]any{"events": events}, nil
 }
@@ -315,23 +326,28 @@ func (s *Server) clearTargets(
 	_ context.Context, _ *mcp.CallToolRequest, input clearTargetsInput,
 ) (*mcp.CallToolResult, map[string]any, error) {
 	if !input.Confirm {
-		return nil, nil, fmt.Errorf("confirm=true is required to delete")
+		return refusedResult(ReasonConfirmRequired, input.Domain,
+			"confirm=true is required to delete"), nil, nil
 	}
 	if strings.EqualFold(input.Domain, "all") {
 		domains, err := s.Store.List()
 		if err != nil {
-			return nil, nil, err
+			return failedResult(err, ""), nil, nil
 		}
 		s.Manager.CancelAll()
 		for _, domain := range domains {
 			if err := s.Store.Delete(domain); err != nil {
-				return nil, nil, err
+				return failedResult(err, domain), nil, nil
 			}
 		}
 		return nil, map[string]any{"deleted": domains}, nil
 	}
-	if err := s.Manager.DeleteTarget(input.Domain); err != nil {
-		return nil, nil, err
+	domain, err := jobs.NormalizeDomain(input.Domain)
+	if err != nil {
+		return refusedResult(ReasonInvalidDomain, input.Domain, err.Error()), nil, nil
+	}
+	if err := s.Manager.DeleteTarget(string(domain)); err != nil {
+		return failedResult(err, string(domain)), nil, nil
 	}
 	return nil, map[string]any{"deleted": input.Domain}, nil
 }

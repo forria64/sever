@@ -69,6 +69,15 @@ cleared is cancelled first; the deletion happens only after the run
 has exited. Cancel means stop-and-keep: everything written before
 the cancel survives.
 
+## Refusals and failures
+
+A refused or failed call returns one shape: `status` (`refused` when
+the server understood the call and declined it, `failed` when it
+tried and something broke), `reason` (`invalid_domain`,
+`unknown_section`, `confirm_required`, `no_runs`, `transport`), and
+a human-readable `message`. Branch on the fields; never parse the
+message.
+
 ## Boundaries
 
 - The server never takes API keys and has no exploit behavior.

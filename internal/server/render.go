@@ -9,9 +9,9 @@ import (
 )
 
 // rowsOf wraps a row list or error into the tool's three-value return.
-func rowsOf(rows any, err error) (*mcp.CallToolResult, map[string]any, error) {
+func rowsOf(rows any, err error, domain string) (*mcp.CallToolResult, map[string]any, error) {
 	if err != nil {
-		return nil, nil, err
+		return failedResult(err, domain), nil, nil
 	}
 	return nil, map[string]any{"rows": rows}, nil
 }
