@@ -8,7 +8,7 @@ import (
 )
 
 // schemaVersion is the current store schema version.
-const schemaVersion = 1
+const schemaVersion = 2
 
 const schemaSQL = `
 CREATE TABLE IF NOT EXISTS schema_version (
@@ -21,12 +21,8 @@ CREATE TABLE IF NOT EXISTS runs (
 	finished_at TEXT,
 	state       TEXT NOT NULL,
 	stage       TEXT NOT NULL,
-	hosts_done  INTEGER NOT NULL DEFAULT 0,
-	hosts_total INTEGER NOT NULL DEFAULT 0,
-	urls_done   INTEGER NOT NULL DEFAULT 0,
-	urls_total  INTEGER NOT NULL DEFAULT 0,
-	pages_done  INTEGER NOT NULL DEFAULT 0,
-	pages_total INTEGER NOT NULL DEFAULT 0
+	done        INTEGER NOT NULL DEFAULT 0,
+	total       INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS subdomains (
@@ -280,12 +276,12 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		`ALTER TABLE js_secrets ADD COLUMN confidence TEXT NOT NULL DEFAULT ''`); err != nil {
 		return err
 	}
-	if err := ensureColumn(ctx, db, "runs", "pages_done",
-		`ALTER TABLE runs ADD COLUMN pages_done INTEGER NOT NULL DEFAULT 0`); err != nil {
+	if err := ensureColumn(ctx, db, "runs", "done",
+		`ALTER TABLE runs ADD COLUMN done INTEGER NOT NULL DEFAULT 0`); err != nil {
 		return err
 	}
-	if err := ensureColumn(ctx, db, "runs", "pages_total",
-		`ALTER TABLE runs ADD COLUMN pages_total INTEGER NOT NULL DEFAULT 0`); err != nil {
+	if err := ensureColumn(ctx, db, "runs", "total",
+		`ALTER TABLE runs ADD COLUMN total INTEGER NOT NULL DEFAULT 0`); err != nil {
 		return err
 	}
 	for _, col := range []struct{ table, name string }{
@@ -320,6 +316,11 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	case current > schemaVersion:
 		return fmt.Errorf("database schema version %d is newer than this build's %d",
 			current, schemaVersion)
+	case current < schemaVersion:
+		if _, err := db.ExecContext(ctx,
+			`UPDATE schema_version SET version = ?`, schemaVersion); err != nil {
+			return fmt.Errorf("stamping schema version: %w", err)
+		}
 	}
 	return nil
 }

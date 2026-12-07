@@ -62,19 +62,16 @@ func idnaASCII(domain string) (string, error) {
 	return ascii, nil
 }
 
-// Status is one run's observable state.
+// Status is one run's observable state: the state, the current stage,
+// and that stage's single reusable counter.
 type Status struct {
-	Domain     string
-	RunID      int64
-	State      string
-	Stage      string
-	HostsDone  int
-	HostsTotal int
-	URLsDone   int
-	URLsTotal  int
-	PagesDone  int
-	PagesTotal int
-	StartedAt  string
+	Domain    string
+	RunID     int64
+	State     string
+	Stage     string
+	Done      int
+	Total     int
+	StartedAt string
 }
 
 // Manager owns the registry and the store.
@@ -294,17 +291,13 @@ func (m *Manager) StatusOf(domain Domain) (Status, error) {
 		return Status{}, fmt.Errorf("no runs for %s", domain)
 	}
 	status := Status{
-		Domain:     string(domain),
-		RunID:      run.ID,
-		State:      run.State,
-		Stage:      run.Stage,
-		HostsDone:  run.HostsDone,
-		HostsTotal: run.HostsTotal,
-		URLsDone:   run.URLsDone,
-		URLsTotal:  run.URLsTotal,
-		PagesDone:  run.PagesDone,
-		PagesTotal: run.PagesTotal,
-		StartedAt:  run.StartedAt,
+		Domain:    string(domain),
+		RunID:     run.ID,
+		State:     run.State,
+		Stage:     run.Stage,
+		Done:      run.Done,
+		Total:     run.Total,
+		StartedAt: run.StartedAt,
 	}
 	if m.IsActive(domain) {
 		status.State = "running"

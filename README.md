@@ -37,7 +37,7 @@ headache, and the actual finding was in line 38,113.
 
 *SEVER* exists because that workflow is *insane*.
 
-It is a recon MCP server: five tools over stdio, one call starts a
+It is a recon MCP server: six tools over stdio, one call starts a
 multi-stage background run per target, and the machine does the
 bleeding and sweating while the agent sleeps. Then it hands it a database of
 organized evidence.
@@ -58,9 +58,9 @@ This is a scout with binoculars, not a burglar with a crowbar,
 and the day it becomes the latter is the day you should
 build your own automation instead.
 
-## The five tools
+## The six tools
 
-Everything you will ever need. Nothing else exists. Five is a
+Everything you will ever need. Nothing else exists. Six is a
 feature; the tools your agent can't remember are the tools it will not use.
 
 - `probe(domain)`: starts a background run for the target and returns
@@ -70,10 +70,18 @@ feature; the tools your agent can't remember are the tools it will not use.
   never a second run.
 
 - `list_targets()`: every stored target with its latest run state
-  (`running` with live stage progress, `interrupted`, `completed`).
-  Zeroes on a counter pair mean not-reported-yet, not not-applicable:
-  a stage enters with 0/0 on every pair and fills them in as it works,
-  and a crawl page total stays 0 because it is unknowable in advance.
+  (`running`, `interrupted`, `completed`) and freshness. The glance
+  that says which targets exist and which need polling.
+
+- `target_status(domain)`: one target's latest run status: state,
+  stage, and the stage's `done/total` counter. One domain per call;
+  the polling surface for progress, at a fraction of the context cost
+  of listing everything. The counter is a single reusable pair whose
+  meaning follows the stage name: subdomains in scout, hostnames in
+  ip, classifications in gate, crawl hosts then pulse urls in surface,
+  fingerprint candidates in takeover, products in cve. Zeroes mean
+  not-reported-yet, not not-applicable, and a completed run reads
+  zero.
 
 - `view_target(domain, section, query, limit)`: SQL-backed slices over
   the target database: `summary` (default), `subdomains`, `urls`,
@@ -138,8 +146,8 @@ Tell your agent something to this extent:
 `Ello there, love. Could you please use sever mcp to scout example.com for me?
 ```
 
-Let your agent poll `list_targets()` to watch the counters
-move whenever, `logs("example.com")` when you want the gory details, and
+Let your agent poll `target_status("example.com")` to watch the
+counter move, `logs("example.com")` when you want the gory details, and
 `view_target("example.com")` for the summary when it's done.
 
 First run rewrites the base config and signature tables under
@@ -193,7 +201,7 @@ same way: somebody measured the cost of not having it.
 
 ## Development
 
-The five tools plus one embedded resource: `doc://sever/usage` carries
+The six tools plus one embedded resource: `doc://sever/usage` carries
 the full usage doctrine (tools, pipeline stages, gate classes, sections)
 and is readable by any MCP client that supports resources.
 
@@ -217,7 +225,7 @@ sever/
 │       ├── main.go      The ignition switch: paths, seeding, recovery, stdio.
 │       └── wiring.go    The composition root. Wired once, wired right.
 └── internal/
-    ├── server/          Five tools. FIVE. Handlers plus the lifecycle test and the embedded doc resource.
+    ├── server/          Six tools. SIX. Handlers plus the lifecycle test and the embedded doc resource.
     ├── jobs/            Lifecycle: one run per target, cancel/resume/recovery.
     ├── scout/           Stage 1: subdomains, archives, DNS, mail, RDAP. Ears.
     ├── ip/              Stage 2: PTR, ASN, fronting, InternetDB, RIPEstat.

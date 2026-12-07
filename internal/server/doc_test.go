@@ -35,7 +35,8 @@ func TestDocResourceCarriesDoctrine(t *testing.T) {
 		t.Fatal("embedded doc is empty")
 	}
 	for _, tool := range []string{
-		"probe", "list_targets", "view_target", "logs", "clear_targets",
+		"probe", "list_targets", "target_status", "view_target", "logs",
+		"clear_targets",
 	} {
 		if !strings.Contains(text, "`"+tool+"`") {
 			t.Fatalf("doc missing tool %q", tool)

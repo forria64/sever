@@ -7,15 +7,18 @@ credentials, stores no keys, and performs no exploitation. Port
 scanning is optional and off unless nmap is present and enabled in
 config.
 
-## The five tools
+## The six tools
 
 - `probe` - start a background recon run for one target domain.
   Returns the run id immediately; results accumulate in the target
   database. A duplicate call on an active run returns the existing
   run id.
 - `list_targets` - list stored target databases with the latest run's
-  status (running with stage progress, interrupted, completed) and
-  freshness.
+  state (running, interrupted, completed) and freshness. The glance
+  that says which targets exist and which are running.
+- `target_status` - read one target's latest run status: state, stage,
+  and the stage's `done/total` counter. One domain per call; poll this
+  rather than `list_targets` for progress.
 - `view_target` - read one target database. `section` picks the
   slice, `query` is a substring filter, `limit` caps the rows.
 - `logs` - read run log events for one target: filter by run, stage,
@@ -27,14 +30,17 @@ config.
 ## The reading loop
 
 1. `probe` once for the domain, then move on to other work.
-2. `list_targets` to check state. `running` includes the current
-   stage name (`scout`, `ip`, `gate`, `surface`, `takeover`, `cve` -
-   also the filter value for `logs`) and live counters:
-   `hosts_done/hosts_total` for host work, `pages_done/pages_total`
-   for crawl pages (the total stays 0 during crawl - a page total is
-   unknowable in advance), `urls_done/urls_total` for URL work. The
-   cve stage carries the previous stage's final counters forward.
-   `interrupted` means the process died mid-run; probing again
+2. `list_targets` to see which targets exist and which are running;
+   `target_status` for one target's progress. `running` includes the
+   current stage name (`scout`, `ip`, `gate`, `surface`, `takeover`,
+   `cve` - also the filter value for `logs`) and one reusable counter:
+   `done/total` whose meaning follows the stage (scout: subdomains,
+   ip: hostnames, gate: classifications, surface: crawl hosts then
+   pulse urls, takeover: fingerprint candidates, cve: products).
+   Counters read zero before their work is reported, and a completed
+   run reads zero. During surface the pair repurposes from crawl
+   hosts to pulse urls mid-stage: a reset is a lane change, not data
+   loss. `interrupted` means the process died mid-run; probing again
    resumes the run. `completed` means all stages finished. Stages
    fail soft per host: an error is logged and the run continues; a
    cancelled run keeps everything written so far, and resumption
@@ -104,5 +110,5 @@ message.
 - Config and signature edits require a server restart.
 - The crawler never fetches an attacker-chosen URL.
 - Port scanning only runs when nmap is present and enabled.
-- A multi-hour run is normal: poll with `list_targets` rather than
+- A multi-hour run is normal: poll `target_status` rather than
   re-probing or spin-waiting.

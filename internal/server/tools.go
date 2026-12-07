@@ -1,6 +1,7 @@
-// Package server wires the five MCP tools onto the official Go SDK
-// over stdio: probe, list_targets, view_target, logs, clear_targets.
-// The model's role: one call to start, sliced reads, judgment.
+// Package server wires the six MCP tools onto the official Go SDK
+// over stdio: probe, list_targets, target_status, view_target, logs,
+// clear_targets. The model's role: one call to start, sliced reads,
+// judgment.
 package server
 
 import (
@@ -33,7 +34,7 @@ type Server struct {
 	Runner  jobs.Runner
 }
 
-// Register attaches the five tools to the MCP server.
+// Register attaches the six tools to the MCP server.
 func (s *Server) Register(mcpServer *mcp.Server) {
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name: "probe",
@@ -46,9 +47,16 @@ func (s *Server) Register(mcpServer *mcp.Server) {
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name: "list_targets",
 		Description: Preamble + " List stored target databases with the " +
-			"latest run's status (running with stage progress, " +
-			"interrupted, completed) and freshness.",
+			"latest run's state (running, interrupted, completed) and " +
+			"freshness. Poll target_status for one target's progress.",
 	}, s.listTargets)
+
+	mcp.AddTool(mcpServer, &mcp.Tool{
+		Name: "target_status",
+		Description: Preamble + " Read one target's latest run status: " +
+			"state, stage, and the stage's done/total counter. One domain " +
+			"per call; poll this rather than list_targets for progress.",
+	}, s.targetStatus)
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name: "view_target",
@@ -78,7 +86,7 @@ func (s *Server) Register(mcpServer *mcp.Server) {
 	mcpServer.AddResource(&mcp.Resource{
 		URI:  docResourceURI,
 		Name: "sever usage",
-		Description: Preamble + " The server's usage doctrine: the five " +
+		Description: Preamble + " The server's usage doctrine: the six " +
 			"tools, the six pipeline stages, the gate classes, the " +
 			"view_target sections, and the destructive-action discipline.",
 		MIMEType: "text/markdown",
@@ -118,50 +126,78 @@ func (s *Server) probe(
 // listTargetsInput takes no arguments.
 type listTargetsInput struct{}
 
-// targetStatus is one row of list_targets output.
-type targetStatus struct {
-	Domain     string `json:"domain"`
-	RunID      int64  `json:"run_id"`
-	State      string `json:"state"`
-	Stage      string `json:"stage"`
-	HostsDone  int    `json:"hosts_done"`
-	HostsTotal int    `json:"hosts_total"`
-	URLsDone   int    `json:"urls_done"`
-	URLsTotal  int    `json:"urls_total"`
-	PagesDone  int    `json:"pages_done"`
-	PagesTotal int    `json:"pages_total"`
-	StartedAt  string `json:"started_at"`
+// targetRow is one row of list_targets output: the glance that says
+// which targets exist and which are running. Stage and counter detail
+// live behind target_status.
+type targetRow struct {
+	Domain    string `json:"domain"`
+	RunID     int64  `json:"run_id"`
+	State     string `json:"state"`
+	StartedAt string `json:"started_at"`
 }
 
 func (s *Server) listTargets(
 	_ context.Context, _ *mcp.CallToolRequest, _ listTargetsInput,
-) (*mcp.CallToolResult, []targetStatus, error) {
+) (*mcp.CallToolResult, []targetRow, error) {
 	domains, err := s.Store.List()
 	if err != nil {
 		return failedResult(err, ""), nil, nil
 	}
 	sort.Strings(domains)
-	out := make([]targetStatus, 0, len(domains))
+	out := make([]targetRow, 0, len(domains))
 	for _, domain := range domains {
 		status, err := s.Manager.StatusOf(jobs.Domain(domain))
 		if err != nil {
 			continue
 		}
-		out = append(out, targetStatus{
-			Domain:     status.Domain,
-			RunID:      status.RunID,
-			State:      status.State,
-			Stage:      status.Stage,
-			HostsDone:  status.HostsDone,
-			HostsTotal: status.HostsTotal,
-			URLsDone:   status.URLsDone,
-			URLsTotal:  status.URLsTotal,
-			PagesDone:  status.PagesDone,
-			PagesTotal: status.PagesTotal,
-			StartedAt:  status.StartedAt,
+		out = append(out, targetRow{
+			Domain:    status.Domain,
+			RunID:     status.RunID,
+			State:     status.State,
+			StartedAt: status.StartedAt,
 		})
 	}
 	return nil, out, nil
+}
+
+// targetStatusInput names one target.
+type targetStatusInput struct {
+	Domain string `json:"domain" jsonschema:"the target domain"`
+}
+
+// targetStatusOutput is the latest run's status for one target: the
+// polling surface for progress.
+type targetStatusOutput struct {
+	Domain    string `json:"domain"`
+	RunID     int64  `json:"run_id"`
+	State     string `json:"state"`
+	Stage     string `json:"stage"`
+	Done      int    `json:"done"`
+	Total     int    `json:"total"`
+	StartedAt string `json:"started_at"`
+}
+
+func (s *Server) targetStatus(
+	_ context.Context, _ *mcp.CallToolRequest, input targetStatusInput,
+) (*mcp.CallToolResult, targetStatusOutput, error) {
+	domain, err := jobs.NormalizeDomain(input.Domain)
+	if err != nil {
+		return refusedResult(ReasonInvalidDomain, input.Domain, err.Error()), targetStatusOutput{}, nil
+	}
+	status, err := s.Manager.StatusOf(jobs.Domain(domain))
+	if err != nil {
+		return refusedResult(ReasonNoRuns, string(domain),
+			fmt.Sprintf("no runs for %s", domain)), targetStatusOutput{}, nil
+	}
+	return nil, targetStatusOutput{
+		Domain:    status.Domain,
+		RunID:     status.RunID,
+		State:     status.State,
+		Stage:     status.Stage,
+		Done:      status.Done,
+		Total:     status.Total,
+		StartedAt: status.StartedAt,
+	}, nil
 }
 
 // viewTargetInput picks the section slice.

@@ -89,6 +89,16 @@ func (h *harness) runOp(test op) error {
 		h.lastOutcome = decodeOutcome(h.t, res)
 		h.lastList = rows
 		return nil
+	case "target_status":
+		res, out, err := h.server.targetStatus(context.Background(), nil, targetStatusInput{
+			Domain: test.Domain,
+		})
+		if err != nil {
+			return err
+		}
+		h.lastOutcome = decodeOutcome(h.t, res)
+		h.lastStatus = out
+		return nil
 	case "view_target":
 		res, out, err := h.server.viewTarget(context.Background(), nil, viewTargetInput{
 			Domain: test.Domain, Section: test.Section, Query: test.Query, Limit: test.Limit,
@@ -171,10 +181,19 @@ func (h *harness) lookup(key string) (any, bool) {
 	case "count":
 		return len(h.lastList), true
 	case "state":
+		if h.lastStatus.Stage != "" || h.lastStatus.RunID != 0 {
+			return h.lastStatus.State, true
+		}
 		if len(h.lastList) == 0 {
 			return nil, false
 		}
 		return h.lastList[0].State, true
+	case "stage":
+		return h.lastStatus.Stage, true
+	case "done":
+		return h.lastStatus.Done, true
+	case "total":
+		return h.lastStatus.Total, true
 	case "domain":
 		if value, ok := h.lastView["domain"]; ok {
 			return value, true

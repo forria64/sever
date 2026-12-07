@@ -41,8 +41,8 @@ func renderSummary(ctx context.Context, db *store.DB, domain string) map[string]
 		out["run_id"] = run.ID
 		out["state"] = run.State
 		out["stage"] = run.Stage
-		out["hosts_done"] = run.HostsDone
-		out["hosts_total"] = run.HostsTotal
+		out["done"] = run.Done
+		out["total"] = run.Total
 	} else {
 		out["run_id"] = nil
 	}

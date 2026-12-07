@@ -59,14 +59,14 @@ func (r *StageRunner) Run(ctx context.Context, db *store.DB, domain Domain, runI
 
 	// Stage 1: passive. Enum, archives, DNS sweep, wildcard, mail,
 	// RDAP concurrently; then IP attribution; then the gate.
-	progress.SetStage(ctx, "scout", 0, 0, 0, 0)
+	progress.SetStage(ctx, "scout", 0, 0)
 	if err := r.stageScout(ctx, db, domain, runID, progress); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		progress.Logf(ctx, "scout", "error", string(domain), "scout failed", "%v", err)
 	}
-	progress.SetStage(ctx, "ip", 0, 0, 0, 0)
+	progress.SetStage(ctx, "ip", 0, 0)
 	if err := r.stageIP(ctx, db, domain, runID, progress); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -74,7 +74,7 @@ func (r *StageRunner) Run(ctx context.Context, db *store.DB, domain Domain, runI
 		progress.Logf(ctx, "ip", "error", string(domain), "attribution failed", "%v", err)
 	}
 
-	progress.SetStage(ctx, "gate", 0, 0, 0, 0)
+	progress.SetStage(ctx, "gate", 0, 0)
 	decisions, err := r.stageGate(ctx, db, domain, progress)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -84,7 +84,7 @@ func (r *StageRunner) Run(ctx context.Context, db *store.DB, domain Domain, runI
 	}
 
 	// Stage 2: active lanes in parallel.
-	progress.SetStage(ctx, "surface", 0, 0, 0, 0)
+	progress.SetStage(ctx, "surface", 0, 0)
 	if err := r.stageSurface(ctx, db, domain, runID, progress, decisions); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -93,7 +93,7 @@ func (r *StageRunner) Run(ctx context.Context, db *store.DB, domain Domain, runI
 	}
 
 	// Stage 3: takeover confirmation, then the CVE pass.
-	progress.SetStage(ctx, "takeover", 0, 0, 0, 0)
+	progress.SetStage(ctx, "takeover", 0, 0)
 	if err := r.stageTakeover(ctx, db, domain, runID, progress); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -101,9 +101,8 @@ func (r *StageRunner) Run(ctx context.Context, db *store.DB, domain Domain, runI
 		progress.Logf(ctx, "takeover", "error", string(domain), "takeover failed", "%v", err)
 	}
 
-	// The cve stage does no host or URL work: the counters keep the
-	// previous stage's final values instead of dropping to zeros, and
-	// only the stage name advances.
+	// The cve stage owns its counter: evaluated products out of the
+	// merged product inventory.
 	if err := r.stageCVE(ctx, db, domain, progress); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -270,7 +269,7 @@ func (r *StageRunner) stageScout(
 			}
 		}
 	}
-	progress.SetStage(ctx, "scout", 0, len(enumRecords), 0, len(archiveRecords))
+	progress.SetStage(ctx, "scout", 0, len(enumRecords))
 
 	// Bounded permutation resolution under the wildcard suppression
 	// baseline.
@@ -287,6 +286,9 @@ func (r *StageRunner) stageScout(
 	}
 	candidates := scout.GenerateCandidates(discovered, target)
 	budget := scout.NewQueryBudget(deps.Config.Scout.MaxResolutionQueries)
+	// The counter shows the found base plus pending permutations, not a
+	// frozen zero that reads as "enum found nothing".
+	progress.SetStage(ctx, "scout", len(enumRecords), len(enumRecords)+len(candidates))
 	report := scout.ResolveCandidates(ctx, deps.Resolver, candidates, budget, known, target,
 		deps.Config.Scout.ResolutionWorkers)
 	for _, alive := range report.Alive {
@@ -294,8 +296,8 @@ func (r *StageRunner) stageScout(
 			return err
 		}
 	}
-	progress.SetStage(ctx, "scout", len(report.Alive), len(enumRecords)+len(report.Alive),
-		0, len(archiveRecords))
+	progress.SetStage(ctx, "scout", len(enumRecords)+len(report.Alive),
+		len(enumRecords)+len(candidates))
 	progress.Logf(ctx, "scout", "info", target, "permutation resolution done",
 		"alive %d, queries %d", len(report.Alive), report.QueriesSpent)
 	return nil
@@ -356,7 +358,7 @@ func (r *StageRunner) stageIP(
 			return err
 		}
 	}
-	progress.SetStage(ctx, "ip", len(resolutions), len(hostnames), 0, 0)
+	progress.SetStage(ctx, "ip", len(resolutions), len(hostnames))
 
 	// Dedupe unique addresses, cap by config prioritized by subdomain
 	// count (simple first-come within the resolved set).
@@ -412,7 +414,7 @@ func (r *StageRunner) stageIP(
 		// The done count covers actually-attributed addresses, not
 		// the private and failed skips.
 		attributed++
-		progress.SetStage(ctx, "ip", attributed, len(unique), 0, 0)
+		progress.SetStage(ctx, "ip", attributed, len(unique))
 	}
 
 	// ASN expansion: RIPEstat announced prefixes per unique ASN
@@ -674,7 +676,7 @@ func (r *StageRunner) stageGate(
 			decision.Class, decision.Signal, decision.Action, note)
 		decisions = append(decisions, decision)
 	}
-	progress.SetStage(ctx, "gate", len(subdomains), len(subdomains), 0, 0)
+	progress.SetStage(ctx, "gate", len(subdomains), len(subdomains))
 	return decisions, nil
 }
 
@@ -732,7 +734,7 @@ func (r *StageRunner) stageSurface(
 	crawlHosts = dropDormant(crawlHosts, dormant)
 	lightHosts = dropDormant(lightHosts, dormant)
 	miner.hostsTotal = int64(len(crawlHosts) + len(lightHosts))
-	progress.SetStage(ctx, "surface", 0, int(miner.hostsTotal), 0, 0)
+	progress.SetStage(ctx, "surface", 0, int(miner.hostsTotal))
 	for _, host := range crawlHosts {
 		if err := groupCtx.Err(); err != nil {
 			break
@@ -742,8 +744,7 @@ func (r *StageRunner) stageSurface(
 				progress.Logf(groupCtx, "surface", "warn", host, "crawl failed", "%v", crawlErr)
 			}
 			done := miner.hostsDone.Add(1)
-			progress.SetStage(ctx, "surface",
-				int(done), int(miner.hostsTotal), 0, 0)
+			progress.SetStage(ctx, "surface", int(done), int(miner.hostsTotal))
 			if done%25 == 0 || done == miner.hostsTotal {
 				progress.Logf(ctx, "surface", "info", host, "crawl progress",
 					"%d/%d hosts, %d pages", done, miner.hostsTotal, miner.pagesDone.Load())
@@ -757,8 +758,7 @@ func (r *StageRunner) stageSurface(
 				progress.Logf(groupCtx, "surface", "warn", host, "light-tier crawl failed", "%v", crawlErr)
 			}
 			done := miner.hostsDone.Add(1)
-			progress.SetStage(ctx, "surface",
-				int(done), int(miner.hostsTotal), 0, 0)
+			progress.SetStage(ctx, "surface", int(done), int(miner.hostsTotal))
 			if done%25 == 0 || done == miner.hostsTotal {
 				progress.Logf(ctx, "surface", "info", host, "crawl progress",
 					"%d/%d hosts, %d pages", done, miner.hostsTotal, miner.pagesDone.Load())
@@ -781,12 +781,10 @@ func (r *StageRunner) stageSurface(
 			pulseURLs = append(pulseURLs, row.URL)
 		}
 	}
-	// Pulse total lands in the counters before the checker starts, so
-	// list_targets shows real progress while the pulse runs instead of
-	// urls_total=0 until the whole batch is done.
+	// The crawl has finished by this point, so the counter repurposes
+	// for the pulse lane: surface reports urls out of the same pair.
 	pulseDone := atomic.Int64{}
-	progress.SetStage(ctx, "surface", int(miner.hostsDone.Load()), int(miner.hostsTotal),
-		0, len(pulseURLs))
+	progress.SetStage(ctx, "surface", 0, len(pulseURLs))
 	progress.Logf(ctx, "surface", "info", target, "pulse started",
 		"%d archived urls queued", len(pulseURLs))
 	checker := &surface.PulseChecker{
@@ -798,8 +796,7 @@ func (r *StageRunner) stageSurface(
 		Logger:  deps.Logger,
 		OnResult: func(result surface.PulseResult) {
 			done := pulseDone.Add(1)
-			progress.SetStage(ctx, "surface", int(miner.hostsDone.Load()), int(miner.hostsTotal),
-				int(done), len(pulseURLs))
+			progress.SetStage(ctx, "surface", int(done), len(pulseURLs))
 			if done%100 == 0 || done == int64(len(pulseURLs)) {
 				progress.Logf(ctx, "surface", "info", target, "pulse progress",
 					"%d/%d urls", done, len(pulseURLs))
@@ -924,7 +921,7 @@ func (m *recordingMiner) Page(_ context.Context, page store.Page, harvested surf
 	if page.Error != "" && isNXDomainErrorText(page.Error) {
 		_ = m.db.MarkSubdomainDormant(m.ctx, page.Hostname)
 	}
-	m.progress.SetPages(m.ctx, int(m.pagesDone.Add(1)), 0)
+	m.pagesDone.Add(1)
 	for _, form := range harvested.Forms {
 		_ = m.db.UpsertForm(m.ctx, page.URL, form.Action, form.Method, form.Enctype, form.Fields)
 	}
@@ -1077,12 +1074,12 @@ func (r *StageRunner) stageTakeover(
 		cancel()
 		candidates[i].NXDomain = isTypedNXDomain(resolveErr)
 	}
-	progress.SetStage(ctx, "takeover", 0, len(candidates), 0, 0)
+	progress.SetStage(ctx, "takeover", 0, len(candidates))
 	results, err := confirmer.Run(ctx, candidates)
 	if err != nil && ctx.Err() == nil {
 		return err
 	}
-	progress.SetStage(ctx, "takeover", len(results), len(candidates), 0, 0)
+	progress.SetStage(ctx, "takeover", len(results), len(candidates))
 	for _, result := range results {
 		if err := db.UpsertTakeover(ctx, store.Takeover{
 			Hostname: result.Hostname, CNAMETarget: result.CNAMETarget,
@@ -1163,17 +1160,14 @@ func (r *StageRunner) stageCVE(ctx context.Context, db *store.DB, domain Domain,
 
 	passer := deps.Passer
 	memo := dbMemo{db: db}
-	// CVE counters: hosts_done/hosts_total carry evaluated-products /
-	// product-total through the pass - the only per-item progress the
-	// stage has - so list_targets stays live during the paced NVD walk.
-	// The stage label advances to cve so the display stops claiming
-	// takeover mid-pass; the label-only update keeps the takeover
-	// counters visible until the first product callback.
-	progress.SetStageLabel(ctx, "cve")
+	// CVE progress runs through the single counter: evaluated products
+	// out of the product total. The totals are known before the pass
+	// starts, so the display is honest from the first poll.
+	progress.SetStage(ctx, "cve", 0, len(inputs))
 	findings, err := passer.Run(ctx, inputs, memo,
 		deps.Config.CVE.MaxProductsPerPass, deps.Config.CVE.ResultCap,
 		func(product string, index, total int) {
-			progress.SetStage(ctx, "cve", index, total, 0, 0)
+			progress.SetStage(ctx, "cve", index, total)
 			if index%5 == 0 || index == total {
 				progress.Logf(ctx, "cve", "info", target, "cve progress",
 					"%d/%d products", index, total)

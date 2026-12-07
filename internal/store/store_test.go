@@ -102,7 +102,7 @@ func TestRunLifecycle(t *testing.T) {
 		t.Fatalf("unexpected run: %+v", run)
 	}
 
-	if err := db.SetRunStage(ctx, runID, "surface", 3, 10, 40, 400); err != nil {
+	if err := db.SetRunStage(ctx, runID, "surface", 3, 10); err != nil {
 		t.Fatalf("SetRunStage: %v", err)
 	}
 	if err := db.CompleteRun(ctx, runID, time.Now()); err != nil {
@@ -115,37 +115,34 @@ func TestRunLifecycle(t *testing.T) {
 	if run.State != RunStateCompleted || !run.FinishedAt.Valid {
 		t.Fatalf("completion not recorded: %+v", run)
 	}
-	if run.Stage != "" || run.HostsDone != 0 || run.HostsTotal != 0 ||
-		run.URLsDone != 0 || run.URLsTotal != 0 ||
-		run.PagesDone != 0 || run.PagesTotal != 0 {
+	if run.Stage != "" || run.Done != 0 || run.Total != 0 {
 		t.Fatalf("completed run must clear stage and counters: %+v", run)
 	}
 }
 
-// TestSetRunPages pins the counter separation: page counts live in
-// their own columns and never touch the stage or the host/url pairs.
-func TestSetRunPages(t *testing.T) {
+// TestSetRunStageOverwrites pins the counter wholesale-replace
+// contract: a stage that repurposes the single pair mid-run (surface
+// from crawl hosts to pulse urls) overwrites the previous stage's
+// values entirely - no counter survives the write.
+func TestSetRunStageOverwrites(t *testing.T) {
 	db := openTestDB(t)
 	ctx := context.Background()
 	runID, err := db.StartRun(ctx, time.Now())
 	if err != nil {
 		t.Fatalf("StartRun: %v", err)
 	}
-	if err := db.SetRunStage(ctx, runID, "surface", 3, 10, 5, 20); err != nil {
+	if err := db.SetRunStage(ctx, runID, "surface", 3, 10); err != nil {
 		t.Fatalf("SetRunStage: %v", err)
 	}
-	if err := db.SetRunPages(ctx, runID, 42, 0); err != nil {
-		t.Fatalf("SetRunPages: %v", err)
+	if err := db.SetRunStage(ctx, runID, "surface", 0, 5); err != nil {
+		t.Fatalf("SetRunStage: %v", err)
 	}
 	run, err := db.RunByID(ctx, runID)
 	if err != nil {
 		t.Fatalf("RunByID: %v", err)
 	}
-	if run.PagesDone != 42 || run.PagesTotal != 0 {
-		t.Fatalf("page counters wrong: %+v", run)
-	}
-	if run.Stage != "surface" || run.HostsDone != 3 || run.URLsDone != 5 {
-		t.Fatalf("SetRunPages disturbed the other pairs: %+v", run)
+	if run.Stage != "surface" || run.Done != 0 || run.Total != 5 {
+		t.Fatalf("SetRunStage must overwrite the pair wholesale: %+v", run)
 	}
 }
 

@@ -28,7 +28,8 @@ type harness struct {
 	cfg         *config.Config
 	server      *Server
 	lastProbe   *probeOutput
-	lastList    []targetStatus
+	lastList    []targetRow
+	lastStatus  targetStatusOutput
 	lastView    map[string]any
 	lastLogs    map[string]any
 	lastClear   map[string]any

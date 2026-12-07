@@ -17,6 +17,18 @@
     "want": {"state": "running", "count": 1}
   },
   {
+    "name": "target_status_reports_running",
+    "tool": "target_status",
+    "domain": "example.com",
+    "want": {"state": "running", "stage": "scout", "total": 0}
+  },
+  {
+    "name": "target_status_missing_run_refused",
+    "tool": "target_status",
+    "domain": "nosuch.example.org",
+    "want": {"outcome_status": "refused", "outcome_reason": "no_runs"}
+  },
+  {
     "name": "view_summary_default",
     "tool": "view_target",
     "domain": "example.com",

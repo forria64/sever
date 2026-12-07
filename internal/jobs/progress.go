@@ -16,30 +16,12 @@ type Progress struct {
 	Logger *slog.Logger
 }
 
-// SetStage updates the run's stage row. The counter pairs are
-// semantically fixed per unit: hosts_* for host work, urls_* for URL
-// work (scout archive discovery, surface pulse checks). Crawl pages
-// go through SetPages, never through the urls slots.
-func (p Progress) SetStage(ctx context.Context, stage string, hostsDone, hostsTotal, urlsDone, urlsTotal int) {
-	if err := p.Store.SetRunStage(ctx, p.RunID, stage, hostsDone, hostsTotal, urlsDone, urlsTotal); err != nil {
+// SetStage updates the run's stage row: the stage name plus one
+// reusable done/total counter whose meaning follows the stage name.
+// Zero means not reported, never verified absence.
+func (p Progress) SetStage(ctx context.Context, stage string, done, total int) {
+	if err := p.Store.SetRunStage(ctx, p.RunID, stage, done, total); err != nil {
 		p.Logger.Error("progress update failed", "run_id", p.RunID, "error", err)
-	}
-}
-
-// SetStageLabel advances only the stage name, keeping the counter
-// pairs; see store.SetRunStageName.
-func (p Progress) SetStageLabel(ctx context.Context, stage string) {
-	if err := p.Store.SetRunStageName(ctx, p.RunID, stage); err != nil {
-		p.Logger.Error("stage label update failed", "run_id", p.RunID, "error", err)
-	}
-}
-
-// SetPages updates the crawled-page counters. The total is legitimately
-// unknown during a crawl, so callers pass 0 and the display reads the
-// pair as unbounded.
-func (p Progress) SetPages(ctx context.Context, pagesDone, pagesTotal int) {
-	if err := p.Store.SetRunPages(ctx, p.RunID, pagesDone, pagesTotal); err != nil {
-		p.Logger.Error("pages progress failed", "run_id", p.RunID, "error", err)
 	}
 }
 
