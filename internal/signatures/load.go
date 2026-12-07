@@ -1,7 +1,7 @@
-// Package signatures owns the five data-driven pattern sets: tech
+// Package signatures owns the data-driven pattern sets: tech
 // literals, gated tech regexes, secret shapes, custom field patterns,
-// and the attribution table shared by the gate and takeover
-// confirmation.
+// the attribution table shared by the gate and takeover confirmation,
+// and the bot-wall markers the catchall stage consults.
 //
 // License attribution: the tech signature tables are a derived work
 // based on the Wappalyzer technology fingerprints as maintained by
@@ -167,6 +167,15 @@ type rawProductSynonym struct {
 	CPE     []string `toml:"cpe"`
 }
 
+// rawWallMarker is one bot-wall fingerprint definition.
+type rawWallMarker struct {
+	Name         string   `toml:"name"`
+	StatusCodes  []int    `toml:"status_codes"`
+	HeaderNames  []string `toml:"header_names"`
+	HeaderValues []string `toml:"header_values"`
+	BodyRegexes  []string `toml:"body_regexes"`
+}
+
 type rawFile struct {
 	SchemaVersion    int                  `toml:"schema_version"`
 	TechLiterals     []rawTechLiteral     `toml:"tech_literal"`
@@ -178,6 +187,7 @@ type rawFile struct {
 	CidrSources      []rawCidrSource      `toml:"cidr_source"`
 	NonEndpointHosts []rawNonEndpointHost `toml:"non_endpoint_host"`
 	ProductSynonyms  []rawProductSynonym  `toml:"product_synonym"`
+	WallMarkers      []rawWallMarker      `toml:"wall_marker"`
 }
 
 // entryKey identifies a set entry for the merge rules. Tech entries
@@ -274,6 +284,7 @@ type builder struct {
 	cidrOrder        []string
 	nonEndpointHosts mergedSet[rawNonEndpointHost]
 	productSynonyms  mergedSet[rawProductSynonym]
+	wallMarkers      mergedSet[rawWallMarkerEntry]
 }
 
 type rawCustomFieldEntry struct {
@@ -288,6 +299,14 @@ type rawAssetPatternEntry struct {
 	product string
 	pattern string
 	aliases []AliasRef
+}
+
+type rawWallMarkerEntry struct {
+	name         string
+	statusCodes  []int
+	headerNames  []string
+	headerValues []string
+	bodyRegexes  []string
 }
 
 // Load reads the signatures tree: every base *.toml under baseDir in
@@ -368,6 +387,7 @@ func newBuilder() *builder {
 		cidrOrigin:       map[string]origin{},
 		nonEndpointHosts: newMergedSet[rawNonEndpointHost](),
 		productSynonyms:  newMergedSet[rawProductSynonym](),
+		wallMarkers:      newMergedSet[rawWallMarkerEntry](),
 	}
 }
 
@@ -486,6 +506,20 @@ func loadFile(path string, fileTier tier, b *builder, origins map[entryKey]origi
 			return err
 		}
 		b.productSynonyms.put(key, entry)
+	}
+
+	for _, entry := range raw.WallMarkers {
+		key := entryKey{set: "wall_marker", name: entry.Name}
+		if err := claim(key); err != nil {
+			return err
+		}
+		b.wallMarkers.put(key, rawWallMarkerEntry{
+			name:         entry.Name,
+			statusCodes:  entry.StatusCodes,
+			headerNames:  entry.HeaderNames,
+			headerValues: entry.HeaderValues,
+			bodyRegexes:  entry.BodyRegexes,
+		})
 	}
 
 	for _, entry := range raw.CidrSources {

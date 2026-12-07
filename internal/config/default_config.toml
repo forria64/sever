@@ -127,8 +127,6 @@ default_log_tail = 50
 
 [gate]
 
-platform_light_tier = true
-
 # Operator-confirmed customer class; these hosts always get the full crawl.
 force_active = []
 
@@ -151,6 +149,20 @@ dynamic_cidrs = true
 # third-party-hosted context (e.g. "Hetzner", "DigitalOcean", "OVH").
 # Labels only: the gate class and action never change.
 hosting_asn_orgs = []
+
+[catchall]
+
+# Randomized apex-probe count per zone for the content catch-all
+# baseline. Six probes vote on the baseline fingerprint; a majority
+# among non-wall survivors sets it.
+probes = 6
+
+# Concurrent zone baselining workers.
+max_workers = 4
+
+# Request pacing for probe and match fetches.
+max_requests_per_second = 10.0
+burst = 20
 
 [cve]
 

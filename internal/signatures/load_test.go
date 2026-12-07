@@ -567,3 +567,180 @@ hosts = ["b.example"]
 		t.Fatal("duplicate noise group names across overlays must fail")
 	}
 }
+
+// TestWallMarkersShipped pins the base wall-marker table: the shipped
+// defaults load with their signals intact, header fields arrive
+// lowercased for the case-insensitive runtime comparison.
+func TestWallMarkersShipped(t *testing.T) {
+	dir := writeBaseFiles(t, t.TempDir())
+	sets, err := loadFrom(t, dir)
+	if err != nil {
+		t.Fatalf("Load shipped wall markers: %v", err)
+	}
+	if len(sets.WallMarkers) == 0 {
+		t.Fatal("shipped defaults loaded with an empty wall marker set")
+	}
+	var cloudflare *WallMarker
+	for i := range sets.WallMarkers {
+		if sets.WallMarkers[i].Name == "cloudflare-challenge" {
+			cloudflare = &sets.WallMarkers[i]
+		}
+	}
+	if cloudflare == nil {
+		t.Fatal("cloudflare-challenge marker missing from shipped defaults")
+	}
+	if !containsInts(cloudflare.StatusCodes, 429) {
+		t.Fatalf("cloudflare marker missing status 429: %v", cloudflare.StatusCodes)
+	}
+	if !containsStrings(cloudflare.HeaderNames, "cf-ray") {
+		t.Fatalf("cloudflare marker missing cf-ray header: %v", cloudflare.HeaderNames)
+	}
+	if !containsStrings(cloudflare.HeaderValues, "server: cloudflare") {
+		t.Fatalf("cloudflare marker missing server value: %v", cloudflare.HeaderValues)
+	}
+	if len(cloudflare.BodyRegexes) == 0 {
+		t.Fatal("cloudflare marker missing body regexes")
+	}
+}
+
+func containsInts(values []int, want int) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
+}
+
+// TestWallMarkerOverlayRules pins the merge and validation contract
+// for [[wall_marker]]: overlays extend the base, override by name,
+// duplicate names across overlays fail, a marker with no signal fails,
+// an invalid status code fails, and a non-compiling body regex fails
+// startup.
+func TestWallMarkerOverlayRules(t *testing.T) {
+	dir := writeBaseFiles(t, t.TempDir())
+	if err := os.WriteFile(filepath.Join(dir, "20-walls.toml"), []byte(`
+schema_version = 1
+
+[[wall_marker]]
+name = "operator-wall"
+status_codes = [503]
+body_regexes = ["operator challenge page"]
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sets, err := loadFrom(t, dir)
+	if err != nil {
+		t.Fatalf("Load with wall overlay: %v", err)
+	}
+	found := false
+	baseSurvives := false
+	for _, marker := range sets.WallMarkers {
+		if marker.Name == "operator-wall" {
+			found = true
+		}
+		if marker.Name == "cloudflare-challenge" {
+			baseSurvives = true
+		}
+	}
+	if !found {
+		t.Fatal("overlay wall marker missing")
+	}
+	if !baseSurvives {
+		t.Fatal("base wall markers must survive an overlay add")
+	}
+
+	// Override by name: the overlay's signals replace the base entry.
+	dir2 := writeBaseFiles(t, t.TempDir())
+	if err := os.WriteFile(filepath.Join(dir2, "20-walls.toml"), []byte(`
+schema_version = 1
+
+[[wall_marker]]
+name = "cloudflare-challenge"
+header_names = ["X-Operator-Wall"]
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sets2, err := loadFrom(t, dir2)
+	if err != nil {
+		t.Fatalf("Load with wall override: %v", err)
+	}
+	var overridden *WallMarker
+	for i := range sets2.WallMarkers {
+		if sets2.WallMarkers[i].Name == "cloudflare-challenge" {
+			overridden = &sets2.WallMarkers[i]
+		}
+	}
+	if overridden == nil {
+		t.Fatal("overridden marker missing")
+	}
+	if len(overridden.StatusCodes) != 0 || len(overridden.BodyRegexes) != 0 {
+		t.Fatalf("override must replace, not merge: %+v", overridden)
+	}
+	if !containsStrings(overridden.HeaderNames, "x-operator-wall") {
+		t.Fatalf("override header missing or not lowercased: %v", overridden.HeaderNames)
+	}
+
+	// Duplicate marker name across two overlays fails.
+	dir3 := writeBaseFiles(t, t.TempDir())
+	dup := `
+schema_version = 1
+
+[[wall_marker]]
+name = "operator-wall"
+status_codes = [503]
+`
+	if err := os.WriteFile(filepath.Join(dir3, "10-first.toml"), []byte(dup), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir3, "20-second.toml"), []byte(dup), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadFrom(t, dir3); err == nil {
+		t.Fatal("duplicate wall marker names across overlays must fail")
+	}
+
+	// A marker with no signal fails startup.
+	dir4 := writeBaseFiles(t, t.TempDir())
+	if err := os.WriteFile(filepath.Join(dir4, "20-empty.toml"), []byte(`
+schema_version = 1
+
+[[wall_marker]]
+name = "no-signal"
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadFrom(t, dir4); err == nil || !strings.Contains(err.Error(), "at least one signal") {
+		t.Fatalf("signal-less wall marker must fail: %v", err)
+	}
+
+	// An out-of-range status code fails startup.
+	dir5 := writeBaseFiles(t, t.TempDir())
+	if err := os.WriteFile(filepath.Join(dir5, "20-bad-code.toml"), []byte(`
+schema_version = 1
+
+[[wall_marker]]
+name = "bad-code"
+status_codes = [999]
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadFrom(t, dir5); err == nil || !strings.Contains(err.Error(), "not a valid HTTP status") {
+		t.Fatalf("invalid status code must fail: %v", err)
+	}
+
+	// A non-compiling body regex fails startup.
+	dir6 := writeBaseFiles(t, t.TempDir())
+	if err := os.WriteFile(filepath.Join(dir6, "20-bad-regex.toml"), []byte(`
+schema_version = 1
+
+[[wall_marker]]
+name = "bad-regex"
+body_regexes = ["([unclosed"]
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadFrom(t, dir6); err == nil || !strings.Contains(err.Error(), "compiling") {
+		t.Fatalf("invalid body regex must fail: %v", err)
+	}
+}

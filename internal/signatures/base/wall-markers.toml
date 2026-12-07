@@ -1,0 +1,45 @@
+schema_version = 1
+
+# Binary-owned base: bot-wall markers.
+#
+# The sever binary rewrites this file at every startup. To add rows of
+# your own, put a *.toml file one level up, in the signatures
+# directory, and declare a [[wall_marker]] table. Same shape as below:
+# name plus at least one signal from status_codes, header_names,
+# header_values, and body_regexes. A name claimed twice across
+# overlays fails startup loudly; one overlay may override a base
+# marker by name.
+#
+# What lives here: the fingerprints of challenge pages - the bot walls
+# CDNs and application firewalls put between a scanner and the real
+# application. The catchall stage discards wall-consistent probe
+# responses from baseline evidence, because a wall memorized as the
+# baseline suppresses every real host behind it, and that failure is
+# worse than no baseline at all. Matching is one-signal-sufficient:
+# any single hit marks the response as a wall. Markers only ever
+# shrink the evidence pool, so a marker that over-matches costs some
+# coverage of the baseline, never a wrong suppression. Production
+# error pages that merely use status 403 without challenge content
+# stay unmatched on purpose: the body regexes and header signals
+# carry the discrimination.
+
+[[wall_marker]]
+name = "cloudflare-challenge"
+status_codes = [403, 429, 503]
+header_names = ["cf-ray", "cf-mitigated"]
+header_values = ["server: cloudflare"]
+body_regexes = [
+    "Just a Moment\\.\\.\\.",
+    "challenges\\.cloudflare\\.com",
+    "cf-turnstile",
+    "Attention Required!",
+    "Error 10(03|15|20)",
+]
+
+[[wall_marker]]
+name = "generic-captcha"
+body_regexes = [
+    "hcaptcha\\.com",
+    "g-recaptcha",
+    "recaptcha/api\\.js",
+]

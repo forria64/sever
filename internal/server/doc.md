@@ -32,11 +32,12 @@ config.
 1. `probe` once for the domain, then move on to other work.
 2. `list_targets` to see which targets exist and which are running;
    `target_status` for one target's progress. `running` includes the
-   current stage name (`scout`, `ip`, `gate`, `surface`, `takeover`,
-   `cve` - also the filter value for `logs`) and one reusable counter:
-   `done/total` whose meaning follows the stage (scout: subdomains,
-   ip: hostnames, gate: classifications, surface: crawl hosts then
-   pulse urls, takeover: fingerprint candidates, cve: products).
+   current stage name (`scout`, `ip`, `gate`, `catchall`, `surface`,
+   `takeover`, `cve` - also the filter value for `logs`) and one
+   reusable counter: `done/total` whose meaning follows the stage
+   (scout: subdomains, ip: hostnames, gate: classifications,
+   catchall: zones, surface: crawl hosts then pulse urls, takeover:
+   fingerprint candidates, cve: products).
    Counters read zero before their work is reported, and a completed
    run reads zero. During surface the pair repurposes from crawl
    hosts to pulse urls mid-stage: a reset is a lane change, not data
@@ -58,7 +59,7 @@ config.
 `ips`, `pages`, `docs`, `bundles`, `endpoints`, `secrets`, `maps`,
 `routes`, `deps`, `forms`, `fields`, `versions`, `pulse`,
 `takeover`, `ports`, `mail`, `mail_records`, `cves`,
-`source_health`, `delta`. The `query`
+`source_health`, `catch_all`, `delta`. The `query`
 parameter is a substring filter applied to the section's natural
 key; `limit` caps the rows. Column notes: `endpoints` rows carry an
 `in_scope` flag; `secrets` rows carry a `confidence` grade; `docs`
@@ -86,6 +87,16 @@ source, `kind` separating enum from archive sources, `reported` the
 in-scope contribution, `status` one of `ok`, `empty`, `error`.
 A source that errors still shows its partial count; a quiet source
 without an error is genuinely empty, not broken.
+
+`catch_all` reads the latest run only: one row per wildcarded zone
+where the content catch-all baseline ran. `has_baseline` separates a
+tested fingerprint from a no-baseline verdict (probe disagreement,
+bot walls, DNS absence); `matched_hosts` is the count of
+hall-of-mirror hosts recorded as class `catchall`, and
+`representative` names the one host per zone kept fully crawlable so
+the wildcard app still enters the page, tech, and CVE inventory.
+A zone with a baseline and zero matches is evidence the zone is
+wildcarded but nothing was suppressed.
 
 ## Destructive actions
 

@@ -78,17 +78,18 @@ feature; the tools your agent can't remember are the tools it will not use.
   the polling surface for progress, at a fraction of the context cost
   of listing everything. The counter is a single reusable pair whose
   meaning follows the stage name: subdomains in scout, hostnames in
-  ip, classifications in gate, crawl hosts then pulse urls in surface,
-  fingerprint candidates in takeover, products in cve. Zeroes mean
-  not-reported-yet, not not-applicable, and a completed run reads
-  zero.
+  ip, classifications in gate, zones in catchall, crawl hosts then
+  pulse urls in surface, fingerprint candidates in takeover, products
+  in cve. Zeroes mean not-reported-yet, not not-applicable, and a
+  completed run reads zero.
 
 - `view_target(domain, section, query, limit)`: SQL-backed slices over
   the target database: `summary` (default), `subdomains`, `urls`,
   `dns`, `ips`, `pages`, `docs`, `bundles`, `endpoints`, `secrets`,
   `maps`, `routes`, `deps`, `forms`, `fields`, `versions`, `pulse`,
-  `takeover`, `ports`, `mail`, `mail_records`, `cves`. Start with the
-  summary; drill when it earns it.
+  `takeover`, `ports`, `mail`, `mail_records`, `cves`,
+  `source_health`, `catch_all`. Start with the summary; drill when it
+  earns it.
 
 - `logs(domain, run, stage, level, tail)`: run log events with
   filters. The gate decisions, the degradations, the stalls, all in
@@ -229,11 +230,12 @@ sever/
     ├── jobs/            Lifecycle: one run per target, cancel/resume/recovery.
     ├── scout/           Stage 1: subdomains, archives, DNS, mail, RDAP. Ears.
     ├── ip/              Stage 2: PTR, ASN, fronting, InternetDB, RIPEstat.
-    ├── gate/            Stage 3: the classifier. Five classes, zero guessing.
-    ├── surface/         Stage 4: mine bundles, secrets, forms; pulse archives.
-    ├── takeover/        Stage 5: one GET per candidate; dangling CNAMEs skip.
+    ├── gate/            Stage 3: the classifier. Six classes, zero guessing.
+    ├── catchall/        Stage 4: per-zone catch-all baselines; hall of mirrors filtered.
+    ├── surface/         Stage 5: mine bundles, secrets, forms; pulse archives.
+    ├── takeover/        Stage 6: one GET per candidate; dangling CNAMEs skip.
     ├── nmap/            Optional lane C: 18 pinned ports, three NSE scripts.
-    ├── cve/             Stage 6: NVD, OSV, KEV-first. Where the bodies are.
+    ├── cve/             Stage 7: NVD, OSV, KEV-first. Where the bodies are.
     ├── fetch/           The one door for outbound HTTP. No side doors. Ever.
     ├── cidrs/           Proxy-edge CIDR feeds, cached, fail-soft to last-good.
     ├── signatures/      The data layer: patterns, secrets, attribution.

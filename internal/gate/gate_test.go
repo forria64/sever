@@ -150,14 +150,15 @@ func TestPrivateRangeAlwaysPrivate(t *testing.T) {
 }
 
 func TestPolicyTable(t *testing.T) {
-	policy := NewPolicy(config.GateConfig{PlatformLightTier: true})
+	policy := NewPolicy(config.GateConfig{})
 	cases := []struct {
 		class Class
 		want  Action
 	}{
 		{ClassCustomer, ActionFull},
 		{ClassProxy, ActionFull},
-		{ClassPlatform, ActionLight},
+		{ClassPlatform, ActionFull},
+		{ClassCatchAll, ActionRecord},
 		{ClassUnknown, ActionNothing},
 		{ClassPrivate, ActionRecord},
 	}
@@ -169,19 +170,40 @@ func TestPolicyTable(t *testing.T) {
 	}
 }
 
-func TestPolicyLightTierSwitch(t *testing.T) {
-	policy := NewPolicy(config.GateConfig{PlatformLightTier: false})
-	got := policy.Apply(Decision{Hostname: "x.example.com", Class: ClassPlatform})
-	if got.Action != ActionFull {
-		t.Fatalf("light tier off must yield full: %q", got.Action)
+// TestCatchAllForceListOverride pins the probabilistic-evidence rule:
+// a content catch-all match defaults to record-only, but the operator
+// knows the target and force_active promotes it to a full crawl.
+func TestCatchAllForceListOverride(t *testing.T) {
+	policy := NewPolicy(config.GateConfig{
+		ForceActive: []string{"mirror.example.com"},
+	})
+	promoted := policy.Apply(Decision{
+		Hostname: "mirror.example.com", Class: ClassCatchAll,
+	})
+	if promoted.Action != ActionFull {
+		t.Fatalf("force_active must promote catchall: %q", promoted.Action)
+	}
+	unlisted := policy.Apply(Decision{
+		Hostname: "other.example.com", Class: ClassCatchAll,
+	})
+	if unlisted.Action != ActionRecord {
+		t.Fatalf("catchall default must be record-only: %q", unlisted.Action)
+	}
+	inactivePolicy := NewPolicy(config.GateConfig{
+		ForceInactive: []string{"mirror.example.com"},
+	})
+	suppressed := inactivePolicy.Apply(Decision{
+		Hostname: "mirror.example.com", Class: ClassCatchAll,
+	})
+	if suppressed.Action != ActionRecord {
+		t.Fatalf("force_inactive must keep catchall at record: %q", suppressed.Action)
 	}
 }
 
 func TestForceListsOverride(t *testing.T) {
 	policy := NewPolicy(config.GateConfig{
-		PlatformLightTier: true,
-		ForceActive:       []string{"platform.example.com"},
-		ForceInactive:     []string{"shop.example.com"},
+		ForceActive:   []string{"platform.example.com"},
+		ForceInactive: []string{"shop.example.com"},
 	})
 	active := policy.Apply(Decision{Hostname: "platform.example.com", Class: ClassPlatform})
 	if active.Action != ActionFull {

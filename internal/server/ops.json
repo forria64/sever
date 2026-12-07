@@ -77,6 +77,14 @@
     "want": {"rows": 0}
   },
   {
+    "name": "view_catch_all_slice",
+    "tool": "view_target",
+    "domain": "example.com",
+    "section": "catch_all",
+    "limit": 20,
+    "want": {"rows": 0}
+  },
+  {
     "name": "view_delta_slice",
     "tool": "view_target",
     "domain": "example.com",

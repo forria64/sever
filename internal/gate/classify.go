@@ -21,6 +21,10 @@ const (
 	ClassCustomer Class = "customer"
 	ClassUnknown  Class = "unknown"
 	ClassPrivate  Class = "private"
+	// ClassCatchAll is assigned after the gate by the catchall stage:
+	// a customer-classified host whose responses match the zone's
+	// catch-all baseline fingerprint. The classifier never produces it.
+	ClassCatchAll Class = "catchall"
 )
 
 // Action names what the policy layer allows for one class.
@@ -28,7 +32,6 @@ type Action string
 
 const (
 	ActionFull    Action = "full"
-	ActionLight   Action = "light"
 	ActionRecord  Action = "record"
 	ActionNothing Action = "nothing"
 )

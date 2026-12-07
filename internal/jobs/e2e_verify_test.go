@@ -80,7 +80,7 @@ func TestSplitGateHostsSkipsDormant(t *testing.T) {
 		{Hostname: "live.example.com", Class: gate.ClassCustomer, Action: gate.ActionFull},
 		{Hostname: "dead.example.com", Class: gate.ClassCustomer, Action: gate.ActionFull},
 	}
-	full, _ := splitGateHosts(decisions, true)
+	full := splitGateHosts(decisions)
 	full = dropDormant(full, map[string]bool{"dead.example.com": true})
 	if len(full) != 1 || full[0] != "live.example.com" {
 		t.Fatalf("dormant host survived the split: %v", full)

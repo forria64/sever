@@ -37,13 +37,12 @@ type Limits struct {
 	Jitter             float64
 }
 
-// CrawlStats is the per-host outcome of one crawl or light-tier pass.
+// CrawlStats is the per-host outcome of one crawl.
 type CrawlStats struct {
-	Host      string
-	Pages     int
-	Bundles   int
-	Elapsed   time.Duration
-	LightTier bool
+	Host    string
+	Pages   int
+	Bundles int
+	Elapsed time.Duration
 }
 
 // Miner is the callback set the crawl feeds: the jobs layer supplies
@@ -63,8 +62,8 @@ type Crawler struct {
 	Limits Limits
 	Miner  Miner
 	Logger *slog.Logger
-	// OnStats, when set, is called once per host crawl (full or
-	// light tier) with the outcome summary.
+	// OnStats, when set, is called once per host crawl with the
+	// outcome summary.
 	OnStats func(ctx context.Context, stats CrawlStats)
 	// mapFetchesRemaining is the run-wide source-map fetch budget.
 	// Shared by concurrent crawl lanes, so it is atomic.
@@ -250,63 +249,6 @@ func isDedupParam(name string) bool {
 		return true
 	}
 	return dedupQueryParams[lower]
-}
-
-// CrawlSeed is the light tier: platform-classified hosts get the seed
-// page plus bundle mining only - no link following, no forms, no doc
-// paths.
-func (c *Crawler) CrawlSeed(ctx context.Context, host, seed string) error {
-	started := time.Now()
-	throttle := NewThrottle(c.Limits.RatePerSecond, c.Limits.Burst, c.Limits.Jitter)
-	if err := throttle.Wait(ctx); err != nil {
-		return err
-	}
-	result, err := c.Client.Get(ctx, seed)
-	if err != nil {
-		c.Miner.Page(ctx, store.Page{
-			Hostname: host, URL: seed, Error: err.Error(),
-		}, Harvested{})
-		return nil
-	}
-	page := store.Page{
-		Hostname:    host,
-		URL:         seed,
-		StatusCode:  result.StatusCode,
-		ContentType: result.ContentType,
-		BodyHash:    HashBody(result.Body),
-	}
-	harvested := Harvested{}
-	var techHits []TechHit
-	var fieldHits []CustomFieldHit
-	if fetch.IsHTML(result.ContentType) {
-		if doc, parseErr := html.Parse(strings.NewReader(string(result.Body))); parseErr == nil {
-			harvested = Harvest(doc, seed, 0, 0)
-			page.Title = harvested.Title
-			techHits = detectTech(result.Body, nil, c.Sigs, c.Limits.MaxTechLabels)
-			page.Tech = techLabels(techHits)
-			fieldHits = FindCustomFields(result.Body, c.Sigs, c.Limits.MaxCustomFields, c.Limits.MaxCustomFields*5)
-			page.CustomFields = customFieldLabels(fieldHits)
-		}
-	}
-	c.Miner.Page(ctx, page, harvested)
-	c.harvestVersions(ctx, seed, result.Body, techHits, fieldHits)
-	chunksSeen := map[string]bool{}
-	bundlesBudget := c.Limits.MaxBundles
-	minedBundles := 0
-	for _, bundleURL := range harvested.Bundles {
-		if !chunksSeen[bundleURL] {
-			chunksSeen[bundleURL] = true
-			minedBundles++
-			c.mineBundle(ctx, throttle, host, bundleURL, chunksSeen, &bundlesBudget)
-		}
-	}
-	if c.Logger != nil {
-		c.Logger.Info("light-tier crawl done", "host", host)
-	}
-	c.reportStats(ctx, CrawlStats{
-		Host: host, Pages: 1, Bundles: minedBundles, Elapsed: time.Since(started), LightTier: true,
-	})
-	return nil
 }
 
 // reportStats hands the host summary to the jobs layer when wired;

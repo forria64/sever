@@ -112,7 +112,6 @@ type FetchConfig struct {
 
 // GateConfig holds the policy layer and attribution retry behavior.
 type GateConfig struct {
-	PlatformLightTier              bool     `toml:"platform_light_tier"`
 	ForceActive                    []string `toml:"force_active"`
 	ForceInactive                  []string `toml:"force_inactive"`
 	AttributionRetryCount          int      `toml:"attribution_retry_count"`
@@ -157,6 +156,15 @@ type NmapConfig struct {
 	ScanType       ScanType `toml:"scan_type"`
 }
 
+// CatchallConfig paces and bounds the content catch-all baseline
+// stage.
+type CatchallConfig struct {
+	Probes               int     `toml:"probes"`
+	MaxWorkers           int     `toml:"max_workers"`
+	MaxRequestsPerSecond float64 `toml:"max_requests_per_second"`
+	Burst                int     `toml:"burst"`
+}
+
 // Rate ceilings (hardcoded law).
 const (
 	maxRateCeiling  = 50.0
@@ -174,6 +182,7 @@ type Config struct {
 	Surface    SurfaceConfig    `toml:"surface"`
 	Fetch      FetchConfig      `toml:"fetch"`
 	Gate       GateConfig       `toml:"gate"`
+	Catchall   CatchallConfig   `toml:"catchall"`
 	CVE        CVEConfig        `toml:"cve"`
 	Logs       LogsConfig       `toml:"logs"`
 	Storage    StorageConfig    `toml:"storage"`
@@ -374,6 +383,19 @@ func (c *Config) Validate() error {
 		if err := validateHostnames("gate.force_inactive", c.Gate.ForceInactive); err != nil {
 			errs = append(errs, err)
 		}
+	}
+
+	positiveInt("catchall", "probes", c.Catchall.Probes)
+	positiveInt("catchall", "max_workers", c.Catchall.MaxWorkers)
+	positiveFloat("catchall", "max_requests_per_second", c.Catchall.MaxRequestsPerSecond)
+	if c.Catchall.MaxRequestsPerSecond > maxRateCeiling {
+		errs = append(errs, fmt.Errorf(
+			"catchall.max_requests_per_second exceeds the ceiling of %v", maxRateCeiling))
+	}
+	positiveInt("catchall", "burst", c.Catchall.Burst)
+	if c.Catchall.Burst > maxBurstCeiling {
+		errs = append(errs, fmt.Errorf(
+			"catchall.burst exceeds the ceiling of %d", maxBurstCeiling))
 	}
 
 	positiveFloat("cve", "nvd_pace_seconds", c.CVE.NVDPaceSeconds)

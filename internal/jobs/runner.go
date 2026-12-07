@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -15,6 +16,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/forria/sever/internal/catchall"
 	"github.com/forria/sever/internal/cidrs"
 	"github.com/forria/sever/internal/config"
 	"github.com/forria/sever/internal/cve"
@@ -83,7 +85,17 @@ func (r *StageRunner) Run(ctx context.Context, db *store.DB, domain Domain, runI
 		return fmt.Errorf("gate: %w", err)
 	}
 
-	// Stage 2: active lanes in parallel.
+	// Stage 2: content catch-all baselines, then the active lanes in
+	// parallel.
+	progress.SetStage(ctx, "catchall", 0, 0)
+	decisions, err = r.stageCatchall(ctx, db, domain, runID, progress, decisions)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		progress.Logf(ctx, "catchall", "error", string(domain), "catchall failed", "%v", err)
+	}
+
 	progress.SetStage(ctx, "surface", 0, 0)
 	if err := r.stageSurface(ctx, db, domain, runID, progress, decisions); err != nil {
 		if ctx.Err() != nil {
@@ -680,6 +692,204 @@ func (r *StageRunner) stageGate(
 	return decisions, nil
 }
 
+// stageCatchall computes per-zone content baselines and demotes
+// hall-of-mirror hosts to the catchall class, keeping one
+// representative per zone fully crawlable so the wildcard app enters
+// the normal inventory. Fail-soft: an error leaves the decisions
+// untouched and the run continues.
+//
+// Takeover invariant: this stage only rewrites gate_class and
+// gate_signal on subdomain rows. stageTakeover builds its candidates
+// from CNAME records alone and never reads the class, so takeover
+// candidacy is structurally unaffected by demotion.
+func (r *StageRunner) stageCatchall(
+	ctx context.Context, db *store.DB, domain Domain, runID int64,
+	progress Progress, decisions []gate.Decision,
+) ([]gate.Decision, error) {
+	deps := r.Deps
+	cfg := deps.Config.Catchall
+	target := string(domain)
+
+	apex, err := surface.ApexDomain(target)
+	if err != nil {
+		return decisions, fmt.Errorf("catchall apex: %w", err)
+	}
+	dormant, err := db.DormantHostnames(ctx, 100000)
+	if err != nil {
+		return decisions, err
+	}
+
+	baseliner := &catchall.Baseliner{
+		Fetch:    deps.Fetch,
+		Resolver: deps.Resolver,
+		Markers:  deps.Sigs.WallMarkers,
+		Probes:   cfg.Probes,
+		Workers:  cfg.MaxWorkers,
+		Rate:     cfg.MaxRequestsPerSecond,
+		Burst:    cfg.Burst,
+	}
+
+	// Alive means resolved: the zone and match pools only carry hosts
+	// the gate and crawl lists could act on. Dormant hosts are dead,
+	// not broken, and never re-probed.
+	aliveHosts := make([]string, 0, len(decisions))
+	customerHosts := make([]string, 0, len(decisions))
+	decisionByHost := make(map[string]*gate.Decision, len(decisions))
+	for i := range decisions {
+		hostname := strings.ToLower(decisions[i].Hostname)
+		decisionByHost[hostname] = &decisions[i]
+		if dormant[hostname] {
+			continue
+		}
+		aliveHosts = append(aliveHosts, hostname)
+		if decisions[i].Class == gate.ClassCustomer {
+			customerHosts = append(customerHosts, hostname)
+		}
+	}
+	if len(aliveHosts) == 0 {
+		progress.SetStage(ctx, "catchall", 0, 0)
+		return decisions, nil
+	}
+
+	zones := catchall.ZoneCandidates(aliveHosts, apex)
+	progress.SetStage(ctx, "catchall", 0, len(zones))
+
+	// Pass 1: baseline every candidate zone and record its verdict.
+	// The row lands before matching so a cancel keeps the evidence.
+	baselines := make(map[string]catchall.Baseline, len(zones))
+	for _, zone := range zones {
+		if ctx.Err() != nil {
+			return decisions, ctx.Err()
+		}
+		baseline, baselineErr := baseliner.BaselineZone(ctx, zone)
+		if baselineErr != nil {
+			if ctx.Err() != nil {
+				return decisions, ctx.Err()
+			}
+			progress.Logf(ctx, "catchall", "warn", zone, "zone baseline failed", "%v", baselineErr)
+			continue
+		}
+		if !baseline.Exists && baseline.ProbesTotal > 0 && baseline.ProbesWall == baseline.ProbesTotal {
+			progress.Logf(ctx, "catchall", "warn", zone, "wall suspected",
+				"every probe answered like a challenge page; no baseline")
+		}
+		baselines[zone] = baseline
+		if err := db.UpsertCatchAll(ctx, store.CatchAll{
+			RunID:       runID,
+			Zone:        zone,
+			HasBaseline: baseline.Exists,
+			Status:      baseline.Tuple.Status,
+			Length:      baseline.Tuple.Length,
+			Words:       baseline.Tuple.Words,
+			Lines:       baseline.Tuple.Lines,
+			NormLength:  baseline.Tuple.NormLen,
+			ProbesTotal: baseline.ProbesTotal,
+			ProbesWall:  baseline.ProbesWall,
+			ProbesMatch: baseline.ProbesMatch,
+		}); err != nil {
+			return decisions, err
+		}
+		if baseline.Exists {
+			progress.Logf(ctx, "catchall", "info", zone, "zone baselined",
+				"tuple %d/%d bytes, probes %d, wall %d",
+				baseline.Tuple.Status, baseline.Tuple.Length,
+				baseline.ProbesTotal, baseline.ProbesWall)
+		} else {
+			progress.Logf(ctx, "catchall", "info", zone, "no baseline",
+				"reason %s, probes %d, wall %d",
+				baseline.Reason, baseline.ProbesTotal, baseline.ProbesWall)
+		}
+	}
+
+	// Pass 2: match customer hosts against their nearest zone WITH a
+	// baseline. A zone without a baseline falls through to the next
+	// enclosing baselined zone, never to nothing. Zones iterate in
+	// sorted order for deterministic logging.
+	baselinedZones := make([]string, 0, len(baselines))
+	for zone := range baselines {
+		baselinedZones = append(baselinedZones, zone)
+	}
+	slices.Sort(baselinedZones)
+
+	done := 0
+	for _, zone := range baselinedZones {
+		if ctx.Err() != nil {
+			return decisions, ctx.Err()
+		}
+		baseline := baselines[zone]
+		matched, matchErr := baseliner.ZoneMatches(ctx, zone, baseline, hostsUnderZone(zone, customerHosts))
+		if matchErr != nil {
+			if ctx.Err() != nil {
+				return decisions, ctx.Err()
+			}
+			progress.Logf(ctx, "catchall", "warn", zone, "zone match failed", "%v", matchErr)
+			matched = nil
+		}
+		representative := catchall.PickRepresentative(matched)
+
+		row := store.CatchAll{
+			RunID:          runID,
+			Zone:           zone,
+			HasBaseline:    baseline.Exists,
+			Status:         baseline.Tuple.Status,
+			Length:         baseline.Tuple.Length,
+			Words:          baseline.Tuple.Words,
+			Lines:          baseline.Tuple.Lines,
+			NormLength:     baseline.Tuple.NormLen,
+			ProbesTotal:    baseline.ProbesTotal,
+			ProbesWall:     baseline.ProbesWall,
+			ProbesMatch:    baseline.ProbesMatch,
+			MatchedHosts:   len(matched),
+			Representative: representative,
+		}
+		if err := db.UpsertCatchAll(ctx, row); err != nil {
+			return decisions, err
+		}
+		if len(matched) > 0 {
+			progress.Logf(ctx, "catchall", "info", zone, "catchall matches",
+				"matched %d, representative %s", len(matched), representative)
+		}
+
+		// Demote every matched host except the representative. The
+		// in-memory decisions slice changes so surface's class-based
+		// list construction sees the suppression; the store rows carry
+		// the same class and signal for the view.
+		for _, host := range matched {
+			if host == representative {
+				continue
+			}
+			decision := decisionByHost[host]
+			if decision == nil {
+				continue
+			}
+			decision.Class = gate.ClassCatchAll
+			decision.Action = gate.ActionRecord
+			decision.Signal = fmt.Sprintf("catchall %s baseline match", zone)
+			if err := db.SetSubdomainGate(ctx, host, string(gate.ClassCatchAll), decision.Signal); err != nil {
+				return decisions, err
+			}
+		}
+
+		done++
+		progress.SetStage(ctx, "catchall", done, len(baselinedZones))
+	}
+	return decisions, nil
+}
+
+// hostsUnderZone returns the hosts whose zone is zone by suffix,
+// equality included: the host's own nearest enclosing candidate. The
+// caller has already routed hosts past zones without baselines.
+// Hosts and zones are lowercase.
+func hostsUnderZone(zone string, hosts []string) []string {
+	var under []string
+	for _, host := range hosts {
+		if host == zone || strings.HasSuffix(host, "."+zone) {
+			under = append(under, host)
+		}
+	}
+	return under
+}
+
 // stageSurface drives lanes A and B: the gate-filtered crawl with
 // bundle mining, and the pulse over archived URLs.
 func (r *StageRunner) stageSurface(
@@ -697,7 +907,7 @@ func (r *StageRunner) stageSurface(
 		runID: runID, progress: progress,
 	}
 
-	// Lane A: crawl customer/proxy hosts fully, platform hosts light.
+	// Lane A: crawl every crawlable host fully.
 	crawler := surface.NewCrawler(deps.Fetch, deps.Sigs, surface.Limits{
 		MaxDepth:           deps.Config.Surface.CrawlMaxDepth,
 		MaxPagesPerHost:    deps.Config.Surface.MaxPagesPerHost,
@@ -718,13 +928,13 @@ func (r *StageRunner) stageSurface(
 	}, miner, deps.Logger, deps.Config.Surface.MaxMapFetchesPerRun)
 	crawler.OnStats = func(ctx context.Context, stats surface.CrawlStats) {
 		progress.Logf(ctx, "surface", "info", stats.Host, "crawl stats",
-			"pages %d, bundles %d, elapsed %s%s",
-			stats.Pages, stats.Bundles, stats.Elapsed, lightTierNote(stats.LightTier))
+			"pages %d, bundles %d, elapsed %s",
+			stats.Pages, stats.Bundles, stats.Elapsed)
 	}
 
 	group, groupCtx := errgroup.WithContext(ctx)
 	group.SetLimit(deps.Config.Surface.CrawlLanes)
-	crawlHosts, lightHosts := splitGateHosts(decisions, deps.Config.Gate.PlatformLightTier)
+	crawlHosts := splitGateHosts(decisions)
 	// Dormant hosts (typed DNS absence observed on a previous crawl or
 	// this run's attribution) never re-crawl: dead is not broken.
 	dormant, err := db.DormantHostnames(ctx, 100000)
@@ -732,8 +942,7 @@ func (r *StageRunner) stageSurface(
 		return err
 	}
 	crawlHosts = dropDormant(crawlHosts, dormant)
-	lightHosts = dropDormant(lightHosts, dormant)
-	miner.hostsTotal = int64(len(crawlHosts) + len(lightHosts))
+	miner.hostsTotal = int64(len(crawlHosts))
 	progress.SetStage(ctx, "surface", 0, int(miner.hostsTotal))
 	for _, host := range crawlHosts {
 		if err := groupCtx.Err(); err != nil {
@@ -742,20 +951,6 @@ func (r *StageRunner) stageSurface(
 		group.Go(func() error {
 			if crawlErr := crawler.Crawl(groupCtx, host, "https://"+host+"/"); crawlErr != nil && groupCtx.Err() == nil {
 				progress.Logf(groupCtx, "surface", "warn", host, "crawl failed", "%v", crawlErr)
-			}
-			done := miner.hostsDone.Add(1)
-			progress.SetStage(ctx, "surface", int(done), int(miner.hostsTotal))
-			if done%25 == 0 || done == miner.hostsTotal {
-				progress.Logf(ctx, "surface", "info", host, "crawl progress",
-					"%d/%d hosts, %d pages", done, miner.hostsTotal, miner.pagesDone.Load())
-			}
-			return nil
-		})
-	}
-	for _, host := range lightHosts {
-		group.Go(func() error {
-			if crawlErr := crawler.CrawlSeed(groupCtx, host, "https://"+host+"/"); crawlErr != nil && groupCtx.Err() == nil {
-				progress.Logf(groupCtx, "surface", "warn", host, "light-tier crawl failed", "%v", crawlErr)
 			}
 			done := miner.hostsDone.Add(1)
 			progress.SetStage(ctx, "surface", int(done), int(miner.hostsTotal))
@@ -1021,14 +1216,6 @@ func (m *recordingMiner) TechVersion(_ context.Context, record store.TechVersion
 	_ = m.db.UpsertTechVersion(m.ctx, record)
 }
 
-// lightTierNote marks a light-tier stats line; empty for a full crawl.
-func lightTierNote(lightTier bool) string {
-	if lightTier {
-		return " (light tier)"
-	}
-	return ""
-}
-
 // stageTakeover confirms candidates from the scout CNAME stage.
 func (r *StageRunner) stageTakeover(
 	ctx context.Context, db *store.DB, domain Domain, runID int64, progress Progress,
@@ -1204,9 +1391,8 @@ func (m dbMemo) Put(ctx context.Context, product, queryKey, resultJSON string, f
 	return m.db.PutCVEMemo(ctx, product, queryKey, resultJSON, fetchedAt)
 }
 
-func splitGateHosts(decisions []gate.Decision, lightTier bool) (full []string, light []string) {
+func splitGateHosts(decisions []gate.Decision) (full []string) {
 	seenFull := map[string]bool{}
-	seenLight := map[string]bool{}
 	for _, decision := range decisions {
 		switch decision.Action {
 		case gate.ActionFull:
@@ -1214,16 +1400,11 @@ func splitGateHosts(decisions []gate.Decision, lightTier bool) (full []string, l
 				seenFull[decision.Hostname] = true
 				full = append(full, decision.Hostname)
 			}
-		case gate.ActionLight:
-			if lightTier && !seenLight[decision.Hostname] {
-				seenLight[decision.Hostname] = true
-				light = append(light, decision.Hostname)
-			}
 		case gate.ActionRecord, gate.ActionNothing:
 			// recorded only
 		}
 	}
-	return full, light
+	return full
 }
 
 func classOfHost(host string, decisions []gate.Decision) gate.Class {

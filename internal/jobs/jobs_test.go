@@ -40,22 +40,18 @@ func TestNormalizeDomain(t *testing.T) {
 func TestSplitGateHosts(t *testing.T) {
 	decisions := []gate.Decision{
 		{Hostname: "shop.example.com", Class: gate.ClassCustomer, Action: gate.ActionFull},
-		{Hostname: "docs.example.com", Class: gate.ClassPlatform, Action: gate.ActionLight},
+		{Hostname: "docs.example.com", Class: gate.ClassPlatform, Action: gate.ActionFull},
 		{Hostname: "edge.example.com", Class: gate.ClassProxy, Action: gate.ActionFull},
 		{Hostname: "mystery.example.com", Class: gate.ClassUnknown, Action: gate.ActionNothing},
 		{Hostname: "internal.example.com", Class: gate.ClassPrivate, Action: gate.ActionRecord},
+		{Hostname: "wild.example.com", Class: gate.ClassCatchAll, Action: gate.ActionRecord},
 	}
-	full, light := splitGateHosts(decisions, true)
-	if len(full) != 2 || len(light) != 1 {
-		t.Fatalf("split wrong: full %v light %v", full, light)
+	full := splitGateHosts(decisions)
+	if len(full) != 3 {
+		t.Fatalf("split wrong: full %v", full)
 	}
-	if full[0] != "shop.example.com" || full[1] != "edge.example.com" {
+	if full[0] != "shop.example.com" || full[1] != "docs.example.com" || full[2] != "edge.example.com" {
 		t.Fatalf("full set wrong: %v", full)
-	}
-	// Light tier off: platform hosts join the nothing bucket.
-	full, light = splitGateHosts(decisions, false)
-	if len(full) != 2 || len(light) != 0 {
-		t.Fatalf("light-tier-off split wrong: full %v light %v", full, light)
 	}
 }
 

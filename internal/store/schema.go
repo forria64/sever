@@ -258,6 +258,23 @@ CREATE TABLE IF NOT EXISTS source_health (
 	error    TEXT NOT NULL DEFAULT '',
 	PRIMARY KEY (run_id, kind, source)
 );
+
+CREATE TABLE IF NOT EXISTS catch_all (
+	run_id          INTEGER NOT NULL,
+	zone            TEXT NOT NULL,
+	has_baseline    INTEGER NOT NULL DEFAULT 0,
+	baseline_status INTEGER NOT NULL DEFAULT 0,
+	baseline_length INTEGER NOT NULL DEFAULT 0,
+	baseline_words  INTEGER NOT NULL DEFAULT 0,
+	baseline_lines  INTEGER NOT NULL DEFAULT 0,
+	baseline_norm   INTEGER NOT NULL DEFAULT 0,
+	probes_total    INTEGER NOT NULL DEFAULT 0,
+	probes_wall     INTEGER NOT NULL DEFAULT 0,
+	probes_matched  INTEGER NOT NULL DEFAULT 0,
+	matched_hosts   INTEGER NOT NULL DEFAULT 0,
+	representative  TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (run_id, zone)
+);
 `
 
 // migrate applies the schema idempotently. A database written by a newer

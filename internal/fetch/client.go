@@ -101,6 +101,10 @@ type Result struct {
 	ContentType string
 	Body        []byte
 	Error       error
+	// Headers is the final response's header set. Wall-marker
+	// matching reads it; every other consumer keeps using the
+	// pre-parsed ContentType.
+	Headers http.Header
 	// RedirectedTo is set when the last response was a same-host
 	// redirect that the chain stopped on.
 	RedirectedTo string
@@ -147,6 +151,7 @@ func (c *Client) GetWithCap(ctx context.Context, rawURL string, maxBytes int64) 
 		StatusCode:  res.StatusCode,
 		ContentType: res.Header.Get("Content-Type"),
 		Body:        body,
+		Headers:     res.Header,
 	}
 	if readErr != nil {
 		result.Error = readErr
@@ -199,6 +204,7 @@ func (c *Client) GetNoFollow(ctx context.Context, rawURL string) (Result, error)
 		StatusCode:  res.StatusCode,
 		ContentType: res.Header.Get("Content-Type"),
 		Body:        body,
+		Headers:     res.Header,
 	}
 	if readErr != nil {
 		result.Error = readErr

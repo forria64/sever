@@ -604,6 +604,73 @@ func TestSourceHealthUpsertAndList(t *testing.T) {
 	}
 }
 
+func TestCatchAllUpsertAndList(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+
+	if err := db.UpsertCatchAll(ctx, CatchAll{
+		RunID: 1, Zone: "example.com", HasBaseline: true,
+		Status: 404, Length: 1204, Words: 45, Lines: 12, NormLength: 1180,
+		ProbesTotal: 6, ProbesWall: 1, ProbesMatch: 5,
+		MatchedHosts: 3, Representative: "app.example.com",
+	}); err != nil {
+		t.Fatalf("UpsertCatchAll: %v", err)
+	}
+	if err := db.UpsertCatchAll(ctx, CatchAll{
+		RunID: 1, Zone: "staging.example.com", ProbesTotal: 6,
+	}); err != nil {
+		t.Fatalf("UpsertCatchAll no-baseline row: %v", err)
+	}
+	// Idempotent rewrite: the resumed run replaces its own rows.
+	if err := db.UpsertCatchAll(ctx, CatchAll{
+		RunID: 1, Zone: "example.com", HasBaseline: true,
+		Status: 404, Length: 1210, Words: 45, Lines: 12, NormLength: 1186,
+		ProbesTotal: 6, ProbesMatch: 6, MatchedHosts: 4,
+		Representative: "app.example.com",
+	}); err != nil {
+		t.Fatalf("UpsertCatchAll rewrite: %v", err)
+	}
+
+	rows, err := db.ListCatchAll(ctx, 1, "", 100)
+	if err != nil {
+		t.Fatalf("ListCatchAll: %v", err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("expected 2 rows, got %d: %+v", len(rows), rows)
+	}
+	if rows[0].Zone != "example.com" || !rows[0].HasBaseline {
+		t.Fatalf("zone ordering or baseline flag wrong: %+v", rows[0])
+	}
+	if rows[0].Length != 1210 || rows[0].MatchedHosts != 4 {
+		t.Fatalf("rewrite did not replace: %+v", rows[0])
+	}
+	if rows[1].HasBaseline {
+		t.Fatalf("no-baseline row misread: %+v", rows[1])
+	}
+	if rows[1].Representative != "" {
+		t.Fatalf("no-baseline row must carry no representative: %+v", rows[1])
+	}
+	filtered, err := db.ListCatchAll(ctx, 1, "staging", 100)
+	if err != nil {
+		t.Fatalf("ListCatchAll query: %v", err)
+	}
+	if len(filtered) != 1 || filtered[0].Zone != "staging.example.com" {
+		t.Fatalf("filtered rows wrong: %+v", filtered)
+	}
+	// A percent in the filter must match literally, not as a wildcard.
+	percent, err := db.ListCatchAll(ctx, 1, "%", 100)
+	if err != nil {
+		t.Fatalf("ListCatchAll percent query: %v", err)
+	}
+	if len(percent) != 0 {
+		t.Fatalf("percent must escape: %+v", percent)
+	}
+	other, _ := db.ListCatchAll(ctx, 2, "", 100)
+	if len(other) != 0 {
+		t.Fatalf("run isolation broken: %+v", other)
+	}
+}
+
 func TestHealthStatusDerivation(t *testing.T) {
 	cases := []struct {
 		name      string

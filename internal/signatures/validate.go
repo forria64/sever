@@ -198,7 +198,61 @@ func (b *builder) compile() (*Sets, error) {
 	}
 	sets.ProductSynonyms = productSynonyms
 
+	for _, entry := range b.wallMarkers.values() {
+		compiled, err := compileWallMarker(entry)
+		if err != nil {
+			return nil, err
+		}
+		sets.WallMarkers = append(sets.WallMarkers, compiled)
+	}
+
 	return sets, nil
+}
+
+// compileWallMarker validates one wall_marker entry: a name, at least
+// one match signal, sane status codes, and RE2-compilable body
+// regexes. Header names and values are lowercased at load so the
+// runtime comparison never allocates or fails on case.
+func compileWallMarker(entry rawWallMarkerEntry) (WallMarker, error) {
+	compiled := WallMarker{Name: entry.name}
+	if strings.TrimSpace(entry.name) == "" {
+		return compiled, fmt.Errorf("wall_marker: name must not be empty")
+	}
+	if len(entry.statusCodes) == 0 && len(entry.headerNames) == 0 &&
+		len(entry.headerValues) == 0 && len(entry.bodyRegexes) == 0 {
+		return compiled, fmt.Errorf(
+			"wall_marker %s: needs at least one signal (status_codes, header_names, header_values, or body_regexes)",
+			entry.name)
+	}
+	for _, code := range entry.statusCodes {
+		if code < 100 || code > 599 {
+			return compiled, fmt.Errorf(
+				"wall_marker %s: status code %d is not a valid HTTP status", entry.name, code)
+		}
+		compiled.StatusCodes = append(compiled.StatusCodes, code)
+	}
+	for _, name := range entry.headerNames {
+		name = strings.ToLower(strings.TrimSpace(name))
+		if name == "" {
+			return compiled, fmt.Errorf("wall_marker %s: header names must not be empty", entry.name)
+		}
+		compiled.HeaderNames = append(compiled.HeaderNames, name)
+	}
+	for _, value := range entry.headerValues {
+		value = strings.ToLower(strings.TrimSpace(value))
+		if value == "" {
+			return compiled, fmt.Errorf("wall_marker %s: header values must not be empty", entry.name)
+		}
+		compiled.HeaderValues = append(compiled.HeaderValues, value)
+	}
+	for _, pattern := range entry.bodyRegexes {
+		re, err := regexp.Compile(pattern)
+		if err != nil {
+			return compiled, fmt.Errorf("wall_marker %s: compiling %q: %w", entry.name, pattern, err)
+		}
+		compiled.BodyRegexes = append(compiled.BodyRegexes, re)
+	}
+	return compiled, nil
 }
 
 // validateProductSynonym enforces the equivalence contract: a non-blank

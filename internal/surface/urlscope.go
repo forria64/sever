@@ -30,7 +30,7 @@ func ApexDomain(host string) (string, error) {
 }
 
 // InScope reports whether an endpoint URL belongs to the target apex:
-// the in_scope flag the light tier and crawl queues rely on.
+// the in_scope flag the crawl queues rely on.
 func InScope(endpoint, apex string) bool {
 	parsed, err := url.Parse(endpoint)
 	if err != nil || parsed.Hostname() == "" {
