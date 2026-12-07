@@ -50,6 +50,15 @@ type ScoutConfig struct {
 	ArchiveURLCap          int     `toml:"archive_url_cap"`
 	TakeoverMaxSubdomains  int     `toml:"takeover_max_subdomains"`
 	TakeoverMaxCandidates  int     `toml:"takeover_max_candidates"`
+	// Dorks holds the site: dork templates the two search-engine
+	// sources run. The {domain} token is replaced with the target.
+	// An empty list disables both dork sources.
+	Dorks              []string `toml:"dorks"`
+	DorkTimeoutSeconds int      `toml:"dork_timeout_seconds"`
+	DDGPaceSeconds     float64  `toml:"ddg_pace_seconds"`
+	BingPaceSeconds    float64  `toml:"bing_pace_seconds"`
+	DorkMaxPages       int      `toml:"dork_max_pages"`
+	MaxDorkRequests    int      `toml:"max_dork_requests"`
 }
 
 // DNSConfig selects the resolver upstream.
@@ -313,6 +322,19 @@ func (c *Config) Validate() error {
 	nonNegativeInt("scout", "archive_url_cap", c.Scout.ArchiveURLCap)
 	positiveInt("scout", "takeover_max_subdomains", c.Scout.TakeoverMaxSubdomains)
 	positiveInt("scout", "takeover_max_candidates", c.Scout.TakeoverMaxCandidates)
+	positiveInt("scout", "dork_timeout_seconds", c.Scout.DorkTimeoutSeconds)
+	positiveFloat("scout", "ddg_pace_seconds", c.Scout.DDGPaceSeconds)
+	positiveFloat("scout", "bing_pace_seconds", c.Scout.BingPaceSeconds)
+	positiveInt("scout", "dork_max_pages", c.Scout.DorkMaxPages)
+	positiveInt("scout", "max_dork_requests", c.Scout.MaxDorkRequests)
+	for i, dork := range c.Scout.Dorks {
+		// The literal mirrors scout's dorkDomainToken; config imports
+		// nothing internal, so the token cannot be shared.
+		if !strings.Contains(dork, "{domain}") {
+			errs = append(errs, fmt.Errorf(
+				"scout.dorks[%d] must contain the {domain} token, got %q", i, dork))
+		}
+	}
 
 	positiveFloat("internetdb", "requests_per_second", c.InternetDB.RequestsPerSecond)
 	nonNegativeFloat("internetdb", "backoff_seconds", c.InternetDB.BackoffSeconds)

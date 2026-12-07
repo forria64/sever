@@ -62,6 +62,34 @@ func TestValidationRejectsBadScanType(t *testing.T) {
 	}
 }
 
+func TestValidationRejectsDorkWithoutDomainToken(t *testing.T) {
+	dir := writeConfigDir(t, strings.Replace(defaultConfigTOML,
+		"dorks = [\"site:{domain} -site:www.{domain}\"]", "dorks = [\"site:example.com\"]", 1))
+	_, err := Load(dir)
+	if err == nil || !strings.Contains(err.Error(), "{domain}") {
+		t.Fatalf("dork without the {domain} token must fail validation: %v", err)
+	}
+}
+
+func TestDorkDefaultsLoad(t *testing.T) {
+	cfg, err := LoadDefault()
+	if err != nil {
+		t.Fatalf("LoadDefault: %v", err)
+	}
+	if len(cfg.Scout.Dorks) != 1 || !strings.Contains(cfg.Scout.Dorks[0], "{domain}") {
+		t.Fatalf("default dork list missing: %v", cfg.Scout.Dorks)
+	}
+	if cfg.Scout.DorkTimeoutSeconds != 120 {
+		t.Fatalf("dork_timeout_seconds = %d, want 120", cfg.Scout.DorkTimeoutSeconds)
+	}
+	if cfg.Scout.DDGPaceSeconds != 4.0 || cfg.Scout.BingPaceSeconds != 15.0 {
+		t.Fatalf("pace defaults wrong: ddg=%v bing=%v", cfg.Scout.DDGPaceSeconds, cfg.Scout.BingPaceSeconds)
+	}
+	if cfg.Scout.DorkMaxPages != 5 || cfg.Scout.MaxDorkRequests != 30 {
+		t.Fatalf("cap defaults wrong: pages=%d requests=%d", cfg.Scout.DorkMaxPages, cfg.Scout.MaxDorkRequests)
+	}
+}
+
 // writeConfigDir materializes a config tree with the given content as
 // its default.toml.
 func writeConfigDir(t *testing.T, content string) string {

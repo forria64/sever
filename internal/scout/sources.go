@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 )
 
 // enumUserAgent identifies the scanner to sources that care.
@@ -62,63 +63,94 @@ func IsCertSource(source string) bool {
 	return false
 }
 
-// RunEnum fans out the 12 keyless sources concurrently, merges their
+// EnumOptions carries the per-source budgets and the dork feature
+// settings into RunEnum. Timeout ownership lives here, not at the call
+// site: a paginating source needs a budget its own, and a child
+// context cannot outlive a caller-applied fan-out deadline.
+type EnumOptions struct {
+	// EnumTimeoutSeconds bounds each of the legacy keyless sources.
+	EnumTimeoutSeconds int
+	// Dork configures the two search-engine dork sources.
+	Dork DorkOptions
+}
+
+// DorkOptions carries the search-engine dork feature's runtime
+// settings. An empty Dorks list disables both dork sources.
+type DorkOptions struct {
+	TimeoutSeconds int
+	PaceDDG        float64
+	PaceBing       float64
+	MaxPages       int
+	MaxRequests    int
+	Dorks          []string
+}
+
+// sourceEntry is one fan-out source: its identity, its budget, and
+// its run.
+type sourceEntry struct {
+	name    string
+	timeout time.Duration
+	run     func(ctx context.Context) ([]string, int, error)
+}
+
+// RunEnum fans out the 14 keyless sources concurrently, merges their
 // hostnames scoped strictly to the target suffix, and deduplicates.
 // Per-source failure is isolated into Problems; the merged result is
-// partial-safe. The caller's context bounds every source: the runner
-// applies Config.Scout.EnumTimeoutSeconds around the fan-out.
-func RunEnum(ctx context.Context, httpClient *http.Client, target string, urlCap int) (EnumPull, error) {
-	type fetcher struct {
-		name string
-		run  func(ctx context.Context) ([]string, int, error)
-	}
-
-	fetchers := []fetcher{
-		{"crt.sh", func(ctx context.Context) ([]string, int, error) {
+// partial-safe. Every source runs under its own child timeout from
+// opts: EnumTimeoutSeconds for the legacy sources,
+// Dork.TimeoutSeconds for the dork sources. The caller's context still bounds everything through
+// cancellation.
+func RunEnum(
+	ctx context.Context, httpClient *http.Client, target string, urlCap int, opts EnumOptions,
+) (EnumPull, error) {
+	legacyTimeout := time.Duration(opts.EnumTimeoutSeconds) * time.Second
+	fetchers := []sourceEntry{
+		{"crt.sh", legacyTimeout, func(ctx context.Context) ([]string, int, error) {
 			return fetchCrtSh(ctx, httpClient, target)
 		}},
-		{"otx", func(ctx context.Context) ([]string, int, error) {
+		{"otx", legacyTimeout, func(ctx context.Context) ([]string, int, error) {
 			return fetchOTX(ctx, httpClient, target)
 		}},
-		{"certspotter", func(ctx context.Context) ([]string, int, error) {
+		{"certspotter", legacyTimeout, func(ctx context.Context) ([]string, int, error) {
 			return fetchCertSpotter(ctx, httpClient, target)
 		}},
-		{"rapiddns", func(ctx context.Context) ([]string, int, error) {
+		{"rapiddns", legacyTimeout, func(ctx context.Context) ([]string, int, error) {
 			return fetchRapidDNS(ctx, httpClient, target)
 		}},
-		{"anubis", func(ctx context.Context) ([]string, int, error) {
+		{"anubis", legacyTimeout, func(ctx context.Context) ([]string, int, error) {
 			return fetchAnubis(ctx, httpClient, target)
 		}},
-		{"subdomaincenter", func(ctx context.Context) ([]string, int, error) {
+		{"subdomaincenter", legacyTimeout, func(ctx context.Context) ([]string, int, error) {
 			return fetchSubdomainCenter(ctx, httpClient, target)
 		}},
-		{"crtname", func(ctx context.Context) ([]string, int, error) {
+		{"crtname", legacyTimeout, func(ctx context.Context) ([]string, int, error) {
 			return fetchCrtName(ctx, httpClient, target)
 		}},
-		{"shodanct", func(ctx context.Context) ([]string, int, error) {
+		{"shodanct", legacyTimeout, func(ctx context.Context) ([]string, int, error) {
 			return fetchShodanCT(ctx, httpClient, target)
 		}},
-		{"thc", func(ctx context.Context) ([]string, int, error) {
+		{"thc", legacyTimeout, func(ctx context.Context) ([]string, int, error) {
 			return fetchTHC(ctx, httpClient, target)
 		}},
-		{"scanmalware", func(ctx context.Context) ([]string, int, error) {
+		{"scanmalware", legacyTimeout, func(ctx context.Context) ([]string, int, error) {
 			return fetchScanMalware(ctx, httpClient, target)
 		}},
-		{"sitedossier", func(ctx context.Context) ([]string, int, error) {
+		{"sitedossier", legacyTimeout, func(ctx context.Context) ([]string, int, error) {
 			return fetchSiteDossier(ctx, httpClient, target)
 		}},
-		{"hudsonrock", func(ctx context.Context) ([]string, int, error) {
+		{"hudsonrock", legacyTimeout, func(ctx context.Context) ([]string, int, error) {
 			return fetchHudsonRock(ctx, httpClient, target)
 		}},
 	}
+	fetchers = append(fetchers, dorkFetchers(httpClient, target, opts.Dork)...)
 
 	results := make([]EnumResult, len(fetchers))
 	var wg sync.WaitGroup
 	for i, f := range fetchers {
 		wg.Add(1)
-		go func(i int, f fetcher) {
+		go func(i int, f sourceEntry) {
 			defer wg.Done()
-			hostnames, count, err := f.run(ctx)
+			hostnames, count, err := runWithTimeout(ctx, f.timeout, f.run)
 			result := EnumResult{Source: f.name, Hostnames: hostnames, IssuanceCount: count}
 			if err != nil {
 				result.Error = err.Error()
@@ -136,6 +168,18 @@ func RunEnum(ctx context.Context, httpClient *http.Client, target string, urlCap
 		}
 	}
 	return pull, nil
+}
+
+// runWithTimeout bounds one source's run with its own child context.
+// Every source gets its budget from its own start, so a slow source
+// never eats another's clock.
+func runWithTimeout(
+	ctx context.Context, timeout time.Duration,
+	run func(ctx context.Context) ([]string, int, error),
+) ([]string, int, error) {
+	sourceCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return run(sourceCtx)
 }
 
 // sourceStats scores each enum source by its in-scope contribution to

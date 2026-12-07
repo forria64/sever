@@ -170,10 +170,17 @@ func (r *StageRunner) stageScout(
 		return err
 	})
 	group.Go(func() error {
-		enumCtx, enumCancel := context.WithTimeout(groupCtx,
-			time.Duration(deps.Config.Scout.EnumTimeoutSeconds)*time.Second)
-		defer enumCancel()
-		pull, err := scout.RunEnum(enumCtx, deps.Fetch.HTTP, target, deps.Config.Scout.ArchiveURLCap)
+		pull, err := scout.RunEnum(groupCtx, deps.Fetch.HTTP, target, deps.Config.Scout.ArchiveURLCap, scout.EnumOptions{
+			EnumTimeoutSeconds: deps.Config.Scout.EnumTimeoutSeconds,
+			Dork: scout.DorkOptions{
+				TimeoutSeconds: deps.Config.Scout.DorkTimeoutSeconds,
+				PaceDDG:        deps.Config.Scout.DDGPaceSeconds,
+				PaceBing:       deps.Config.Scout.BingPaceSeconds,
+				MaxPages:       deps.Config.Scout.DorkMaxPages,
+				MaxRequests:    deps.Config.Scout.MaxDorkRequests,
+				Dorks:          deps.Config.Scout.Dorks,
+			},
+		})
 		mu.Lock()
 		enumRecords = pull.Records
 		enumProblems = pull.Problems

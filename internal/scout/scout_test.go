@@ -5,7 +5,26 @@ import (
 	"net"
 	"strings"
 	"testing"
+	"time"
 )
+
+// TestSourceTimeoutCancelsBlockedSource pins the per-source timeout
+// contract: a source blocked past its budget gets its context
+// cancelled without waiting on any other source's clock.
+func TestSourceTimeoutCancelsBlockedSource(t *testing.T) {
+	started := time.Now()
+	_, _, err := runWithTimeout(context.Background(), 20*time.Millisecond,
+		func(ctx context.Context) ([]string, int, error) {
+			<-ctx.Done()
+			return nil, 0, ctx.Err()
+		})
+	if err == nil {
+		t.Fatal("expected the source context to hit its deadline")
+	}
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Fatalf("blocked source ran %v, per-source timeout did not apply", elapsed)
+	}
+}
 
 // fakeResolver implements Resolver with scripted answers.
 type fakeResolver struct {

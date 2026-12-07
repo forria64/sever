@@ -228,7 +228,7 @@ sever/
 └── internal/
     ├── server/          Six tools. SIX. Handlers plus the lifecycle test and the embedded doc resource.
     ├── jobs/            Lifecycle: one run per target, cancel/resume/recovery.
-    ├── scout/           Stage 1: subdomains, archives, DNS, mail, RDAP. Ears.
+    ├── scout/           Stage 1: subdomains, archives, DNS, mail, RDAP, search dorks. Ears.
     ├── ip/              Stage 2: PTR, ASN, fronting, InternetDB, RIPEstat.
     ├── gate/            Stage 3: the classifier. Six classes, zero guessing.
     ├── catchall/        Stage 4: per-zone catch-all baselines; hall of mirrors filtered.
