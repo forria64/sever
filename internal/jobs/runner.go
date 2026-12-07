@@ -67,7 +67,7 @@ func (r *StageRunner) Run(ctx context.Context, db *store.DB, domain Domain, runI
 		progress.Logf(ctx, "scout", "error", string(domain), "scout failed", "%v", err)
 	}
 	progress.SetStage(ctx, "ip", 0, 0, 0, 0)
-	if err := r.stageIP(ctx, db, domain, progress); err != nil {
+	if err := r.stageIP(ctx, db, domain, runID, progress); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -85,7 +85,7 @@ func (r *StageRunner) Run(ctx context.Context, db *store.DB, domain Domain, runI
 
 	// Stage 2: active lanes in parallel.
 	progress.SetStage(ctx, "surface", 0, 0, 0, 0)
-	if err := r.stageSurface(ctx, db, domain, progress, decisions); err != nil {
+	if err := r.stageSurface(ctx, db, domain, runID, progress, decisions); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -94,7 +94,7 @@ func (r *StageRunner) Run(ctx context.Context, db *store.DB, domain Domain, runI
 
 	// Stage 3: takeover confirmation, then the CVE pass.
 	progress.SetStage(ctx, "takeover", 0, 0, 0, 0)
-	if err := r.stageTakeover(ctx, db, domain, progress); err != nil {
+	if err := r.stageTakeover(ctx, db, domain, runID, progress); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -235,7 +235,7 @@ func (r *StageRunner) stageScout(
 		}
 	}
 	for _, record := range enumRecords {
-		if err := db.UpsertSubdomain(ctx, record.Hostname, record.Sources, now); err != nil {
+		if err := db.UpsertSubdomain(ctx, record.Hostname, record.Sources, now, runID); err != nil {
 			return err
 		}
 	}
@@ -290,7 +290,7 @@ func (r *StageRunner) stageScout(
 	report := scout.ResolveCandidates(ctx, deps.Resolver, candidates, budget, known, target,
 		deps.Config.Scout.ResolutionWorkers)
 	for _, alive := range report.Alive {
-		if err := db.UpsertSubdomain(ctx, alive, []string{"permutation"}, now); err != nil {
+		if err := db.UpsertSubdomain(ctx, alive, []string{"permutation"}, now, runID); err != nil {
 			return err
 		}
 	}
@@ -303,7 +303,9 @@ func (r *StageRunner) stageScout(
 
 // stageIP resolves every discovered hostname, attributes unique IPs,
 // and expands ASNs.
-func (r *StageRunner) stageIP(ctx context.Context, db *store.DB, domain Domain, progress Progress) error {
+func (r *StageRunner) stageIP(
+	ctx context.Context, db *store.DB, domain Domain, runID int64, progress Progress,
+) error {
 	deps := r.Deps
 	target := string(domain)
 	attributor := &ip.Attributor{
@@ -350,7 +352,7 @@ func (r *StageRunner) stageIP(ctx context.Context, db *store.DB, domain Domain, 
 	}
 	_ = group.Wait()
 	for _, item := range resolutions {
-		if err := db.SetSubdomainIPs(ctx, item.hostname, item.ips); err != nil {
+		if err := db.SetSubdomainIPs(ctx, item.hostname, item.ips, runID); err != nil {
 			return err
 		}
 	}
@@ -424,7 +426,7 @@ func (r *StageRunner) stageIP(ctx context.Context, db *store.DB, domain Domain, 
 		if !strings.HasSuffix(strings.ToLower(name), "."+target) {
 			continue
 		}
-		if err := db.UpsertSubdomain(ctx, name, []string{"expansion"}, timeNow()); err != nil {
+		if err := db.UpsertSubdomain(ctx, name, []string{"expansion"}, timeNow(), runID); err != nil {
 			return err
 		}
 	}
@@ -679,7 +681,8 @@ func (r *StageRunner) stageGate(
 // stageSurface drives lanes A and B: the gate-filtered crawl with
 // bundle mining, and the pulse over archived URLs.
 func (r *StageRunner) stageSurface(
-	ctx context.Context, db *store.DB, domain Domain, progress Progress, decisions []gate.Decision,
+	ctx context.Context, db *store.DB, domain Domain, runID int64,
+	progress Progress, decisions []gate.Decision,
 ) error {
 	deps := r.Deps
 	target := string(domain)
@@ -689,7 +692,7 @@ func (r *StageRunner) stageSurface(
 	}
 	miner := &recordingMiner{
 		db: db, ctx: ctx, apex: apex, sigs: deps.Sigs, cfg: deps.Config,
-		progress: progress,
+		runID: runID, progress: progress,
 	}
 
 	// Lane A: crawl customer/proxy hosts fully, platform hosts light.
@@ -898,11 +901,12 @@ func (r *StageRunner) stageSurface(
 // recordingMiner implements surface.Miner by writing store rows and
 // running the mining passes over bundle bodies.
 type recordingMiner struct {
-	db   *store.DB
-	ctx  context.Context
-	apex string
-	sigs *signatures.Sets
-	cfg  *config.Config
+	db    *store.DB
+	ctx   context.Context
+	apex  string
+	sigs  *signatures.Sets
+	cfg   *config.Config
+	runID int64
 
 	progress   Progress
 	hostsDone  atomic.Int64
@@ -911,7 +915,7 @@ type recordingMiner struct {
 }
 
 func (m *recordingMiner) Page(_ context.Context, page store.Page, harvested surface.Harvested) {
-	if err := m.db.UpsertPage(m.ctx, page); err != nil {
+	if err := m.db.UpsertPage(m.ctx, page, m.runID); err != nil {
 		return
 	}
 	// A typed NXDOMAIN on a crawl fetch is DNS absence, not a page
@@ -943,7 +947,7 @@ func (m *recordingMiner) Bundle(
 	if err := m.db.UpsertBundle(m.ctx, store.Bundle{
 		URL: bundleURL, BundleHost: bundleHost, StatusCode: status,
 		Bundler: bundler, Error: fetchErr,
-	}); err != nil {
+	}, m.runID); err != nil {
 		return
 	}
 	if body == nil {
@@ -958,10 +962,10 @@ func (m *recordingMiner) Bundle(
 		return surface.InScope(endpoint, m.apex)
 	}
 	for _, hit := range surface.ExtractEndpoints(body, m.sigs, m.cfg.Surface.MaxEndpointsPerSource, inScope) {
-		_ = m.db.UpsertEndpoint(m.ctx, hit.Endpoint, bundleURL, hit.InScope)
+		_ = m.db.UpsertEndpoint(m.ctx, hit.Endpoint, bundleURL, hit.InScope, m.runID)
 	}
 	for _, hit := range surface.FindSecrets(body, m.sigs, m.cfg.Surface.MaxSecretsPerSource) {
-		_ = m.db.UpsertSecret(m.ctx, hit.Label, hit.Preview, bundleURL, hit.Confidence)
+		_ = m.db.UpsertSecret(m.ctx, hit.Label, hit.Preview, bundleURL, hit.Confidence, m.runID)
 	}
 	for _, dep := range surface.ExtractDeps(body, 200) {
 		_ = m.db.UpsertBundleDep(m.ctx, dep.Package, dep.Version, bundleURL, bundleHost,
@@ -1030,7 +1034,7 @@ func lightTierNote(lightTier bool) string {
 
 // stageTakeover confirms candidates from the scout CNAME stage.
 func (r *StageRunner) stageTakeover(
-	ctx context.Context, db *store.DB, domain Domain, progress Progress,
+	ctx context.Context, db *store.DB, domain Domain, runID int64, progress Progress,
 ) error {
 	deps := r.Deps
 	subdomains, err := db.ListSubdomains(ctx, "", deps.Config.Scout.TakeoverMaxSubdomains)
@@ -1084,7 +1088,7 @@ func (r *StageRunner) stageTakeover(
 			Hostname: result.Hostname, CNAMETarget: result.CNAMETarget,
 			Service: result.Service, Viability: result.Viability,
 			Confirmed: result.Confirmed, Evidence: result.Evidence,
-		}); err != nil {
+		}, runID); err != nil {
 			return err
 		}
 		if result.Confirmed {

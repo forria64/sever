@@ -40,6 +40,12 @@ linters:
         linters:
           - gosec
         text: 'G301'
+      # G202 in delta.go: the concatenated fragments are a fixed
+      # literal table; every value crosses as a bound parameter.
+      - path: internal/store/delta\.go
+        linters:
+          - gosec
+        text: 'G202'
       # G404: jitter and shuffle are pacing decisions, not security
       # randomness; crypto/rand would be wrong here.
       - linters:

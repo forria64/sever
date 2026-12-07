@@ -250,23 +250,10 @@ See LICENSE and NOTICE for the attribution details.
 
 ## Roadmap to 2.0.0
 
-Six features. We are pushing on into new territory, 
+Five features. We are pushing on into new territory, 
 and I have a handful of things in the ol` trunk that should sell.
 
-1. **Delta recon.** This is the big one, the one that separates the
-   professionals from the gibbering amateurs who think recon is
-   something you do once and then brag about. Right now every run is a
-   fresh full pass with no memory, a nightly trashing of the evidence
-   room, two thousand subdomains burned and nothing to show for the
-   last one. A run-pair diff, exposed as a `delta` section in
-   `view_target`, reports what is new or changed since the previous
-   run: new subdomains, newly live hosts, changed bundles (body-hash
-   comparison), new secrets, new takeover candidates. The difference
-   between a recon tool and a slot machine is whether you can see the
-   previous pull. Half the machinery exists already: run history is
-   retained and crawl bodies are hash-deduped. The rest is nerve.
-
-2. **HTTP catch-all baseline.** The wildcard problem is ugly and it is
+1. **HTTP catch-all baseline.** The wildcard problem is ugly and it is
    getting worse. The DNS-level classifier does what it can, but a
    wildcard record with a real application behind it (every name
    answering with the same content, a hall of mirrors with a bouncer at
@@ -281,7 +268,7 @@ and I have a handful of things in the ol` trunk that should sell.
    through as a phantom. We have seen it happen to other men's
    tooling. It will not happen here.
 
-3. **Search-engine dork enumeration.** Two more keyless scout sources
+2. **Search-engine dork enumeration.** Two more keyless scout sources
    (DuckDuckGo and Bing HTML dorks). The certificate logs and the
    passive DNS crowd all talk to each other, and they all miss the
    same hosts: `docs.` and `2a.` and the staging box some intern
@@ -292,7 +279,7 @@ and I have a handful of things in the ol` trunk that should sell.
    markup (they always do, these arrangements never last) and that
    is acceptable. Coverage is worth the turbulence.
 
-4. **Source health accounting.** Scout fails soft per source, which is
+3. **Source health accounting.** Scout fails soft per source, which is
    correct, but the failure is currently silent, and silence in this
    business is how a source rots for six weeks while you keep trusting
    it. Per-source status becomes visible per run: how many hosts each
@@ -300,7 +287,7 @@ and I have a handful of things in the ol` trunk that should sell.
    quietly dying. Fail-soft stays. Rot becomes visible. When the crowd
    stops telling you things, you will know it.
 
-5. **Route-probing content discovery.** There is no dirbusting lane in
+4. **Route-probing content discovery.** There is no dirbusting lane in
    sever today, and there will be no ffuf volume in sever tomorrow;
    that tool belongs to the operator's own kit. What sever will do,
    bounded and paced and on its own terms: the routes already mined
@@ -309,7 +296,7 @@ and I have a handful of things in the ol` trunk that should sell.
    not a guess; that is a tip-off, and the first version acts on it
    with the restraint of a professional.
 
-6. **Headless JS render lane.** The crawl parses static HTML, and a
+5. **Headless JS render lane.** The crawl parses static HTML, and a
    SPA that builds its navigation client-side is a locked door to it.
    Bundle mining compensates (routes, endpoints, form leads pulled
    out of the JavaScript) but nothing executes the page and watches

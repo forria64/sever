@@ -52,7 +52,7 @@ config.
 `ips`, `pages`, `docs`, `bundles`, `endpoints`, `secrets`, `maps`,
 `routes`, `deps`, `forms`, `fields`, `versions`, `pulse`,
 `takeover`, `ports`, `mail`, `mail_records`, `cves`,
-`source_health`. The `query`
+`source_health`, `delta`. The `query`
 parameter is a substring filter applied to the section's natural
 key; `limit` caps the rows. Column notes: `endpoints` rows carry an
 `in_scope` flag; `secrets` rows carry a `confidence` grade; `docs`
@@ -61,6 +61,19 @@ attribute to the doc's own host, never the containing page;
 rtype `redirect` rows carrying cross-host redirect targets. Counters
 read zero before their stage has run: that means not reported yet,
 not a verified absence.
+
+`delta` reads the latest run only and reports what appeared or
+changed during it: one row per finding with `kind`, `key`, and
+`detail`. Kinds: `subdomain` (first seen), `live` (first resolved),
+`page_new`, `page_changed` (body hash or status moved),
+`bundle_new`, `bundle_changed`, `secret` (first found; key is the
+bundle URL), `endpoint` (first mined), `takeover_new`,
+`takeover_changed` (viability or confirmation moved). The optional
+`kind` input narrows to one kind and is a plain filter: an unknown
+value returns empty rows, not an error. A host discovered and
+resolved in the same run may appear under both `subdomain` and
+`live`. Rows written before this tracking existed are never
+reported; a target's first tracked run reports its own finds.
 
 `source_health` reads the latest run only: one row per discovery
 source, `kind` separating enum from archive sources, `reported` the

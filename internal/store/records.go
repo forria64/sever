@@ -176,19 +176,25 @@ func (d *DB) ListPorts(ctx context.Context, query string, limit int) ([]Port, er
 	return out, rows.Err()
 }
 
-// UpsertTakeover writes one takeover candidacy row.
-func (d *DB) UpsertTakeover(ctx context.Context, record Takeover) error {
+// UpsertTakeover writes one takeover candidacy row. runID stamps
+// provenance: the inserting run owns first_run_id; a re-evaluation
+// stamps last_changed_run_id only when viability or confirmed flips.
+func (d *DB) UpsertTakeover(ctx context.Context, record Takeover, runID int64) error {
 	_, err := d.db.ExecContext(ctx,
-		`INSERT INTO takeover (hostname, cname_target, service, viability, confirmed, evidence)
-		 VALUES (?, ?, ?, ?, ?, ?)
+		`INSERT INTO takeover (hostname, cname_target, service, viability, confirmed,
+		                       evidence, first_run_id)
+		 VALUES (?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT (hostname) DO UPDATE SET
 		   cname_target = excluded.cname_target,
 		   service = excluded.service,
 		   viability = excluded.viability,
 		   confirmed = excluded.confirmed,
-		   evidence = excluded.evidence`,
+		   evidence = excluded.evidence,
+		   last_changed_run_id = CASE WHEN takeover.viability <> excluded.viability
+		                              OR takeover.confirmed <> excluded.confirmed
+		                             THEN ? ELSE takeover.last_changed_run_id END`,
 		record.Hostname, record.CNAMETarget, record.Service, record.Viability,
-		boolToInt(record.Confirmed), record.Evidence)
+		boolToInt(record.Confirmed), record.Evidence, runID, runID)
 	return wrap("upsert takeover", err)
 }
 

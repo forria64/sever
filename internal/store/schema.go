@@ -35,7 +35,9 @@ CREATE TABLE IF NOT EXISTS subdomains (
 	ips         TEXT NOT NULL DEFAULT '',
 	gate_class  TEXT NOT NULL DEFAULT '',
 	gate_signal TEXT NOT NULL DEFAULT '',
-	first_seen  TEXT NOT NULL
+	first_seen  TEXT NOT NULL,
+	first_run_id INTEGER NOT NULL DEFAULT 0,
+	live_run_id  INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS urls (
@@ -79,7 +81,9 @@ CREATE TABLE IF NOT EXISTS pages (
 	missing_security_headers TEXT NOT NULL DEFAULT '',
 	cookie_issues            TEXT NOT NULL DEFAULT '',
 	private_range            INTEGER NOT NULL DEFAULT 0,
-	error                    TEXT NOT NULL DEFAULT ''
+	error                    TEXT NOT NULL DEFAULT '',
+	first_run_id             INTEGER NOT NULL DEFAULT 0,
+	last_changed_run_id      INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_pages_hostname ON pages (hostname);
 
@@ -92,26 +96,30 @@ CREATE TABLE IF NOT EXISTS docs (
 );
 
 CREATE TABLE IF NOT EXISTS js_bundles (
-	url         TEXT PRIMARY KEY,
-	bundle_host TEXT NOT NULL,
-	status_code INTEGER NOT NULL DEFAULT 0,
-	bundler     TEXT NOT NULL DEFAULT '',
-	body_hash   TEXT NOT NULL DEFAULT '',
-	error       TEXT NOT NULL DEFAULT ''
+	url                TEXT PRIMARY KEY,
+	bundle_host        TEXT NOT NULL,
+	status_code        INTEGER NOT NULL DEFAULT 0,
+	bundler            TEXT NOT NULL DEFAULT '',
+	body_hash          TEXT NOT NULL DEFAULT '',
+	error              TEXT NOT NULL DEFAULT '',
+	first_run_id       INTEGER NOT NULL DEFAULT 0,
+	last_changed_run_id INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS js_endpoints (
-	endpoint   TEXT NOT NULL,
-	bundle_url TEXT NOT NULL,
-	in_scope   INTEGER NOT NULL DEFAULT 0,
+	endpoint     TEXT NOT NULL,
+	bundle_url   TEXT NOT NULL,
+	in_scope     INTEGER NOT NULL DEFAULT 0,
+	first_run_id INTEGER NOT NULL DEFAULT 0,
 	PRIMARY KEY (endpoint, bundle_url)
 );
 
 CREATE TABLE IF NOT EXISTS js_secrets (
-	label      TEXT NOT NULL,
-	preview    TEXT NOT NULL,
-	bundle_url TEXT NOT NULL,
-	confidence TEXT NOT NULL DEFAULT '',
+	label       TEXT NOT NULL,
+	preview     TEXT NOT NULL,
+	bundle_url  TEXT NOT NULL,
+	confidence  TEXT NOT NULL DEFAULT '',
+	first_run_id INTEGER NOT NULL DEFAULT 0,
 	PRIMARY KEY (label, preview, bundle_url)
 );
 
@@ -176,12 +184,14 @@ CREATE TABLE IF NOT EXISTS pulse_results (
 );
 
 CREATE TABLE IF NOT EXISTS takeover (
-	hostname     TEXT PRIMARY KEY,
-	cname_target TEXT NOT NULL DEFAULT '',
-	service      TEXT NOT NULL DEFAULT '',
-	viability    TEXT NOT NULL DEFAULT '',
-	confirmed    INTEGER NOT NULL DEFAULT 0,
-	evidence     TEXT NOT NULL DEFAULT ''
+	hostname            TEXT PRIMARY KEY,
+	cname_target        TEXT NOT NULL DEFAULT '',
+	service             TEXT NOT NULL DEFAULT '',
+	viability           TEXT NOT NULL DEFAULT '',
+	confirmed           INTEGER NOT NULL DEFAULT 0,
+	evidence            TEXT NOT NULL DEFAULT '',
+	first_run_id        INTEGER NOT NULL DEFAULT 0,
+	last_changed_run_id INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS ports (
@@ -277,6 +287,24 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	if err := ensureColumn(ctx, db, "runs", "pages_total",
 		`ALTER TABLE runs ADD COLUMN pages_total INTEGER NOT NULL DEFAULT 0`); err != nil {
 		return err
+	}
+	for _, col := range []struct{ table, name string }{
+		{"subdomains", "first_run_id"},
+		{"subdomains", "live_run_id"},
+		{"pages", "first_run_id"},
+		{"pages", "last_changed_run_id"},
+		{"js_bundles", "first_run_id"},
+		{"js_bundles", "last_changed_run_id"},
+		{"js_endpoints", "first_run_id"},
+		{"js_secrets", "first_run_id"},
+		{"takeover", "first_run_id"},
+		{"takeover", "last_changed_run_id"},
+	} {
+		alter := fmt.Sprintf(`ALTER TABLE %s ADD COLUMN %s INTEGER NOT NULL DEFAULT 0`,
+			col.table, col.name)
+		if err := ensureColumn(ctx, db, col.table, col.name, alter); err != nil {
+			return err
+		}
 	}
 
 	var current int

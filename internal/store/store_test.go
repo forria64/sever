@@ -180,10 +180,10 @@ func TestSubdomainSourceAccumulation(t *testing.T) {
 	db := openTestDB(t)
 	ctx := context.Background()
 
-	if err := db.UpsertSubdomain(ctx, "a.example.com", []string{"crt.sh"}, time.Now()); err != nil {
+	if err := db.UpsertSubdomain(ctx, "a.example.com", []string{"crt.sh"}, time.Now(), 1); err != nil {
 		t.Fatalf("UpsertSubdomain: %v", err)
 	}
-	if err := db.UpsertSubdomain(ctx, "a.example.com", []string{"otx", "crt.sh"}, time.Now()); err != nil {
+	if err := db.UpsertSubdomain(ctx, "a.example.com", []string{"otx", "crt.sh"}, time.Now(), 1); err != nil {
 		t.Fatalf("UpsertSubdomain: %v", err)
 	}
 	rows, err := db.ListSubdomains(ctx, "", 100)
@@ -196,7 +196,7 @@ func TestSubdomainSourceAccumulation(t *testing.T) {
 	if got := strings.Join(rows[0].Sources, ","); got != "crt.sh,otx" {
 		t.Fatalf("sources not deduped: %q", got)
 	}
-	if err := db.SetSubdomainIPs(ctx, "a.example.com", []string{"192.0.2.1"}); err != nil {
+	if err := db.SetSubdomainIPs(ctx, "a.example.com", []string{"192.0.2.1"}, 1); err != nil {
 		t.Fatalf("SetSubdomainIPs: %v", err)
 	}
 	if err := db.SetSubdomainGate(ctx, "a.example.com", "customer", "direct-a"); err != nil {
@@ -218,7 +218,7 @@ func TestSubdomainSourceAccumulation(t *testing.T) {
 	if len(unresolved) != 0 {
 		t.Fatalf("resolved host leaked into unresolved: %v", unresolved)
 	}
-	if err := db.UpsertSubdomain(ctx, "b.example.com", []string{"anubis"}, time.Now()); err != nil {
+	if err := db.UpsertSubdomain(ctx, "b.example.com", []string{"anubis"}, time.Now(), 1); err != nil {
 		t.Fatalf("UpsertSubdomain: %v", err)
 	}
 	unresolved, _ = db.UnresolvedHostnames(ctx, 10)
@@ -234,7 +234,7 @@ func TestDormantMarking(t *testing.T) {
 	db := openTestDB(t)
 	ctx := context.Background()
 
-	if err := db.UpsertSubdomain(ctx, "hu.example.com", []string{"crt.sh"}, time.Now()); err != nil {
+	if err := db.UpsertSubdomain(ctx, "hu.example.com", []string{"crt.sh"}, time.Now(), 1); err != nil {
 		t.Fatalf("UpsertSubdomain: %v", err)
 	}
 	if err := db.SetSubdomainGate(ctx, "hu.example.com", "customer", "direct-a"); err != nil {
@@ -319,11 +319,11 @@ func TestPagesAndPulse(t *testing.T) {
 		Tech:        []string{"nextjs"},
 		BodyHash:    "abc123",
 	}
-	if err := db.UpsertPage(ctx, page); err != nil {
+	if err := db.UpsertPage(ctx, page, 1); err != nil {
 		t.Fatalf("UpsertPage: %v", err)
 	}
 	page.Tech = append(page.Tech, "jquery")
-	if err := db.UpsertPage(ctx, page); err != nil {
+	if err := db.UpsertPage(ctx, page, 1); err != nil {
 		t.Fatalf("UpsertPage overwrite: %v", err)
 	}
 	pages, err := db.ListPages(ctx, "example.com", 10)
@@ -499,10 +499,10 @@ func TestStoreDeleteAndList(t *testing.T) {
 func TestListEndpointsEscapesLIKE(t *testing.T) {
 	db := openTestDB(t)
 	ctx := context.Background()
-	if err := db.UpsertEndpoint(ctx, "/api/100%_ready", "https://example.com/b.js", true); err != nil {
+	if err := db.UpsertEndpoint(ctx, "/api/100%_ready", "https://example.com/b.js", true, 1); err != nil {
 		t.Fatalf("UpsertEndpoint: %v", err)
 	}
-	if err := db.UpsertEndpoint(ctx, "/api/v1/users", "https://example.com/b.js", true); err != nil {
+	if err := db.UpsertEndpoint(ctx, "/api/v1/users", "https://example.com/b.js", true, 1); err != nil {
 		t.Fatalf("UpsertEndpoint: %v", err)
 	}
 

@@ -18,8 +18,10 @@ func wrap(what string, err error) error {
 
 // UpsertSubdomain merges one discovered hostname into subdomains.
 // Sources accumulate across calls; callers then set gate fields and
-// resolved IPs separately.
-func (d *DB) UpsertSubdomain(ctx context.Context, hostname string, sources []string, firstSeen time.Time) error {
+// resolved IPs separately. runID stamps first_run_id on the inserting
+// run only; re-seen hostnames keep their origin run.
+func (d *DB) UpsertSubdomain(ctx context.Context, hostname string, sources []string,
+	firstSeen time.Time, runID int64) error {
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
 		return wrap("upsert subdomain", err)
@@ -40,9 +42,10 @@ func (d *DB) UpsertSubdomain(ctx context.Context, hostname string, sources []str
 		}
 	case isNoRows(err):
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO subdomains (hostname, sources, ips, first_seen)
-			 VALUES (?, ?, '', ?)`,
-			hostname, joinPack(sources), firstSeen.UTC().Format(time.RFC3339)); err != nil {
+			`INSERT INTO subdomains (hostname, sources, ips, first_seen, first_run_id)
+			 VALUES (?, ?, '', ?, ?)`,
+			hostname, joinPack(sources), firstSeen.UTC().Format(time.RFC3339),
+			runID); err != nil {
 			return wrap("upsert subdomain", err)
 		}
 	default:
@@ -59,11 +62,18 @@ func (d *DB) SetSubdomainGate(ctx context.Context, hostname, class, signal strin
 	return wrap("set subdomain gate", err)
 }
 
-// SetSubdomainIPs backfills resolved addresses for a hostname.
-func (d *DB) SetSubdomainIPs(ctx context.Context, hostname string, ips []string) error {
+// SetSubdomainIPs backfills resolved addresses for a hostname. runID
+// stamps live_run_id on the first non-empty resolution; the stamp never
+// moves, so "newly live" reports once per hostname.
+func (d *DB) SetSubdomainIPs(ctx context.Context, hostname string, ips []string,
+	runID int64) error {
+	packed := joinPack(ips)
 	_, err := d.db.ExecContext(ctx,
-		`UPDATE subdomains SET ips = ? WHERE hostname = ?`,
-		joinPack(ips), hostname)
+		`UPDATE subdomains SET ips = ?,
+		   live_run_id = CASE WHEN ips = '' AND ? <> ''
+		                      THEN ? ELSE live_run_id END
+		 WHERE hostname = ?`,
+		packed, packed, runID, hostname)
 	return wrap("set subdomain ips", err)
 }
 

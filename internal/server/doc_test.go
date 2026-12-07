@@ -44,6 +44,7 @@ func TestDocResourceCarriesDoctrine(t *testing.T) {
 	for _, section := range []string{
 		"summary", "subdomains", "endpoints", "secrets", "versions",
 		"pulse", "takeover", "mail_records", "cves", "source_health",
+		"delta",
 	} {
 		if !strings.Contains(text, "`"+section+"`") {
 			t.Fatalf("doc missing section %q", section)

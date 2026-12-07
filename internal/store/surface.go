@@ -6,13 +6,15 @@ import (
 	"time"
 )
 
-// UpsertPage writes one crawled page row.
-func (d *DB) UpsertPage(ctx context.Context, page Page) error {
+// UpsertPage writes one crawled page row. runID stamps provenance: the
+// inserting run owns first_run_id; a re-crawl stamps last_changed_run_id
+// only when the body hash or status actually changed.
+func (d *DB) UpsertPage(ctx context.Context, page Page, runID int64) error {
 	_, err := d.db.ExecContext(ctx,
 		`INSERT INTO pages (hostname, url, status_code, title, content_type,
 		                    tech, body_hash, missing_security_headers,
-		                    cookie_issues, private_range, error)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		                    cookie_issues, private_range, error, first_run_id)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT (url) DO UPDATE SET
 		   hostname = excluded.hostname,
 		   status_code = excluded.status_code,
@@ -23,10 +25,14 @@ func (d *DB) UpsertPage(ctx context.Context, page Page) error {
 		   missing_security_headers = excluded.missing_security_headers,
 		   cookie_issues = excluded.cookie_issues,
 		   private_range = excluded.private_range,
-		   error = excluded.error`,
+		   error = excluded.error,
+		   last_changed_run_id = CASE WHEN pages.body_hash <> excluded.body_hash
+		                              OR pages.status_code <> excluded.status_code
+		                             THEN ? ELSE pages.last_changed_run_id END`,
 		page.Hostname, page.URL, page.StatusCode, page.Title, page.ContentType,
 		joinPack(page.Tech), page.BodyHash, joinPack(page.MissingSecurityHeaders),
-		joinPack(page.CookieIssues), boolToInt(page.PrivateRange), page.Error)
+		joinPack(page.CookieIssues), boolToInt(page.PrivateRange), page.Error, runID,
+		runID)
 	if err != nil {
 		return wrap("upsert page", err)
 	}
@@ -155,19 +161,24 @@ type Doc struct {
 	StatusCode int
 }
 
-// UpsertBundle writes one JS bundle row.
-func (d *DB) UpsertBundle(ctx context.Context, bundle Bundle) error {
+// UpsertBundle writes one JS bundle row. runID stamps provenance the
+// same way UpsertPage does.
+func (d *DB) UpsertBundle(ctx context.Context, bundle Bundle, runID int64) error {
 	_, err := d.db.ExecContext(ctx,
-		`INSERT INTO js_bundles (url, bundle_host, status_code, bundler, body_hash, error)
-		 VALUES (?, ?, ?, ?, ?, ?)
+		`INSERT INTO js_bundles (url, bundle_host, status_code, bundler, body_hash,
+		                         error, first_run_id)
+		 VALUES (?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT (url) DO UPDATE SET
 		   bundle_host = excluded.bundle_host,
 		   status_code = excluded.status_code,
 		   bundler = excluded.bundler,
 		   body_hash = excluded.body_hash,
-		   error = excluded.error`,
+		   error = excluded.error,
+		   last_changed_run_id = CASE WHEN js_bundles.body_hash <> excluded.body_hash
+		                              OR js_bundles.status_code <> excluded.status_code
+		                             THEN ? ELSE js_bundles.last_changed_run_id END`,
 		bundle.URL, bundle.BundleHost, bundle.StatusCode, bundle.Bundler,
-		bundle.BodyHash, bundle.Error)
+		bundle.BodyHash, bundle.Error, runID, runID)
 	return wrap("upsert bundle", err)
 }
 
@@ -212,11 +223,14 @@ func (d *DB) ListBundles(ctx context.Context, bundleHost string, limit int) ([]B
 }
 
 // UpsertEndpoint records one JS-mined endpoint with its in-scope flag.
-func (d *DB) UpsertEndpoint(ctx context.Context, endpoint, bundleURL string, inScope bool) error {
+// runID stamps first_run_id on the inserting run only.
+func (d *DB) UpsertEndpoint(ctx context.Context, endpoint, bundleURL string,
+	inScope bool, runID int64) error {
 	_, err := d.db.ExecContext(ctx,
-		`INSERT INTO js_endpoints (endpoint, bundle_url, in_scope) VALUES (?, ?, ?)
+		`INSERT INTO js_endpoints (endpoint, bundle_url, in_scope, first_run_id)
+		 VALUES (?, ?, ?, ?)
 		 ON CONFLICT (endpoint, bundle_url) DO UPDATE SET in_scope = excluded.in_scope`,
-		endpoint, bundleURL, boolToInt(inScope))
+		endpoint, bundleURL, boolToInt(inScope), runID)
 	return wrap("upsert endpoint", err)
 }
 
@@ -257,12 +271,16 @@ type Endpoint struct {
 	InScope   bool
 }
 
-// UpsertSecret records one truncated secret preview.
-func (d *DB) UpsertSecret(ctx context.Context, label, preview, bundleURL, confidence string) error {
+// UpsertSecret records one truncated secret preview. runID stamps
+// first_run_id on the inserting run only; a re-found secret updates
+// confidence without moving its origin.
+func (d *DB) UpsertSecret(ctx context.Context, label, preview, bundleURL,
+	confidence string, runID int64) error {
 	_, err := d.db.ExecContext(ctx,
-		`INSERT INTO js_secrets (label, preview, bundle_url, confidence) VALUES (?, ?, ?, ?)
+		`INSERT INTO js_secrets (label, preview, bundle_url, confidence, first_run_id)
+		 VALUES (?, ?, ?, ?, ?)
 		 ON CONFLICT (label, preview, bundle_url) DO UPDATE SET confidence = excluded.confidence`,
-		label, preview, bundleURL, confidence)
+		label, preview, bundleURL, confidence, runID)
 	return wrap("upsert secret", err)
 }
 

@@ -38,14 +38,14 @@ func TestRecordingMinerDormantAndRedirect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = db.UpsertSubdomain(ctx, "dead.example.com", []string{"test"}, now)
-	_ = db.UpsertSubdomain(ctx, "docs.example.com", []string{"test"}, now)
+	_ = db.UpsertSubdomain(ctx, "dead.example.com", []string{"test"}, now, runID)
+	_ = db.UpsertSubdomain(ctx, "docs.example.com", []string{"test"}, now, runID)
 	_ = db.UpsertDNS(ctx, "docs.example.com", "A", "192.0.2.10", 0)
 
 	r := &StageRunner{Deps: StageDeps{Config: cfg, Sigs: &signatures.Sets{}, Fetch: fetch.New(fetch.Config{})}}
 	m := &recordingMiner{
 		db: db, ctx: ctx, apex: "example.com", sigs: r.Deps.Sigs, cfg: cfg,
-		progress: Progress{Store: db, RunID: runID},
+		runID: runID, progress: Progress{Store: db, RunID: runID},
 	}
 
 	m.Page(ctx, store.Page{
@@ -115,7 +115,7 @@ func TestRecordingMinerTechVersions(t *testing.T) {
 	r := &StageRunner{Deps: StageDeps{Config: cfg, Sigs: &signatures.Sets{}, Fetch: fetch.New(fetch.Config{})}}
 	m := &recordingMiner{
 		db: db, ctx: ctx, apex: "example.com", sigs: r.Deps.Sigs, cfg: cfg,
-		progress: Progress{Store: db, RunID: runID},
+		runID: runID, progress: Progress{Store: db, RunID: runID},
 	}
 
 	m.TechVersion(ctx, store.TechVersion{

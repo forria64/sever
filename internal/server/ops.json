@@ -65,6 +65,14 @@
     "want": {"rows": 0}
   },
   {
+    "name": "view_delta_slice",
+    "tool": "view_target",
+    "domain": "example.com",
+    "section": "delta",
+    "limit": 20,
+    "want": {"rows": 0}
+  },
+  {
     "name": "clear_requires_confirm",
     "tool": "clear_targets",
     "domain": "example.com",
