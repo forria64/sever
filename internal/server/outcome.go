@@ -52,7 +52,9 @@ func failedResult(err error, domain string) *mcp.CallToolResult {
 // outcomeResult packs the shape into the wire result. The SDK skips
 // its own structured-output population for error results, so the
 // outcome is set here by hand - the one place this field is written
-// outside the SDK dispatch.
+// outside the SDK dispatch. The value must be json.RawMessage: a
+// plain []byte marshals as a base64 string over the wire, which no
+// client can branch on.
 func outcomeResult(status, reason, domain, message string) *mcp.CallToolResult {
 	outcome := ToolOutcome{
 		Status:  status,
@@ -64,10 +66,11 @@ func outcomeResult(status, reason, domain, message string) *mcp.CallToolResult {
 		IsError: true,
 		Content: []mcp.Content{&mcp.TextContent{Text: message}},
 	}
-	if data, err := json.Marshal(outcome); err == nil {
-		res.StructuredContent = data
-	} else {
+	data, err := json.Marshal(outcome)
+	if err != nil {
 		res.Content[0] = &mcp.TextContent{Text: fmt.Sprintf("%s/%s: %s", status, reason, message)}
+		return res
 	}
+	res.StructuredContent = json.RawMessage(data)
 	return res
 }

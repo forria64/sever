@@ -76,12 +76,7 @@ feature; the tools your agent can't remember are the tools it will not use.
 - `target_status(domain)`: one target's latest run status: state,
   stage, and the stage's `done/total` counter. One domain per call;
   the polling surface for progress, at a fraction of the context cost
-  of listing everything. The counter is a single reusable pair whose
-  meaning follows the stage name: subdomains in scout, hostnames in
-  ip, classifications in gate, zones in catchall, crawl hosts then
-  pulse urls in surface, fingerprint candidates in takeover, products
-  in cve. Zeroes mean not-reported-yet, not not-applicable, and a
-  completed run reads zero.
+  of listing everything.
 
 - `view_target(domain, section, query, limit)`: SQL-backed slices over
   the target database: `summary` (default), `subdomains`, `urls`,
@@ -258,14 +253,9 @@ Design also draws on the ProjectDiscovery toolset
 since no verbatim upstream material is knowingly included from it.
 See LICENSE and NOTICE for the attribution details.
 
-## Roadmap to 2.0.0
+## Roadmap to 3.0.0
 
-Five features were named at the start of the push. Three shipped
-(the HTTP catch-all baseline, search-engine dork enumeration, and
-source health accounting) and have left the list. The push also
-grew two additions that were never on it: the `target_status` tool
-and the delta recon section, both landed along the way. What
-remains is below, and it is the heavy end.
+Got a few tricks left up my sleeve. :b
 
 1. **Route-probing content discovery.** There is no dirbusting lane in
    sever today, and there will be no ffuf volume in sever tomorrow;

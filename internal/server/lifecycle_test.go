@@ -50,15 +50,17 @@ func TestToolLifecycle(t *testing.T) {
 }
 
 // decodeOutcome extracts the structured refusal/failure shape from an
-// error result; nil for a success result.
+// error result; nil for a success result. The structured value must
+// be json.RawMessage: a plain []byte marshals as a base64 string on
+// the wire, which structured clients cannot branch on.
 func decodeOutcome(t *testing.T, res *mcp.CallToolResult) *ToolOutcome {
 	t.Helper()
 	if res == nil || !res.IsError {
 		return nil
 	}
-	raw, ok := res.StructuredContent.([]byte)
+	raw, ok := res.StructuredContent.(json.RawMessage)
 	if !ok {
-		t.Fatalf("structured content type %T, want raw JSON", res.StructuredContent)
+		t.Fatalf("structured content type %T, want json.RawMessage", res.StructuredContent)
 	}
 	var outcome ToolOutcome
 	if err := json.Unmarshal(raw, &outcome); err != nil {
