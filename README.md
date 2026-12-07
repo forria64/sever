@@ -250,7 +250,7 @@ See LICENSE and NOTICE for the attribution details.
 
 ## Roadmap to 2.0.0
 
-Eight features. We are pushing on into new territory, 
+Six features. We are pushing on into new territory, 
 and I have a handful of things in the ol` trunk that should sell.
 
 1. **Delta recon.** This is the big one, the one that separates the
@@ -292,14 +292,7 @@ and I have a handful of things in the ol` trunk that should sell.
    markup (they always do, these arrangements never last) and that
    is acceptable. Coverage is worth the turbulence.
 
-4. **Provenance per host.** Every subdomain records which discovery
-   sources reported it. A host that one source coughed up is a rumor;
-   a host the certificate logs, passive DNS, and the archive all agree
-   on is a fact. Corroboration across independent source types is the
-   cheapest quality ranking available, and triage runs on exactly one
-   fuel: knowing which rumors to believe first.
-
-5. **Source health accounting.** Scout fails soft per source, which is
+4. **Source health accounting.** Scout fails soft per source, which is
    correct, but the failure is currently silent, and silence in this
    business is how a source rots for six weeks while you keep trusting
    it. Per-source status becomes visible per run: how many hosts each
@@ -307,14 +300,7 @@ and I have a handful of things in the ol` trunk that should sell.
    quietly dying. Fail-soft stays. Rot becomes visible. When the crowd
    stops telling you things, you will know it.
 
-6. **Structured refusal semantics.** Every refused or failed tool call
-   returns the same shape, with refusal (scope, disabled stage) and
-   failure (transport) as distinguishable fields rather than prose that
-   every client parses differently at 3 a.m. Machines degrade
-   gracefully when the contract is explicit. So do people. This one is
-   cheap, and cheap items that raise the floor get done first.
-
-7. **Route-probing content discovery.** There is no dirbusting lane in
+5. **Route-probing content discovery.** There is no dirbusting lane in
    sever today, and there will be no ffuf volume in sever tomorrow;
    that tool belongs to the operator's own kit. What sever will do,
    bounded and paced and on its own terms: the routes already mined
@@ -323,7 +309,7 @@ and I have a handful of things in the ol` trunk that should sell.
    not a guess; that is a tip-off, and the first version acts on it
    with the restraint of a professional.
 
-8. **Headless JS render lane.** The crawl parses static HTML, and a
+6. **Headless JS render lane.** The crawl parses static HTML, and a
    SPA that builds its navigation client-side is a locked door to it.
    Bundle mining compensates (routes, endpoints, form leads pulled
    out of the JavaScript) but nothing executes the page and watches
