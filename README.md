@@ -260,44 +260,14 @@ See LICENSE and NOTICE for the attribution details.
 
 ## Roadmap to 2.0.0
 
-Five features. We are pushing on into new territory, 
-and I have a handful of things in the ol` trunk that should sell.
+Five features were named at the start of the push. Three shipped
+(the HTTP catch-all baseline, search-engine dork enumeration, and
+source health accounting) and have left the list. The push also
+grew two additions that were never on it: the `target_status` tool
+and the delta recon section, both landed along the way. What
+remains is below, and it is the heavy end.
 
-1. **HTTP catch-all baseline.** The wildcard problem is ugly and it is
-   getting worse. The DNS-level classifier does what it can, but a
-   wildcard record with a real application behind it (every name
-   answering with the same content, a hall of mirrors with a bouncer at
-   the door) is invisible to DNS. So the surface stage learns to probe
-   randomized nonsense names against the apex, take the majority
-   signature, and filter any host whose 4xx matches the catch-all's
-   fingerprint before the crawler burns a single page on it. With
-   bot-wall calibration, because the first thing the CDN will do is
-   challenge the probes themselves, and a tool that memorizes the wall
-   instead of the catch-all is worse than a tool that never tried:
-   every real host then looks "different from baseline" and walks
-   through as a phantom. We have seen it happen to other men's
-   tooling. It will not happen here.
-
-2. **Search-engine dork enumeration.** Two more keyless scout sources
-   (DuckDuckGo and Bing HTML dorks). The certificate logs and the
-   passive DNS crowd all talk to each other, and they all miss the
-   same hosts: `docs.` and `2a.` and the staging box some intern
-   pointed at a search engine in 2019 and forgot. The search indexes
-   remember. Everything a search engine remembers, it eventually tells
-   you, for free, keyless, on the scout fan-out's existing fail-soft
-   terms. The HTML parsers will break when the engines change their
-   markup (they always do, these arrangements never last) and that
-   is acceptable. Coverage is worth the turbulence.
-
-3. **Source health accounting.** Scout fails soft per source, which is
-   correct, but the failure is currently silent, and silence in this
-   business is how a source rots for six weeks while you keep trusting
-   it. Per-source status becomes visible per run: how many hosts each
-   source reported, and whether a quiet source is genuinely empty or
-   quietly dying. Fail-soft stays. Rot becomes visible. When the crowd
-   stops telling you things, you will know it.
-
-4. **Route-probing content discovery.** There is no dirbusting lane in
+1. **Route-probing content discovery.** There is no dirbusting lane in
    sever today, and there will be no ffuf volume in sever tomorrow;
    that tool belongs to the operator's own kit. What sever will do,
    bounded and paced and on its own terms: the routes already mined
@@ -306,7 +276,7 @@ and I have a handful of things in the ol` trunk that should sell.
    not a guess; that is a tip-off, and the first version acts on it
    with the restraint of a professional.
 
-5. **Headless JS render lane.** The crawl parses static HTML, and a
+2. **Headless JS render lane.** The crawl parses static HTML, and a
    SPA that builds its navigation client-side is a locked door to it.
    Bundle mining compensates (routes, endpoints, form leads pulled
    out of the JavaScript) but nothing executes the page and watches
