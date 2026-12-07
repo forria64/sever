@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"golang.org/x/time/rate"
+
+	"math/rand/v2"
 )
 
 // The dork sources scrape search-engine result pages for hosts inside
@@ -37,6 +39,16 @@ const (
 	// bingResultsPerPage is the page size requested from Bing; the
 	// first= offset advances by the same step.
 	bingResultsPerPage = 20
+
+	// ddgResultsPerPage is the documented DuckDuckGo html-endpoint
+	// page size; the s offset advances by the same step.
+	ddgResultsPerPage = 15
+
+	// mojeekResultsPerPage and braveResultsPerPage are the page sizes
+	// the two engines answer with; the s and offset parameters
+	// advance by the same steps.
+	mojeekResultsPerPage = 10
+	braveResultsPerPage  = 20
 )
 
 // dorkRetryBackoff is the pause before the single retry of a blocked
@@ -47,6 +59,9 @@ var dorkRetryBackoff = 10 * time.Second
 // the target replaces.
 const dorkDomainToken = "{domain}"
 
+// captchaPattern marks a 200 body as a block page rather than an
+// empty result set. Generic strings only: engine markup changes, the
+// concept of a captcha does not.
 // captchaPattern marks a 200 body as a block page rather than an
 // empty result set. Generic strings only: engine markup changes, the
 // concept of a captcha does not.
@@ -71,14 +86,19 @@ var (
 var dorkEscapeDecode = strings.NewReplacer("%2F", "/", "%2f", "/", "%3A", ":", "%3a", ":")
 
 // pageFetch performs one dork page request. form carries the POST
-// body for pagination continuations; nil means GET. The seam keeps
-// the engines testable without touching the network.
-type pageFetch func(ctx context.Context, method, rawURL string, form url.Values) (status int, body []byte, err error)
+// body for pagination continuations; nil means GET. extra carries the
+// engine-specific request headers, applied after the browser identity.
+// The seam keeps the engines testable without touching the network.
+type pageFetch func(
+	ctx context.Context, method, rawURL string, form url.Values, extra map[string]string,
+) (status int, body []byte, err error)
 
 // pageFetcher adapts an *http.Client to pageFetch with the browser
 // identity headers.
 func pageFetcher(httpClient *http.Client) pageFetch {
-	return func(ctx context.Context, method, rawURL string, form url.Values) (int, []byte, error) {
+	return func(
+		ctx context.Context, method, rawURL string, form url.Values, extra map[string]string,
+	) (int, []byte, error) {
 		var req *http.Request
 		var err error
 		if form == nil {
@@ -94,6 +114,9 @@ func pageFetcher(httpClient *http.Client) pageFetch {
 		if form != nil {
 			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		}
+		for key, value := range extra {
+			req.Header.Set(key, value)
+		}
 		res, err := httpClient.Do(req)
 		if err != nil {
 			return 0, nil, fmt.Errorf("request: %w", err)
@@ -107,35 +130,50 @@ func pageFetcher(httpClient *http.Client) pageFetch {
 	}
 }
 
-// dorkEngine holds one engine's pacing and per-page request
-// construction. build returns an empty rawURL when pagination must
-// stop, with a note explaining why if the stop is not a plain
-// exhaustion.
+// dorkEngine holds one engine's pacing, per-page request
+// construction, and engine-specific request headers. build returns an
+// empty rawURL when pagination must stop, with a note explaining why
+// if the stop is not a plain exhaustion.
 type dorkEngine struct {
-	name  string
-	pace  float64
-	build func(dork string, page int, prevBody []byte) (method, rawURL string, form url.Values, note string)
+	name    string
+	pace    float64
+	build   func(dork string, page int, prevBody []byte) (method, rawURL string, form url.Values, note string)
+	headers map[string]string
 }
 
-// ddgEngine paginates the DuckDuckGo html endpoint: page 1 is a GET,
-// pages 2+ resubmit the hidden form tokens (s, dc, vqd) extracted
-// from the previous page as a POST.
+// ddgEngine walks the DuckDuckGo html endpoint entirely by POST, in
+// the shape the ddgs library proved against the anomaly detector
+// (ddgs v8.0.2): a minimal payload {q, b, kl} with no vqd/o/api
+// fingerprint fields, and the endpoint-specific Referer plus
+// Sec-Fetch-User headers a browser navigation would carry. Pagination
+// advances by the documented s offset (10 + 15*(page-2)); the hidden
+// form tokens on the served page are still preferred when present
+// because they track server-side pagination state, with the offset
+// arithmetic as the fallback.
 func ddgEngine(pace float64) dorkEngine {
 	const endpoint = "https://html.duckduckgo.com/html/"
 	return dorkEngine{
 		name: "duckduckgo",
 		pace: pace,
+		headers: map[string]string{
+			"Referer":        "https://html.duckduckgo.com/",
+			"Sec-Fetch-User": "?1",
+			"Sec-Fetch-Mode": "navigate",
+		},
 		build: func(dork string, page int, prevBody []byte) (string, string, url.Values, string) {
-			if page == 1 {
-				return http.MethodGet, endpoint + "?q=" + url.QueryEscape(dork), nil, ""
+			form := url.Values{"q": {dork}, "b": {""}, "kl": {"us-en"}}
+			if page > 1 {
+				if tokens := formTokens(prevBody); tokens.Get("s") != "" {
+					for _, key := range []string{"s", "dc", "vqd"} {
+						if value := tokens.Get(key); value != "" {
+							form.Set(key, value)
+						}
+					}
+				} else {
+					form.Set("s", fmt.Sprintf("%d", 10+(page-2)*ddgResultsPerPage))
+				}
 			}
-			tokens := formTokens(prevBody)
-			if tokens.Get("vqd") == "" || tokens.Get("s") == "" {
-				return "", "", nil,
-					fmt.Sprintf("pagination ended after page %d: no form tokens", page-1)
-			}
-			tokens.Set("q", dork)
-			return http.MethodPost, endpoint, tokens, ""
+			return http.MethodPost, endpoint, form, ""
 		},
 	}
 }
@@ -154,6 +192,78 @@ func bingEngine(pace float64) dorkEngine {
 			return http.MethodGet, raw, nil, ""
 		},
 	}
+}
+
+// braveEngine paginates Brave Search with a plain GET offset=
+// parameter, in the shape the ddgs library uses: source=web pins the
+// web vertical, offset counts pages from zero.
+func braveEngine(pace float64) dorkEngine {
+	return dorkEngine{
+		name: "brave",
+		pace: pace,
+		headers: map[string]string{
+			"Referer":        "https://search.brave.com/",
+			"Sec-Fetch-User": "?1",
+			"Sec-Fetch-Mode": "navigate",
+		},
+		build: func(dork string, page int, _ []byte) (string, string, url.Values, string) {
+			raw := "https://search.brave.com/search?q=" + url.QueryEscape(dork) + "&source=web"
+			if page > 1 {
+				raw += fmt.Sprintf("&offset=%d", page-1)
+			}
+			return http.MethodGet, raw, nil, ""
+		},
+	}
+}
+
+// mojeekEngine paginates Mojeek with a plain GET s= result offset.
+// Mojeek runs its own index and answers browser-shaped GETs without
+// cookies; the ddgs shape carries a region cookie we skip because the
+// extraction is hostname-regex based, locale-independent.
+func mojeekEngine(pace float64) dorkEngine {
+	return dorkEngine{
+		name: "mojeek",
+		pace: pace,
+		build: func(dork string, page int, _ []byte) (string, string, url.Values, string) {
+			raw := "https://www.mojeek.com/search?q=" + url.QueryEscape(dork)
+			if page > 1 {
+				raw += fmt.Sprintf("&s=%d", (page-1)*mojeekResultsPerPage+1)
+			}
+			return http.MethodGet, raw, nil, ""
+		},
+	}
+}
+
+// yandexEngine paginates the Yandex site-search endpoint with a
+// random searchid, in the shape the ddgs library ships: the endpoint
+// serves a plain HTML serp for site-restricted queries without an
+// API key, and p= counts pages from zero. The id is drawn once per
+// engine construction and pinned across the pagination: a moving id
+// would break the server-side session the serp pages belong to.
+func yandexEngine(pace float64) dorkEngine {
+	searchid := yandexSearchID()
+	return dorkEngine{
+		name: "yandex",
+		pace: pace,
+		build: func(dork string, page int, _ []byte) (string, string, url.Values, string) {
+			raw := fmt.Sprintf(
+				"https://yandex.com/search/site/?text=%s&web=1&searchid=%d",
+				url.QueryEscape(dork), searchid)
+			if page > 1 {
+				raw += fmt.Sprintf("&p=%d", page-1)
+			}
+			return http.MethodGet, raw, nil, ""
+		},
+	}
+}
+
+// yandexSearchID draws the random site-search id the endpoint
+// tolerates: a 7-digit number in the ddgs shape. G404 is excluded
+// repo-wide because jitter and shuffle are pacing decisions, and this
+// id is the same class: an anti-fingerprint decoy, not security
+// randomness.
+func yandexSearchID() int {
+	return 1000000 + rand.IntN(9000000)
 }
 
 // formTokens collects the name/value pairs of every input tag in the
@@ -177,14 +287,36 @@ func formTokens(body []byte) url.Values {
 	return form
 }
 
-// dorkFetchers builds the two dork source entries for the RunEnum
+// dorkFetchers builds the dork source entries for the RunEnum
 // fan-out. An empty dork list returns nil: the feature is off.
 func dorkFetchers(httpClient *http.Client, target string, opts DorkOptions) []sourceEntry {
 	if len(opts.Dorks) == 0 {
 		return nil
 	}
 	fetch := pageFetcher(httpClient)
-	engines := []dorkEngine{ddgEngine(opts.PaceDDG), bingEngine(opts.PaceBing)}
+	all := []dorkEngine{
+		ddgEngine(opts.PaceDDG),
+		bingEngine(opts.PaceBing),
+		braveEngine(opts.PaceBrave),
+		mojeekEngine(opts.PaceMojeek),
+		yandexEngine(opts.PaceYandex),
+	}
+	engines := make([]dorkEngine, 0, len(all))
+	for _, engine := range all {
+		if opts.Engines != nil {
+			allowed := false
+			for _, name := range opts.Engines {
+				if name == engine.name {
+					allowed = true
+					break
+				}
+			}
+			if !allowed {
+				continue
+			}
+		}
+		engines = append(engines, engine)
+	}
 	out := make([]sourceEntry, 0, len(engines))
 	for _, engine := range engines {
 		out = append(out, sourceEntry{
@@ -267,7 +399,7 @@ func walkDork(
 			}
 			break
 		}
-		status, body, err := pacedFetch(ctx, fetch, bucket, method, rawURL, form)
+		status, body, err := pacedFetch(ctx, fetch, bucket, engine, method, rawURL, form)
 		spent++
 		if err != nil {
 			if ctx.Err() != nil {
@@ -280,7 +412,7 @@ func walkDork(
 			if err := waitOut(ctx, dorkRetryBackoff); err != nil {
 				return hostnames, pages, spent, notes
 			}
-			status, body, err = pacedFetch(ctx, fetch, bucket, method, rawURL, form)
+			status, body, err = pacedFetch(ctx, fetch, bucket, engine, method, rawURL, form)
 			spent++
 			if err != nil {
 				if ctx.Err() != nil {
@@ -310,12 +442,12 @@ func walkDork(
 
 // pacedFetch waits for the limiter, then performs one page request.
 func pacedFetch(
-	ctx context.Context, fetch pageFetch, bucket *pacer, method, rawURL string, form url.Values,
+	ctx context.Context, fetch pageFetch, bucket *pacer, engine dorkEngine, method, rawURL string, form url.Values,
 ) (int, []byte, error) {
 	if err := bucket.bucket.Wait(ctx); err != nil {
 		return 0, nil, fmt.Errorf("pacing: %w", err)
 	}
-	return fetch(ctx, method, rawURL, form)
+	return fetch(ctx, method, rawURL, form, engine.headers)
 }
 
 // waitOut sleeps for d unless the context ends first.
@@ -329,13 +461,14 @@ func waitOut(ctx context.Context, d time.Duration) error {
 }
 
 // blockReason reports whether a response is an engine block and names
-// the signal. DDG serves an anomaly challenge page with a 202; Bing
-// answers 403/429; either engine may serve a captcha under 200.
+// the signal. DDG serves an anomaly challenge page with a 202; the
+// GET-based engines answer 403/429 when rate-limited; any engine may
+// serve a captcha under 200.
 func blockReason(engineName string, status int, body []byte) (bool, string) {
 	switch {
 	case engineName == "duckduckgo" && status == http.StatusAccepted:
 		return true, "anomaly page"
-	case engineName == "bing" &&
+	case engineName != "duckduckgo" &&
 		(status == http.StatusForbidden || status == http.StatusTooManyRequests):
 		return true, fmt.Sprintf("http %d", status)
 	case status == http.StatusOK && captchaPattern.Match(body):

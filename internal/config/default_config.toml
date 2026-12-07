@@ -45,19 +45,31 @@ archive_url_cap = 100000
 takeover_max_subdomains = 500
 takeover_max_candidates = 50
 
-# Search-engine dork templates for the duckduckgo and bing enum
-# sources. The {domain} token is replaced with the target. An empty
-# list disables both dork sources entirely.
+# Search-engine dork templates for the search-engine enum sources.
+# The {domain} token is replaced with the target. An empty list
+# disables every dork source entirely.
 dorks = ["site:{domain} -site:www.{domain}"]
+
+# Dork engines that run. Registered engines: duckduckgo, bing, brave,
+# mojeek, yandex. An empty list runs all registered engines.
+# DuckDuckGo's anomaly detector blocks datacenter and flagged IPs with
+# a JS challenge no plain HTTP client can solve; the ddgs-shaped POST
+# engine still gets results from clean residential IPs. Mojeek runs
+# its own index and is the least block-prone; Yandex serves the
+# site-search serp without an API key.
+dork_engines = ["duckduckgo", "bing", "brave", "mojeek", "yandex"]
 
 # Per-source timeout budget for each dork source. Pagination is slow
 # by design: the engines want seconds between pages.
 dork_timeout_seconds = 120
 
 # Seconds between requests to each search engine. DuckDuckGo flags
-# fast pagination as bot traffic; Bing is stricter still.
+# fast pagination as bot traffic; Bing and Brave are stricter still.
 ddg_pace_seconds = 4.0
 bing_pace_seconds = 15.0
+brave_pace_seconds = 15.0
+mojeek_pace_seconds = 10.0
+yandex_pace_seconds = 15.0
 
 # Page cap per dork per engine. Deep pagination invites blocks.
 dork_max_pages = 5

@@ -50,13 +50,20 @@ type ScoutConfig struct {
 	ArchiveURLCap          int     `toml:"archive_url_cap"`
 	TakeoverMaxSubdomains  int     `toml:"takeover_max_subdomains"`
 	TakeoverMaxCandidates  int     `toml:"takeover_max_candidates"`
-	// Dorks holds the site: dork templates the two search-engine
-	// sources run. The {domain} token is replaced with the target.
-	// An empty list disables both dork sources.
-	Dorks              []string `toml:"dorks"`
+	// Dorks holds the site: dork templates the search-engine sources
+	// run. The {domain} token is replaced with the target. An empty
+	// list disables every dork source.
+	Dorks []string `toml:"dorks"`
+	// DorkEngines names the dork engines that run; the registered set
+	// is duckduckgo and bing. An empty list runs all registered
+	// engines.
+	DorkEngines        []string `toml:"dork_engines"`
 	DorkTimeoutSeconds int      `toml:"dork_timeout_seconds"`
 	DDGPaceSeconds     float64  `toml:"ddg_pace_seconds"`
 	BingPaceSeconds    float64  `toml:"bing_pace_seconds"`
+	BravePaceSeconds   float64  `toml:"brave_pace_seconds"`
+	MojeekPaceSeconds  float64  `toml:"mojeek_pace_seconds"`
+	YandexPaceSeconds  float64  `toml:"yandex_pace_seconds"`
 	DorkMaxPages       int      `toml:"dork_max_pages"`
 	MaxDorkRequests    int      `toml:"max_dork_requests"`
 }
@@ -325,6 +332,9 @@ func (c *Config) Validate() error {
 	positiveInt("scout", "dork_timeout_seconds", c.Scout.DorkTimeoutSeconds)
 	positiveFloat("scout", "ddg_pace_seconds", c.Scout.DDGPaceSeconds)
 	positiveFloat("scout", "bing_pace_seconds", c.Scout.BingPaceSeconds)
+	positiveFloat("scout", "brave_pace_seconds", c.Scout.BravePaceSeconds)
+	positiveFloat("scout", "mojeek_pace_seconds", c.Scout.MojeekPaceSeconds)
+	positiveFloat("scout", "yandex_pace_seconds", c.Scout.YandexPaceSeconds)
 	positiveInt("scout", "dork_max_pages", c.Scout.DorkMaxPages)
 	positiveInt("scout", "max_dork_requests", c.Scout.MaxDorkRequests)
 	for i, dork := range c.Scout.Dorks {
@@ -333,6 +343,17 @@ func (c *Config) Validate() error {
 		if !strings.Contains(dork, "{domain}") {
 			errs = append(errs, fmt.Errorf(
 				"scout.dorks[%d] must contain the {domain} token, got %q", i, dork))
+		}
+	}
+	for i, engine := range c.Scout.DorkEngines {
+		// The set mirrors scout's registered engines; config imports
+		// nothing internal, so the names cannot be shared.
+		switch engine {
+		case "duckduckgo", "bing", "brave", "mojeek", "yandex":
+		default:
+			errs = append(errs, fmt.Errorf(
+				"scout.dork_engines[%d] is not a registered dork engine (duckduckgo, bing), got %q",
+				i, engine))
 		}
 	}
 

@@ -75,13 +75,19 @@ type EnumOptions struct {
 }
 
 // DorkOptions carries the search-engine dork feature's runtime
-// settings. An empty Dorks list disables both dork sources.
+// settings. An empty Dorks list disables both dork sources. Engines
+// narrows the registered engines when non-nil: names outside the list
+// are skipped, names inside it run.
 type DorkOptions struct {
 	TimeoutSeconds int
 	PaceDDG        float64
 	PaceBing       float64
+	PaceBrave      float64
+	PaceMojeek     float64
+	PaceYandex     float64
 	MaxPages       int
 	MaxRequests    int
+	Engines        []string
 	Dorks          []string
 }
 

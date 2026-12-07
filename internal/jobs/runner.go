@@ -176,8 +176,12 @@ func (r *StageRunner) stageScout(
 				TimeoutSeconds: deps.Config.Scout.DorkTimeoutSeconds,
 				PaceDDG:        deps.Config.Scout.DDGPaceSeconds,
 				PaceBing:       deps.Config.Scout.BingPaceSeconds,
+				PaceBrave:      deps.Config.Scout.BravePaceSeconds,
+				PaceMojeek:     deps.Config.Scout.MojeekPaceSeconds,
+				PaceYandex:     deps.Config.Scout.YandexPaceSeconds,
 				MaxPages:       deps.Config.Scout.DorkMaxPages,
 				MaxRequests:    deps.Config.Scout.MaxDorkRequests,
+				Engines:        deps.Config.Scout.DorkEngines,
 				Dorks:          deps.Config.Scout.Dorks,
 			},
 		})
