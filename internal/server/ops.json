@@ -57,6 +57,14 @@
     "want": {"outcome_status": "refused", "outcome_reason": "no_runs"}
   },
   {
+    "name": "view_source_health_slice",
+    "tool": "view_target",
+    "domain": "example.com",
+    "section": "source_health",
+    "limit": 20,
+    "want": {"rows": 0}
+  },
+  {
     "name": "clear_requires_confirm",
     "tool": "clear_targets",
     "domain": "example.com",

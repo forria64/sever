@@ -40,10 +40,12 @@ type URLRecord struct {
 
 // ArchivePull is the merged archive outcome: URLs plus one entry per
 // source that failed or degraded, so a silent zero is never
-// indistinguishable from a blocked pull.
+// indistinguishable from a blocked pull. Stats carries per-source
+// health for the run's source-health record.
 type ArchivePull struct {
 	Records  []URLRecord
 	Problems []string
+	Stats    []SourceStat
 }
 
 // RunArchives pulls Wayback, OTX URL lists, CommonCrawl, and urlscan
@@ -98,13 +100,33 @@ func RunArchives(
 	}
 	wg.Wait()
 
-	pull := ArchivePull{Records: mergeArchiveResults(results, target, cap)}
+	records := mergeArchiveResults(results, target, cap)
+	pull := ArchivePull{Records: records, Stats: archiveStats(results, records)}
 	for _, result := range results {
 		if result.Error != "" {
 			pull.Problems = append(pull.Problems, fmt.Sprintf("%s: %s", result.Source, result.Error))
 		}
 	}
 	return pull, nil
+}
+
+// archiveStats scores each archive source by its contribution to the
+// merged URL records.
+func archiveStats(results []ArchiveResult, records []URLRecord) []SourceStat {
+	stats := make([]SourceStat, 0, len(results))
+	for _, result := range results {
+		stat := SourceStat{Source: result.Source, Error: result.Error}
+		for _, record := range records {
+			for _, source := range record.Sources {
+				if source == result.Source {
+					stat.Count++
+					break
+				}
+			}
+		}
+		stats = append(stats, stat)
+	}
+	return stats
 }
 
 func mergeArchiveResults(results []ArchiveResult, target string, cap int) []URLRecord {

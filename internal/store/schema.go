@@ -242,6 +242,16 @@ CREATE TABLE IF NOT EXISTS log_events (
 	detail   TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_log_events_run ON log_events (run_id, ts);
+
+CREATE TABLE IF NOT EXISTS source_health (
+	run_id   INTEGER NOT NULL,
+	kind     TEXT NOT NULL,
+	source   TEXT NOT NULL,
+	reported INTEGER NOT NULL DEFAULT 0,
+	status   TEXT NOT NULL,
+	error    TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (run_id, kind, source)
+);
 `
 
 // migrate applies the schema idempotently. A database written by a newer

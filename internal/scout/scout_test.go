@@ -477,6 +477,34 @@ func TestIsCertSource(t *testing.T) {
 	}
 }
 
+func TestSourceStatsCountInScopeContributions(t *testing.T) {
+	results := []EnumResult{
+		{Source: "crt.sh", Hostnames: []string{
+			"www.example.com", "example.com.evil.io",
+		}},
+		{Source: "otx", Hostnames: nil},
+		{Source: "anubis", Hostnames: []string{"www.example.com"}, Error: "rate limited"},
+	}
+	merged := mergeEnumResults(results, "example.com", 100)
+	stats := sourceStats(results, merged)
+	if len(stats) != 3 {
+		t.Fatalf("stats count wrong: %+v", stats)
+	}
+	bySource := map[string]SourceStat{}
+	for _, stat := range stats {
+		bySource[stat.Source] = stat
+	}
+	if got := bySource["crt.sh"]; got.Count != 1 {
+		t.Fatalf("crt.sh count %d, want 1 (out-of-scope name excluded): %+v", got.Count, got)
+	}
+	if got := bySource["otx"]; got.Count != 0 || got.Error != "" {
+		t.Fatalf("otx stat wrong: %+v", got)
+	}
+	if got := bySource["anubis"]; got.Count != 1 || got.Error != "rate limited" {
+		t.Fatalf("anubis stat wrong: %+v", got)
+	}
+}
+
 func netIP(addr string) net.IPAddr {
 	return net.IPAddr{IP: net.ParseIP(addr)}
 }

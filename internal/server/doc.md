@@ -51,7 +51,8 @@ config.
 `section` takes one of: `summary`, `subdomains`, `urls`, `dns`,
 `ips`, `pages`, `docs`, `bundles`, `endpoints`, `secrets`, `maps`,
 `routes`, `deps`, `forms`, `fields`, `versions`, `pulse`,
-`takeover`, `ports`, `mail`, `mail_records`, `cves`. The `query`
+`takeover`, `ports`, `mail`, `mail_records`, `cves`,
+`source_health`. The `query`
 parameter is a substring filter applied to the section's natural
 key; `limit` caps the rows. Column notes: `endpoints` rows carry an
 `in_scope` flag; `secrets` rows carry a `confidence` grade; `docs`
@@ -60,6 +61,12 @@ attribute to the doc's own host, never the containing page;
 rtype `redirect` rows carrying cross-host redirect targets. Counters
 read zero before their stage has run: that means not reported yet,
 not a verified absence.
+
+`source_health` reads the latest run only: one row per discovery
+source, `kind` separating enum from archive sources, `reported` the
+in-scope contribution, `status` one of `ok`, `empty`, `error`.
+A source that errors still shows its partial count; a quiet source
+without an error is genuinely empty, not broken.
 
 ## Destructive actions
 

@@ -133,8 +133,10 @@ func (r *StageRunner) stageScout(
 	var records []scout.SweepRecord
 	var enumRecords []scout.HostnameRecord
 	var enumProblems []string
+	var enumStats []scout.SourceStat
 	var archiveRecords []scout.URLRecord
 	var archiveProblems []string
+	var archiveStats []scout.SourceStat
 	var mailResult scout.MailResult
 	var rdapResult scout.RDAPResult
 	var mu sync.Mutex
@@ -164,6 +166,7 @@ func (r *StageRunner) stageScout(
 		mu.Lock()
 		enumRecords = pull.Records
 		enumProblems = pull.Problems
+		enumStats = pull.Stats
 		mu.Unlock()
 		return err
 	})
@@ -176,6 +179,7 @@ func (r *StageRunner) stageScout(
 		mu.Lock()
 		archiveRecords = merged.Records
 		archiveProblems = merged.Problems
+		archiveStats = merged.Stats
 		mu.Unlock()
 		return err
 	})
@@ -209,6 +213,27 @@ func (r *StageRunner) stageScout(
 	}
 
 	now := timeNow()
+	// Per-source health lands in its own table before the records: a
+	// quiet source becomes a visible empty row, a dying one an error
+	// row, and neither depends on anyone reading the run log.
+	for _, stat := range enumStats {
+		if err := db.UpsertSourceHealth(ctx, store.SourceHealth{
+			RunID: runID, Kind: "enum", Source: stat.Source,
+			Reported: stat.Count, Status: store.HealthStatus(stat.Count, stat.Error),
+			Error: stat.Error,
+		}); err != nil {
+			return err
+		}
+	}
+	for _, stat := range archiveStats {
+		if err := db.UpsertSourceHealth(ctx, store.SourceHealth{
+			RunID: runID, Kind: "archive", Source: stat.Source,
+			Reported: stat.Count, Status: store.HealthStatus(stat.Count, stat.Error),
+			Error: stat.Error,
+		}); err != nil {
+			return err
+		}
+	}
 	for _, record := range enumRecords {
 		if err := db.UpsertSubdomain(ctx, record.Hostname, record.Sources, now); err != nil {
 			return err

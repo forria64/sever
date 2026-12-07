@@ -543,3 +543,84 @@ func TestSchemaVersionDowngradeFails(t *testing.T) {
 		t.Fatalf("wrong error: %v", err)
 	}
 }
+
+func TestSourceHealthUpsertAndList(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+
+	if err := db.UpsertSourceHealth(ctx, SourceHealth{
+		RunID: 1, Kind: "enum", Source: "crt.sh", Reported: 12, Status: SourceStatusOK,
+	}); err != nil {
+		t.Fatalf("UpsertSourceHealth: %v", err)
+	}
+	if err := db.UpsertSourceHealth(ctx, SourceHealth{
+		RunID: 1, Kind: "enum", Source: "otx", Status: SourceStatusEmpty,
+	}); err != nil {
+		t.Fatalf("UpsertSourceHealth: %v", err)
+	}
+	if err := db.UpsertSourceHealth(ctx, SourceHealth{
+		RunID: 1, Kind: "enum", Source: "anubis", Reported: 3,
+		Status: SourceStatusError, Error: "timeout",
+	}); err != nil {
+		t.Fatalf("UpsertSourceHealth: %v", err)
+	}
+	if err := db.UpsertSourceHealth(ctx, SourceHealth{
+		RunID: 1, Kind: "archive", Source: "otx", Reported: 40, Status: SourceStatusOK,
+	}); err != nil {
+		t.Fatalf("UpsertSourceHealth archive kind: %v", err)
+	}
+	// Idempotent rewrite: the resumed run replaces its own rows.
+	if err := db.UpsertSourceHealth(ctx, SourceHealth{
+		RunID: 1, Kind: "enum", Source: "crt.sh", Reported: 15, Status: SourceStatusOK,
+	}); err != nil {
+		t.Fatalf("UpsertSourceHealth rewrite: %v", err)
+	}
+
+	rows, err := db.ListSourceHealth(ctx, 1, "", 100)
+	if err != nil {
+		t.Fatalf("ListSourceHealth: %v", err)
+	}
+	if len(rows) != 4 {
+		t.Fatalf("expected 4 rows, got %d: %+v", len(rows), rows)
+	}
+	if rows[0].Kind != "archive" {
+		t.Fatalf("kind ordering wrong: %+v", rows[0])
+	}
+	for _, row := range rows {
+		if row.Source == "crt.sh" && row.Reported != 15 {
+			t.Fatalf("rewrite did not replace reported: %+v", row)
+		}
+	}
+	filtered, err := db.ListSourceHealth(ctx, 1, "anubis", 100)
+	if err != nil {
+		t.Fatalf("ListSourceHealth query: %v", err)
+	}
+	if len(filtered) != 1 || filtered[0].Status != SourceStatusError {
+		t.Fatalf("filtered rows wrong: %+v", filtered)
+	}
+	other, _ := db.ListSourceHealth(ctx, 2, "", 100)
+	if len(other) != 0 {
+		t.Fatalf("run isolation broken: %+v", other)
+	}
+	if count, err := db.CountSourceHealth(ctx, 1); err != nil || count != 4 {
+		t.Fatalf("CountSourceHealth = %d, %v", count, err)
+	}
+}
+
+func TestHealthStatusDerivation(t *testing.T) {
+	cases := []struct {
+		name      string
+		reported  int
+		healthErr string
+		want      string
+	}{
+		{"healthy source", 5, "", SourceStatusOK},
+		{"quiet but alive", 0, "", SourceStatusEmpty},
+		{"dying with partial yield", 2, "rate limited", SourceStatusError},
+	}
+	for _, test := range cases {
+		if got := HealthStatus(test.reported, test.healthErr); got != test.want {
+			t.Fatalf("%s: got %q want %q", test.name, got, test.want)
+		}
+	}
+}

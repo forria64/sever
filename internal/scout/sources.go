@@ -27,10 +27,23 @@ type EnumResult struct {
 
 // EnumPull is the merged enum outcome: partial-safe records plus one
 // problem line per failed source, so a rate-limited source stops
-// hiding behind an empty merge.
+// hiding behind an empty merge. Stats carries per-source health so the
+// run records how many in-scope hosts each source actually contributed.
 type EnumPull struct {
 	Records  []HostnameRecord
 	Problems []string
+	Stats    []SourceStat
+}
+
+// SourceStat is one source's per-run health record: how much it
+// contributed to the merged result, and how it failed if it did. The
+// count is the in-scope contribution, not the raw payload, so a source
+// drowning the merge in out-of-scope noise reads as the empty source
+// it effectively is.
+type SourceStat struct {
+	Source string
+	Count  int
+	Error  string
 }
 
 // HostnameRecord is the merged enum output per hostname.
@@ -115,13 +128,33 @@ func RunEnum(ctx context.Context, httpClient *http.Client, target string, urlCap
 	}
 	wg.Wait()
 
-	pull := EnumPull{Records: mergeEnumResults(results, target, urlCap)}
+	records := mergeEnumResults(results, target, urlCap)
+	pull := EnumPull{Records: records, Stats: sourceStats(results, records)}
 	for _, result := range results {
 		if result.Error != "" {
 			pull.Problems = append(pull.Problems, fmt.Sprintf("%s: %s", result.Source, result.Error))
 		}
 	}
 	return pull, nil
+}
+
+// sourceStats scores each enum source by its in-scope contribution to
+// the merged records.
+func sourceStats(results []EnumResult, records []HostnameRecord) []SourceStat {
+	stats := make([]SourceStat, 0, len(results))
+	for _, result := range results {
+		stat := SourceStat{Source: result.Source, Error: result.Error}
+		for _, record := range records {
+			for _, source := range record.Sources {
+				if source == result.Source {
+					stat.Count++
+					break
+				}
+			}
+		}
+		stats = append(stats, stat)
+	}
+	return stats
 }
 
 // mergeEnumResults scopes every hostname strictly to the target suffix
