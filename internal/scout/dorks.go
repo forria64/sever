@@ -15,6 +15,7 @@ import (
 	"net/http/cookiejar"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -457,70 +458,94 @@ func dorkFetchers(httpClient *http.Client, target string, opts DorkOptions) []so
 	if len(opts.Dorks) == 0 {
 		return nil
 	}
-	// dorkClient carries the parroted Firefox TLS fingerprint: the
-	// browser user agent over a Go-stdlib ClientHello is exactly the
-	// mismatch DuckDuckGo's anomaly detector keys on (searxng issue
-	// 6931), so the dork exchanges open TLS with a Firefox hello. The
-	// cookie jar stays dedicated for the same isolation reason as
-	// before.
-	jar, err := cookiejar.New(nil)
-	if err != nil {
-		// A jar construction failure is not survivable for engines
-		// that need cookies; treat it as no dork sources this run.
-		return nil
-	}
-	dorkClient := &http.Client{Jar: jar}
-	if httpClient != nil {
-		dorkClient.Timeout = httpClient.Timeout
-		dorkClient.CheckRedirect = httpClient.CheckRedirect
-		if shared, ok := httpClient.Transport.(*http.Transport); ok {
-			dorkClient.Transport = newFingerprintTransport(shared)
+	out := make([]sourceEntry, 0, len(selectDorkEngines(opts)))
+	for _, engine := range selectDorkEngines(opts) {
+		// dorkClient carries the parroted Firefox TLS fingerprint: the
+		// browser user agent over a Go-stdlib ClientHello is exactly the
+		// mismatch DuckDuckGo's anomaly detector keys on (searxng issue
+		// 6931), so the dork exchanges open TLS with a Firefox hello. Each
+		// engine gets its own client: the fingerprint transport lends its
+		// negotiated connection per request, and engines fan out
+		// concurrently, so a shared client would cross-wire connections
+		// between engines. The dedicated cookie jar keeps session state
+		// (Mojeek's chllg token, DDG's vqd flow) per engine.
+		engineClient, ok := dorkClient(httpClient)
+		if !ok {
+			continue
 		}
+		fetch := pageFetcher(engineClient)
+		out = append(out, dorkEntry(engine, fetch, target, opts))
 	}
-	fetch := pageFetcher(dorkClient)
-	return dorkEngineEntries(fetch, target, opts)
+	return out
 }
 
-// dorkEngineEntries filters the registered engines against the config
-// list and wraps each into a sourceEntry carrying the shared fetch.
-// The seam keeps the entry wiring testable with a stub fetch.
-func dorkEngineEntries(fetch pageFetch, target string, opts DorkOptions) []sourceEntry {
+// dorkClient builds one engine's fingerprinted HTTP client from the
+// shared enum client. The cookie jar construction never fails in
+// practice (the default public list is empty), but a failure is not
+// survivable for engines that need cookies: the boolean reports
+// whether an engine could run at all.
+func dorkClient(httpClient *http.Client) (*http.Client, bool) {
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		return nil, false
+	}
+	client := &http.Client{Jar: jar}
+	if httpClient != nil {
+		client.Timeout = httpClient.Timeout
+		client.CheckRedirect = httpClient.CheckRedirect
+		if shared, ok := httpClient.Transport.(*http.Transport); ok {
+			client.Transport = newFingerprintTransport(shared)
+		}
+	}
+	return client, true
+}
+
+// dorkEntry wraps one engine into a sourceEntry: the prepare hook runs
+// once before the dork walk, and the walk carries the engine's own
+// fetch.
+func dorkEntry(engine dorkEngine, fetch pageFetch, target string, opts DorkOptions) sourceEntry {
+	return sourceEntry{
+		name:    engine.name,
+		timeout: time.Duration(opts.TimeoutSeconds) * time.Second,
+		run: func(ctx context.Context) ([]string, int, error) {
+			if engine.prepare != nil {
+				if err := engine.prepare(ctx, fetch); err != nil {
+					return nil, 0, fmt.Errorf("preparing %s: %w", engine.name, err)
+				}
+			}
+			return runDorkSource(ctx, fetch, engine, target, opts)
+		},
+	}
+}
+
+// selectDorkEngines filters the registered engines against the config
+// list.
+func selectDorkEngines(opts DorkOptions) []dorkEngine {
 	all := []dorkEngine{
 		ddgEngine(opts.PaceDDG),
 		bingEngine(opts.PaceBing),
 		mojeekEngine(opts.PaceMojeek),
 		yandexEngine(opts.PaceYandex),
 	}
+	if opts.Engines == nil {
+		return all
+	}
 	engines := make([]dorkEngine, 0, len(all))
 	for _, engine := range all {
-		if opts.Engines != nil {
-			allowed := false
-			for _, name := range opts.Engines {
-				if name == engine.name {
-					allowed = true
-					break
-				}
-			}
-			if !allowed {
-				continue
-			}
+		if slices.Contains(opts.Engines, engine.name) {
+			engines = append(engines, engine)
 		}
-		engines = append(engines, engine)
 	}
-	out := make([]sourceEntry, 0, len(engines))
-	for _, engine := range engines {
-		out = append(out, sourceEntry{
-			name:    engine.name,
-			timeout: time.Duration(opts.TimeoutSeconds) * time.Second,
-			run: func(ctx context.Context) ([]string, int, error) {
-				if engine.prepare != nil {
-					if err := engine.prepare(ctx, fetch); err != nil {
-						return nil, 0, fmt.Errorf("preparing %s: %w", engine.name, err)
-					}
-				}
-				return runDorkSource(ctx, fetch, engine, target, opts)
-			},
-		})
+	return engines
+}
+
+// dorkEngineEntries filters the registered engines against the config
+// list and wraps each into a sourceEntry carrying the shared fetch.
+// The seam keeps the entry wiring testable with a stub fetch.
+func dorkEngineEntries(fetch pageFetch, target string, opts DorkOptions) []sourceEntry {
+	out := make([]sourceEntry, 0, len(selectDorkEngines(opts)))
+	for _, engine := range selectDorkEngines(opts) {
+		out = append(out, dorkEntry(engine, fetch, target, opts))
 	}
 	return out
 }
