@@ -2,9 +2,13 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	_ "modernc.org/sqlite"
 )
 
 func openTestDB(t *testing.T) *DB {
@@ -694,23 +698,47 @@ func TestStoreDeleteAndList(t *testing.T) {
 }
 
 // TestListEndpointsEscapesLIKE pins the literal-match contract for the
-// endpoints query: a percent in the filter must not act as a wildcard.
+// endpoints query: both LIKE wildcards must match literally, so a
+// filter naming `_` matches only the underscore-bearing row and never
+// the letter-for-letter row a wildcard would also hit.
 func TestListEndpointsEscapesLIKE(t *testing.T) {
 	db := openTestDB(t)
 	ctx := context.Background()
-	if err := db.UpsertEndpoint(ctx, "/api/100%_ready", "https://example.com/b.js", true, 1); err != nil {
+	if err := db.UpsertEndpoint(ctx, "/api/v1_users", "https://example.com/b.js", true, 1); err != nil {
 		t.Fatalf("UpsertEndpoint: %v", err)
 	}
-	if err := db.UpsertEndpoint(ctx, "/api/v1/users", "https://example.com/b.js", true, 1); err != nil {
+	if err := db.UpsertEndpoint(ctx, "/api/v1Xusers", "https://example.com/b.js", true, 1); err != nil {
+		t.Fatalf("UpsertEndpoint: %v", err)
+	}
+	if err := db.UpsertEndpoint(ctx, "/api/v10/users", "https://example.com/b.js", true, 1); err != nil {
 		t.Fatalf("UpsertEndpoint: %v", err)
 	}
 
-	rows, err := db.ListEndpoints(ctx, "100%_ready", 10)
+	rows, err := db.ListEndpoints(ctx, "v1_users", 10)
 	if err != nil {
 		t.Fatalf("ListEndpoints: %v", err)
 	}
-	if len(rows) != 1 || rows[0].Endpoint != "/api/100%_ready" {
-		t.Fatalf("literal percent must match exactly, got %+v", rows)
+	// Unescaped, "v1_users" would match v1Xusers (underscore wildcard)
+	// and v10/users would leak through a percent wildcard anywhere.
+	if len(rows) != 1 || rows[0].Endpoint != "/api/v1_users" {
+		t.Fatalf("underscore must match literally, got %+v", rows)
+	}
+
+	rows, err = db.ListEndpoints(ctx, "10/users", 10)
+	if err != nil {
+		t.Fatalf("ListEndpoints: %v", err)
+	}
+	if len(rows) != 1 || rows[0].Endpoint != "/api/v10/users" {
+		t.Fatalf("slash-filter must match exactly one row, got %+v", rows)
+	}
+
+	// A bare wildcard filter matches nothing: % and _ are literals.
+	rows, err = db.ListEndpoints(ctx, "%", 10)
+	if err != nil {
+		t.Fatalf("ListEndpoints: %v", err)
+	}
+	if len(rows) != 0 {
+		t.Fatalf("bare percent must match nothing, got %+v", rows)
 	}
 }
 
@@ -740,6 +768,101 @@ func TestSchemaVersionDowngradeFails(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "newer") {
 		t.Fatalf("wrong error: %v", err)
+	}
+}
+
+// TestMigrationFromVersion1Shapes pins the v1-to-v2 upgrade path: a
+// database stamped version 1 with pre-stamp rows reopens cleanly, the
+// post-release columns exist with their declared types, and the
+// pre-upgrade rows carry stamp 0 so they never appear in the delta.
+func TestMigrationFromVersion1Shapes(t *testing.T) {
+	dir := t.TempDir()
+	// Shape a v1 database by hand: current tables minus the post-release
+	// columns, stamped version 1, carrying one subdomain row written
+	// before stamping existed.
+	dbPath := filepath.Join(dir, "example.com.db")
+	bootstrap, err := sql.Open("sqlite", "file:"+dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v1Schema := `
+CREATE TABLE schema_version (version INTEGER NOT NULL);
+INSERT INTO schema_version (version) VALUES (1);
+CREATE TABLE subdomains (
+	hostname TEXT PRIMARY KEY,
+	sources TEXT NOT NULL DEFAULT '',
+	gate_class TEXT NOT NULL DEFAULT '',
+	gate_signal TEXT NOT NULL DEFAULT '',
+	ips TEXT NOT NULL DEFAULT '',
+	dormant INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE pages (
+	hostname TEXT NOT NULL,
+	url TEXT PRIMARY KEY,
+	status_code INTEGER NOT NULL DEFAULT 0,
+	title TEXT NOT NULL DEFAULT '',
+	content_type TEXT NOT NULL DEFAULT '',
+	tech TEXT NOT NULL DEFAULT '',
+	body_hash TEXT NOT NULL DEFAULT '',
+	missing_security_headers TEXT NOT NULL DEFAULT '',
+	cookie_issues TEXT NOT NULL DEFAULT '',
+	private_range INTEGER NOT NULL DEFAULT 0,
+	error TEXT NOT NULL DEFAULT ''
+);
+INSERT INTO subdomains (hostname) VALUES ('legacy.example.com');
+INSERT INTO pages (hostname, url) VALUES ('legacy.example.com', 'https://legacy.example.com/');
+`
+	if _, err := bootstrap.Exec(v1Schema); err != nil {
+		t.Fatalf("shaping v1 database: %v", err)
+	}
+	if err := bootstrap.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := st.Open(context.Background(), "example.com")
+	if err != nil {
+		t.Fatalf("migrating v1 database: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	ctx := context.Background()
+
+	// The post-release columns exist with the embedded schema's
+	// declared types: INTEGER stamps and TEXT previous_classification.
+	var gotType string
+	if err := db.db.QueryRow(
+		`SELECT type FROM pragma_table_info('pulse_results') WHERE name = 'previous_classification'`,
+	).Scan(&gotType); err != nil {
+		t.Fatalf("previous_classification missing after migration: %v", err)
+	}
+	if gotType != "TEXT" {
+		t.Fatalf("previous_classification type %q, want TEXT", gotType)
+	}
+	if err := db.db.QueryRow(
+		`SELECT type FROM pragma_table_info('pages') WHERE name = 'first_run_id'`,
+	).Scan(&gotType); err != nil {
+		t.Fatalf("pages.first_run_id missing after migration: %v", err)
+	}
+	if gotType != "INTEGER" {
+		t.Fatalf("pages.first_run_id type %q, want INTEGER", gotType)
+	}
+
+	// The migrated rows never enter the delta: their stamps stayed 0.
+	runID, err := db.StartRun(ctx, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := db.ListDelta(ctx, runID, "", "", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		if row.Key == "legacy.example.com" || row.Key == "https://legacy.example.com/" {
+			t.Fatalf("pre-upgrade row leaked into delta: %+v", row)
+		}
 	}
 }
 

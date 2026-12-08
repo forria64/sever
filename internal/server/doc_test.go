@@ -56,11 +56,13 @@ func TestDocResourceCarriesDoctrine(t *testing.T) {
 			t.Fatalf("doc missing %q", want)
 		}
 	}
-	// The stage list and delta kinds are contract content: a stage
-	// renamed or a kind removed breaks clients that filter on them.
+	// The stage list, delta kinds, and refusal vocabulary are contract
+	// content: a stage renamed, a kind removed, or a reason value
+	// dropped breaks clients that branch on them.
 	for _, want := range []string{
 		"`pulse`, `takeover`", "pulse: urls and hosts", "pulse_new",
-		"pulse_changed",
+		"pulse_changed", "`status`", "`reason`", "`invalid_domain`",
+		"`no_runs`",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("doc missing %q", want)

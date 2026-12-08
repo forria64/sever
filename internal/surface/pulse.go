@@ -53,6 +53,10 @@ type PulseResult struct {
 	StatusCode     int
 	Title          string
 	FinalURL       string
+	// ErrorText carries the fetch error behind ClassificationFailed,
+	// empty otherwise. Callers gate follow-up work (scheme fallback,
+	// dormancy marking) on the failure's shape without re-probing.
+	ErrorText string
 }
 
 // shuffle returns the URLs in randomized order: a pulse burst should
@@ -126,6 +130,8 @@ func (p *PulseChecker) check(ctx context.Context, rawURL string) PulseResult {
 		if keepsTitle {
 			out.Title = extractTitle(result.Body)
 		}
+	} else if result.Error != nil {
+		out.ErrorText = result.Error.Error()
 	}
 	return out
 }

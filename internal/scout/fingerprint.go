@@ -13,11 +13,12 @@ import (
 )
 
 // The dork fetcher needs a TLS ClientHello that matches the browser
-// identity its headers claim. DuckDuckGo's anomaly detector keys on
-// the fingerprint mismatch: a Firefox user agent over Go's stdlib
-// TLS handshake scored 0/13 in the SearXNG benchmarks while a matched
-// Firefox ClientHello scored 13/13 (searxng issue 6931). The Go
-// stdlib cannot imitate browser hellos; utls can.
+// identity its headers claim. Search engines key on the fingerprint
+// mismatch: a browser user agent over Go's stdlib TLS handshake
+// scored 0/13 in the SearXNG benchmarks while a matched browser
+// ClientHello scored 13/13 (searxng issue 6931). The Go stdlib cannot
+// imitate browser hellos; utls can. The dork fetchers claim Chrome
+// (browserUserAgent), so the hello is Chrome's.
 
 // fingerprintTransport drives the dork requests over a utls browser
 // ClientHello with the parrot's native ALPN (h2 + http/1.1), then
@@ -60,12 +61,15 @@ type fingerprintTransport struct {
 }
 
 // newFingerprintTransport builds a transport for the dork client.
+// The hello is Chrome's: the pairing with the dork fetchers' Chrome
+// browserUserAgent is the identity contract, set here so a UA change
+// has one place to re-pair.
 func newFingerprintTransport(shared *http.Transport) *fingerprintTransport {
 	return &fingerprintTransport{
 		h2:      &http2.Transport{},
 		inner:   shared,
 		h1:      &http.Transport{},
-		helloID: utls.HelloFirefox_Auto,
+		helloID: utls.HelloChrome_Auto,
 	}
 }
 
@@ -131,7 +135,7 @@ func hostPort(req *http.Request) string {
 	host := req.URL.Host
 	if _, _, err := net.SplitHostPort(host); err != nil {
 		if req.URL.Scheme == "https" {
-			host = net.JoinHostPort(host, "443")
+			host = net.JoinHostPort(host, defaultTLSPort)
 		}
 	}
 	return host
@@ -141,11 +145,21 @@ func hostPort(req *http.Request) string {
 // shared transport, and sever never sets them; the plain dialer is
 // the route.
 func dialContext(ctx context.Context, addr string) (net.Conn, error) {
-	dialer := &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}
+	dialer := &net.Dialer{
+		Timeout:   fingerprintDialTimeout,
+		KeepAlive: fingerprintKeepAlive,
+	}
 	return dialer.DialContext(ctx, "tcp", addr)
 }
 
-// tlsHandshake runs the utls handshake with the parroted Firefox
+// The fingerprint transport's dial constants.
+const (
+	fingerprintDialTimeout = 15 * time.Second
+	fingerprintKeepAlive   = 30 * time.Second
+	defaultTLSPort         = "443"
+)
+
+// tlsHandshake runs the utls handshake with the parroted Chrome
 // ClientHello and its native ALPN (h2 and http/1.1), so the negotiated
 // protocol matches the imitated browser exactly. RoundTrip branches
 // on the answer: h2 connections go through the x/net transport, the

@@ -91,7 +91,7 @@ CREATE TABLE IF NOT EXISTS docs (
 	PRIMARY KEY (hostname, url)
 );
 
-CREATE TABLE IF NOT EXISTS js_bundles (
+	CREATE TABLE IF NOT EXISTS js_bundles (
 	url                TEXT PRIMARY KEY,
 	bundle_host        TEXT NOT NULL,
 	status_code        INTEGER NOT NULL DEFAULT 0,
@@ -317,7 +317,9 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		`ALTER TABLE runs ADD COLUMN total INTEGER NOT NULL DEFAULT 0`); err != nil {
 		return err
 	}
-	for _, col := range []struct{ table, name string }{
+	// Post-release columns: integer stamp columns built from the
+	// table/name pairs, plus the one TEXT column with its own DDL.
+	intStampColumns := []struct{ table, name string }{
 		{"subdomains", "first_run_id"},
 		{"subdomains", "live_run_id"},
 		{"pages", "first_run_id"},
@@ -330,12 +332,44 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		{"takeover", "last_changed_run_id"},
 		{"pulse_results", "checked_run_id"},
 		{"pulse_results", "first_checked_run_id"},
-		{"pulse_results", "previous_classification"},
-	} {
-		alter := fmt.Sprintf(`ALTER TABLE %s ADD COLUMN %s INTEGER NOT NULL DEFAULT 0`,
+	}
+	for _, col := range intStampColumns {
+		alter := fmt.Sprintf(
+			`ALTER TABLE %s ADD COLUMN %s INTEGER NOT NULL DEFAULT 0`,
 			col.table, col.name)
 		if err := ensureColumn(ctx, db, col.table, col.name, alter); err != nil {
 			return err
+		}
+	}
+	if err := ensureColumn(ctx, db, "pulse_results", "previous_classification",
+		`ALTER TABLE pulse_results ADD COLUMN previous_classification TEXT NOT NULL DEFAULT ''`); err != nil {
+		return err
+	}
+
+	// Provenance-stamp indexes: they live here, not in the embedded
+	// schema, because a v1 database gains the stamp columns only
+	// through ensureColumn above - the index DDL would fail against
+	// the un-migrated table.
+	provenanceIndexes := []struct{ table, column string }{
+		{"pages", "first_run_id"},
+		{"pages", "last_changed_run_id"},
+		{"subdomains", "first_run_id"},
+		{"subdomains", "live_run_id"},
+		{"js_bundles", "first_run_id"},
+		{"js_bundles", "last_changed_run_id"},
+		{"js_endpoints", "first_run_id"},
+		{"js_secrets", "first_run_id"},
+		{"takeover", "first_run_id"},
+		{"takeover", "last_changed_run_id"},
+		{"pulse_results", "checked_run_id"},
+		{"pulse_results", "first_checked_run_id"},
+	}
+	for _, idx := range provenanceIndexes {
+		ddl := fmt.Sprintf(
+			`CREATE INDEX IF NOT EXISTS idx_%s_%s ON %s (%s) WHERE %s <> 0`,
+			idx.table, idx.column, idx.table, idx.column, idx.column)
+		if _, err := db.ExecContext(ctx, ddl); err != nil {
+			return fmt.Errorf("creating provenance index: %w", err)
 		}
 	}
 

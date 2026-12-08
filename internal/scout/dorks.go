@@ -130,16 +130,22 @@ func pageFetcher(httpClient *http.Client) pageFetch {
 }
 
 // dorkEngine holds one engine's pacing, per-page request construction,
-// engine-specific request headers, and an optional prepare hook that
-// runs once before the engine's walk (Mojeek's captcha solve). build
-// returns an empty rawURL when pagination must stop, with a note
-// explaining why if the stop is not a plain exhaustion.
+// engine-specific request headers, block classification, and an
+// optional prepare hook that runs once before the engine's walk
+// (Mojeek's captcha solve). build returns an empty rawURL when
+// pagination must stop, with a note explaining why if the stop is not
+// a plain exhaustion.
 type dorkEngine struct {
 	name    string
 	pace    float64
 	build   func(dork string, page int, prevBody []byte) (method, rawURL string, form url.Values, note string)
 	headers map[string]string
 	prepare func(ctx context.Context, fetch pageFetch) error
+	// blocksOn202 marks the POST-shaped engines whose anomaly page
+	// answers 202 instead of the GET engines' 403/429. The block
+	// policy lives here so a new engine port cannot inherit the wrong
+	// rule by name-matching.
+	blocksOn202 bool
 }
 
 // ddgEngine walks the DuckDuckGo html endpoint entirely by POST, in
@@ -151,8 +157,9 @@ type dorkEngine struct {
 // served page; without vqd the walk stops, because a vqd-less page-2
 // request is the conclusive bot signal DDG's blocker keys on and
 // every such request burns IP reputation. The TLS layer carries the
-// Firefox ClientHello (fingerprintTransport): a Firefox UA over the
-// Go-stdlib hello is the mismatch the detector scores hardest.
+// Chrome ClientHello (fingerprintTransport) paired with the Chrome
+// browserUserAgent: the hello and the UA are one identity, and a
+// mixed pairing is the mismatch the detector scores hardest.
 func ddgEngine(pace float64) dorkEngine {
 	const endpoint = "https://html.duckduckgo.com/html/"
 	return dorkEngine{
@@ -163,6 +170,7 @@ func ddgEngine(pace float64) dorkEngine {
 			"Sec-Fetch-User": "?1",
 			"Sec-Fetch-Mode": "navigate",
 		},
+		blocksOn202: true,
 		build: func(dork string, page int, prevBody []byte) (string, string, url.Values, string) {
 			form := url.Values{"q": {dork}, "b": {""}, "kl": {"us-en"}}
 			if page > 1 {
@@ -473,12 +481,11 @@ func dorkFetchers(httpClient *http.Client, target string, opts DorkOptions) []so
 	}
 	out := make([]sourceEntry, 0, len(selectDorkEngines(opts)))
 	for _, engine := range selectDorkEngines(opts) {
-		// dorkClient carries the parroted Firefox TLS fingerprint: the
-		// browser user agent over a Go-stdlib ClientHello is exactly the
-		// mismatch DuckDuckGo's anomaly detector keys on (searxng issue
-		// 6931), so the dork exchanges open TLS with a Firefox hello. Each
-		// engine gets its own client: the fingerprint transport lends its
-		// negotiated connection per request, and engines fan out
+		// dorkClient carries the parroted Chrome TLS fingerprint: the
+		// browser user agent and the ClientHello are one identity (searxng
+		// issue 6931), so the dork exchanges open TLS with a Chrome
+		// hello. Each engine gets its own client: the fingerprint transport
+		// lends its negotiated connection per request, and engines fan out
 		// concurrently, so a shared client would cross-wire connections
 		// between engines. The dedicated cookie jar keeps session state
 		// (Mojeek's chllg token, DDG's vqd flow) per engine.
@@ -493,13 +500,13 @@ func dorkFetchers(httpClient *http.Client, target string, opts DorkOptions) []so
 }
 
 // dorkClient builds one engine's fingerprinted HTTP client from the
-// shared enum client. The cookie jar construction never fails in
-// practice (the default public list is empty), but a failure is not
-// survivable for engines that need cookies: the boolean reports
-// whether an engine could run at all.
+// shared enum client. The cookie jar construction cannot fail with
+// the default (empty) public-suffix list; the error is collapsed to
+// the package convention of an unusable client, reported by the
+// boolean so the engine is dropped rather than run cookieless.
 func dorkClient(httpClient *http.Client) (*http.Client, bool) {
-	jar, err := cookiejar.New(nil)
-	if err != nil {
+	jar, jarErr := cookiejar.New(nil)
+	if jarErr != nil {
 		return nil, false
 	}
 	client := &http.Client{Jar: jar}
@@ -591,7 +598,9 @@ func runDorkSource(
 			break
 		}
 		rendered := strings.ReplaceAll(dork, dorkDomainToken, target)
-		got, _, spent, dorkNotes := walkDork(ctx, fetch, bucket, engine, rendered, target, opts, opts.MaxRequests-requests)
+		budget := opts.MaxRequests - requests
+		got, _, spent, dorkNotes := walkDork(
+			ctx, fetch, bucket, engine, rendered, target, opts, budget, dorkRetryBackoff)
 		requests += spent
 		for hostname := range got {
 			all[hostname] = struct{}{}
@@ -612,10 +621,12 @@ func runDorkSource(
 // harvested hostnames, the pages fetched, the requests spent, and any
 // stop notes. A page yielding no target-anchored hostnames ends the
 // walk; a block gets one backoff-and-retry before the walk gives up
-// with partial results.
+// with partial results. budget is the hard request ceiling this walk
+// may spend; the retry counts against it.
 func walkDork(
 	ctx context.Context, fetch pageFetch, bucket *pacer, engine dorkEngine,
 	dork, target string, opts DorkOptions, budget int,
+	retryBackoff time.Duration,
 ) (map[string]struct{}, int, int, []string) {
 	hostnames := map[string]struct{}{}
 	var notes []string
@@ -641,8 +652,13 @@ func walkDork(
 			notes = append(notes, err.Error())
 			break
 		}
-		if blocked, _ := blockReason(engine.name, status, body); blocked {
-			if err := waitOut(ctx, dorkRetryBackoff); err != nil {
+		if blocked, _ := blockReason(engine, status, body); blocked {
+			if spent+1 >= budget {
+				// The retry costs a request too; a ceiling hit ends the
+				// walk before the retry, keeping the pages harvested.
+				break
+			}
+			if err := waitOut(ctx, retryBackoff); err != nil {
 				return hostnames, pages, spent, notes
 			}
 			status, body, err = pacedFetch(ctx, fetch, bucket, engine, method, rawURL, form)
@@ -654,7 +670,7 @@ func walkDork(
 				notes = append(notes, err.Error())
 				break
 			}
-			if blocked, reason := blockReason(engine.name, status, body); blocked {
+			if blocked, reason := blockReason(engine, status, body); blocked {
 				notes = append(notes, fmt.Sprintf(
 					"blocked by %s after retry (%s), %d pages kept", engine.name, reason, pages))
 				break
@@ -694,14 +710,14 @@ func waitOut(ctx context.Context, d time.Duration) error {
 }
 
 // blockReason reports whether a response is an engine block and names
-// the signal. DDG serves an anomaly challenge page with a 202; the
-// GET-based engines answer 403/429 when rate-limited; any engine may
-// serve a captcha under 200.
-func blockReason(engineName string, status int, body []byte) (bool, string) {
+// the signal. The engine's own policy decides the status mapping: the
+// POST-shaped anomaly engines answer 202, the GET engines answer
+// 403/429 when rate-limited; any engine may serve a captcha under 200.
+func blockReason(engine dorkEngine, status int, body []byte) (bool, string) {
 	switch {
-	case engineName == "duckduckgo" && status == http.StatusAccepted:
+	case engine.blocksOn202 && status == http.StatusAccepted:
 		return true, "anomaly page"
-	case engineName != "duckduckgo" &&
+	case !engine.blocksOn202 &&
 		(status == http.StatusForbidden || status == http.StatusTooManyRequests):
 		return true, fmt.Sprintf("http %d", status)
 	case status == http.StatusOK && captchaPattern.Match(body):

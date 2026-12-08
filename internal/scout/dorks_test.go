@@ -109,7 +109,7 @@ func TestWalkDorkBingPaginatesByOffset(t *testing.T) {
 	engine := bingEngine(4)
 	opts := defaultDorkOptions()
 	hostnames, pages, spent, notes := walkDork(context.Background(), stub.fetch, newPacer(0.001),
-		engine, "site:example.com", "example.com", opts, opts.MaxRequests)
+		engine, "site:example.com", "example.com", opts, opts.MaxRequests, dorkRetryBackoff)
 	if len(hostnames) != 2 {
 		t.Fatalf("expected 2 hostnames, got %v", collectHostnames(hostnames))
 	}
@@ -139,7 +139,7 @@ func TestWalkDorkDDGPostsFormTokens(t *testing.T) {
 	engine := ddgEngine(4)
 	opts := defaultDorkOptions()
 	hostnames, pages, _, notes := walkDork(context.Background(), stub.fetch, newPacer(0.001),
-		engine, "site:example.com", "example.com", opts, opts.MaxRequests)
+		engine, "site:example.com", "example.com", opts, opts.MaxRequests, dorkRetryBackoff)
 	if len(hostnames) != 1 || pages != 2 {
 		t.Fatalf("hostnames=%v pages=%d, want docs.example.com across 2 pages",
 			collectHostnames(hostnames), pages)
@@ -170,7 +170,7 @@ func TestWalkDorkDDGStopsWithoutTokens(t *testing.T) {
 	opts := defaultDorkOptions()
 	opts.MaxPages = 3
 	hostnames, pages, spent, notes := walkDork(context.Background(), stub.fetch, newPacer(0.001),
-		engine, "site:example.com", "example.com", opts, opts.MaxRequests)
+		engine, "site:example.com", "example.com", opts, opts.MaxRequests, dorkRetryBackoff)
 	if len(hostnames) != 1 || pages != 1 || spent != 1 {
 		t.Fatalf("hostnames=%v pages=%d spent=%d, want the walk to stop after the tokenless page 1",
 			collectHostnames(hostnames), pages, spent)
@@ -190,7 +190,7 @@ func TestWalkDorkDDGPostsEngineHeaders(t *testing.T) {
 	opts := defaultDorkOptions()
 	opts.MaxPages = 1
 	_, _, _, notes := walkDork(context.Background(), stub.fetch, newPacer(0.001),
-		engine, "site:example.com", "example.com", opts, opts.MaxRequests)
+		engine, "site:example.com", "example.com", opts, opts.MaxRequests, dorkRetryBackoff)
 	if len(notes) != 0 {
 		t.Fatalf("unexpected notes: %v", notes)
 	}
@@ -218,7 +218,7 @@ func TestWalkDorkRetriesBlockedPageOnce(t *testing.T) {
 	opts := defaultDorkOptions()
 	opts.MaxPages = 1
 	hostnames, pages, spent, notes := walkDork(context.Background(), stub.fetch, newPacer(0.001),
-		engine, "site:example.com", "example.com", opts, opts.MaxRequests)
+		engine, "site:example.com", "example.com", opts, opts.MaxRequests, dorkRetryBackoff)
 	if len(hostnames) != 1 || pages != 1 || spent != 2 {
 		t.Fatalf("hostnames=%v pages=%d spent=%d, want retry to succeed once",
 			collectHostnames(hostnames), pages, spent)
@@ -240,7 +240,7 @@ func TestWalkDorkStopsAfterSecondBlock(t *testing.T) {
 	opts := defaultDorkOptions()
 	opts.MaxPages = 2
 	_, pages, spent, notes := walkDork(context.Background(), stub.fetch, newPacer(0.001),
-		engine, "site:example.com", "example.com", opts, opts.MaxRequests)
+		engine, "site:example.com", "example.com", opts, opts.MaxRequests+1, dorkRetryBackoff)
 	if pages != 0 || spent != 2 {
 		t.Fatalf("pages=%d spent=%d, want two requests and nothing kept", pages, spent)
 	}
@@ -262,7 +262,7 @@ func TestWalkDorkCaptchaUnder200IsABlock(t *testing.T) {
 	opts := defaultDorkOptions()
 	opts.MaxPages = 1
 	_, _, _, notes := walkDork(context.Background(), stub.fetch, newPacer(0.001),
-		engine, "site:example.com", "example.com", opts, opts.MaxRequests)
+		engine, "site:example.com", "example.com", opts, opts.MaxRequests, dorkRetryBackoff)
 	if len(notes) != 1 || !strings.Contains(notes[0], "captcha page") {
 		t.Fatalf("expected the captcha-page block note, got %v", notes)
 	}
@@ -279,7 +279,7 @@ func TestWalkDorkTransportErrorKeepsPartialResults(t *testing.T) {
 	opts := defaultDorkOptions()
 	opts.MaxPages = 3
 	hostnames, pages, _, notes := walkDork(context.Background(), stub.fetch, newPacer(0.001),
-		engine, "site:example.com", "example.com", opts, opts.MaxRequests)
+		engine, "site:example.com", "example.com", opts, opts.MaxRequests, dorkRetryBackoff)
 	if len(hostnames) != 1 || pages != 1 {
 		t.Fatalf("partial harvest lost: hostnames=%v pages=%d", collectHostnames(hostnames), pages)
 	}
@@ -394,7 +394,7 @@ func TestWalkDorkMojeekPaginatesByOffset(t *testing.T) {
 	engine := mojeekEngine(0.001)
 	opts := defaultDorkOptions()
 	hostnames, pages, spent, notes := walkDork(context.Background(), stub.fetch, newPacer(0.001),
-		engine, "site:example.com", "example.com", opts, opts.MaxRequests)
+		engine, "site:example.com", "example.com", opts, opts.MaxRequests, dorkRetryBackoff)
 	if len(hostnames) != 1 || pages != 2 || spent != 2 {
 		t.Fatalf("hostnames=%v pages=%d spent=%d", collectHostnames(hostnames), pages, spent)
 	}
@@ -646,7 +646,7 @@ func TestWalkDorkYandexPinsSearchIDAcrossPages(t *testing.T) {
 	engine := yandexEngine(0.001)
 	opts := defaultDorkOptions()
 	hostnames, pages, spent, notes := walkDork(context.Background(), stub.fetch, newPacer(0.001),
-		engine, "site:example.com", "example.com", opts, opts.MaxRequests)
+		engine, "site:example.com", "example.com", opts, opts.MaxRequests, dorkRetryBackoff)
 	if len(hostnames) != 1 || pages != 2 || spent != 2 {
 		t.Fatalf("hostnames=%v pages=%d spent=%d", collectHostnames(hostnames), pages, spent)
 	}
@@ -685,25 +685,31 @@ func TestFormTokensReadsAnyAttributeOrder(t *testing.T) {
 func TestBlockReasonMatchesEngineSignals(t *testing.T) {
 	tests := []struct {
 		name    string
-		engine  string
+		engine  func() dorkEngine
 		status  int
 		body    string
 		blocked bool
 		reason  string
 	}{
-		{"ddg anomaly 202", "duckduckgo", http.StatusAccepted, "", true, "anomaly page"},
-		{"bing 403", "bing", http.StatusForbidden, "", true, "http 403"},
-		{"bing 429", "bing", http.StatusTooManyRequests, "", true, "http 429"},
-		{"ddg 403 is transport-shaped", "duckduckgo", http.StatusForbidden, "", false, ""},
-		{"captcha under 200", "bing", http.StatusOK, "solve the CAPTCHA", true, "captcha page"},
-		{"plain 200", "bing", http.StatusOK, "<html>results</html>", false, ""},
+		{"ddg anomaly 202", func() dorkEngine { return ddgEngine(0) }, http.StatusAccepted, "", true, "anomaly page"},
+		{"bing 403", func() dorkEngine { return bingEngine(0) }, http.StatusForbidden, "", true, "http 403"},
+		{"bing 429", func() dorkEngine { return bingEngine(0) }, http.StatusTooManyRequests, "", true, "http 429"},
+		{"ddg 403 transport-shaped", func() dorkEngine { return ddgEngine(0) }, http.StatusForbidden, "", false, ""},
+		{
+			"captcha under 200", func() dorkEngine { return bingEngine(0) },
+			http.StatusOK, "solve the CAPTCHA", true, "captcha page",
+		},
+		{
+			"plain 200", func() dorkEngine { return bingEngine(0) },
+			http.StatusOK, "<html>results</html>", false, "",
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			blocked, reason := blockReason(test.engine, test.status, []byte(test.body))
+			blocked, reason := blockReason(test.engine(), test.status, []byte(test.body))
 			if blocked != test.blocked || (blocked && reason != test.reason) {
-				t.Fatalf("blockReason(%s, %d) = %v, %q; want %v, %q",
-					test.engine, test.status, blocked, reason, test.blocked, test.reason)
+				t.Fatalf("blockReason(%q, %d) = %v, %q; want %v, %q",
+					test.name, test.status, blocked, reason, test.blocked, test.reason)
 			}
 		})
 	}

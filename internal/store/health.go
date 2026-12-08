@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"fmt"
 )
 
 // Source health statuses.
@@ -88,7 +87,7 @@ func (d *DB) CountSourceHealth(ctx context.Context, runID int64) (int, error) {
 	err := d.db.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM source_health WHERE run_id = ?`, runID).Scan(&count)
 	if err != nil {
-		return 0, fmt.Errorf("count source health: %w", err)
+		return 0, wrap("count source health", err)
 	}
 	return count, nil
 }

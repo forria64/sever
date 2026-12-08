@@ -52,9 +52,11 @@ type StageRunner struct {
 	Deps StageDeps
 }
 
-// Run drives one run: stage 1 (passive scout + IP attribution, then the
-// gate), stage 2 (lanes A/B/C via errgroup), stage 3 (takeover
-// confirmation and the CVE pass). Per-host fail-soft throughout; cancel
+// Run drives one run: scout (passive enum, archives, DNS, mail, RDAP,
+// then IP attribution, then the gate), catchall (the wildcard baselines),
+// surface (the per-IP crawl dispatch plus optional lane C), pulse (the
+// liveness probes), takeover (the candidate confirmations), and cve
+// (the paced inventory pass). Per-host fail-soft throughout; cancel
 // means stop-and-keep.
 func (r *StageRunner) Run(ctx context.Context, db *store.DB, domain Domain, runID int64, progress Progress) error {
 	deps := r.Deps
@@ -738,8 +740,8 @@ func (r *StageRunner) stageGate(
 // stageCatchall computes per-zone content baselines and demotes
 // hall-of-mirror hosts to the catchall class, keeping one
 // representative per zone fully crawlable so the wildcard app enters
-// the normal inventory. Fail-soft: an error leaves the decisions
-// untouched and the run continues.
+// the normal inventory. Fail-soft: an error aborts the stage and the
+// run continues; already-demoted hosts keep their store rows.
 //
 // Takeover invariant: this stage only rewrites gate_class and
 // gate_signal on subdomain rows. stageTakeover builds its candidates
@@ -770,6 +772,7 @@ func (r *StageRunner) stageCatchall(
 		Workers:  cfg.MaxWorkers,
 		Rate:     cfg.MaxRequestsPerSecond,
 		Burst:    cfg.Burst,
+		Logger:   deps.Logger,
 	}
 
 	// Alive means resolved: the zone and match pools only carry hosts
@@ -933,13 +936,14 @@ func hostsUnderZone(zone string, hosts []string) []string {
 	return under
 }
 
-// stageSurface drives lanes A and B: the gate-filtered crawl with
-// bundle mining, and the pulse over archived URLs.
+// stageSurface crawls every crawlable host through the per-IP
+// dispatch coordinator, re-crawls failed hosts once (the second
+// pass), and scans optional lane C. The pulse over archived URLs runs
+// in its own stage afterwards.
 func (r *StageRunner) stageSurface(
 	ctx context.Context, db *store.DB, domain Domain, runID int64,
 	progress Progress, decisions []gate.Decision,
 ) (crawlFailed map[string]bool, err error) {
-	_ = runID
 	deps := r.Deps
 	target := string(domain)
 	apex, err := surface.ApexDomain(target)
@@ -996,7 +1000,6 @@ func (r *StageRunner) stageSurface(
 	}
 	groups := groupHostsByIP(crawlHosts, ipsByHost)
 	miner.hostsTotal = int64(len(crawlHosts))
-	crawlFailed = map[string]bool{}
 	progress.SetStage(ctx, "surface", 0, int(miner.hostsTotal))
 
 	// Per-IP dispatch: shared-hosting destinations crawl serially within
@@ -1012,49 +1015,33 @@ func (r *StageRunner) stageSurface(
 			MaxConcurrentPerIP: deps.Config.Surface.MaxConcurrentPerIP,
 		},
 		Ledger: ledger,
-		OnHostDone: func(ip, host string, crawlErr error, failed bool) {
-			if crawlErr != nil && ctx.Err() == nil {
-				progress.Logf(ctx, "surface", "warn", host, "crawl failed", "%v", crawlErr)
-			}
-			done := miner.hostsDone.Add(1)
-			progress.SetStage(ctx, "surface", int(done), int(miner.hostsTotal))
-			if done%25 == 0 || done == miner.hostsTotal {
-				progress.Logf(ctx, "surface", "info", host, "crawl progress",
-					"%d/%d hosts, %d pages", done, miner.hostsTotal, miner.pagesDone.Load())
-			}
-		},
 	}
+	coordinator.OnHostDone = crawlHostDoneLogger(ctx, progress, miner, &miner.hostsTotal, "")
+
 	crawler.OnFetchError = func(host, errorText string) {
 		ip, ok := firstIP(ipsByHost[strings.ToLower(host)])
 		if !ok || !surface.TimeoutShapedText(errorText) {
 			return
 		}
-		ledger.RecordTimeout(ip)
+		coordinator.RecordFetchTimeout(ip)
 	}
 
-	writeCrawlHealth(ctx, db, runID, progress, target,
-		crawlFirst(ctx, coordinator, groups, crawler))
+	firstResult := crawlFirst(ctx, coordinator, groups, crawler)
 
 	// The all-error check runs only on a completed crawl: a context
 	// cancel leaves partial page data, and an all-error verdict against
-	// a truncated crawl would be wrong.
-	if ctx.Err() == nil {
-		for _, host := range crawlHosts {
-			errored, total, err := db.HostPageErrorState(ctx, host)
-			if err != nil {
-				return crawlFailed, err
-			}
-			if total > 0 && errored == total {
-				crawlFailed[host] = true
-			}
-		}
-	}
+	// a truncated crawl would be wrong. The dispatch failure set joins
+	// the page-state evidence so a host the crawl function errored on
+	// is a retry candidate even when its page rows say otherwise.
+	crawlFailed = collectCrawlFailed(ctx, db, crawlHosts, firstResult.Failed)
 
 	// Second pass: crawl-failed hosts get one re-crawl through the same
-	// coordinator (ledger persists, so a still-parked IP fails fast) so
-	// a transient provider clamp recovers within the run. The recompute
-	// afterwards leaves crawlFailed carrying the final state the pulse
-	// stage's resurrection queue reads.
+	// coordinator (ledger persists, so a still-parked IP fails fast)
+	// so a transient provider clamp recovers within the run. The
+	// recompute afterwards leaves crawlFailed carrying the final state
+	// the pulse stage's resurrection queue reads.
+	var retryResult surface.DispatchResult
+	hasRetry := false
 	if ctx.Err() == nil && deps.Config.Surface.CrawlRetryPass && len(crawlFailed) > 0 {
 		retryHosts := make([]string, 0, len(crawlFailed))
 		for host := range crawlFailed {
@@ -1062,30 +1049,23 @@ func (r *StageRunner) stageSurface(
 		}
 		progress.Logf(ctx, "surface", "info", target, "second pass",
 			"%d crawl-failed hosts re-crawl", len(retryHosts))
+		// The retry pass must not re-count the stage counter: the pair
+		// already reads the first pass's totals, and hostsDone would
+		// climb past hostsTotal.
+		coordinator.OnHostDone = crawlHostDoneLogger(ctx, progress, miner, nil, "retry")
 		retryGroups := groupHostsByIP(retryHosts, ipsByHost)
-		result := crawlFirst(ctx, coordinator, retryGroups, crawler)
+		retryResult = crawlFirst(ctx, coordinator, retryGroups, crawler)
+		hasRetry = true
 		for host := range crawlFailed {
-			if !result.Failed[host] {
+			if !retryResult.Failed[host] {
 				delete(crawlFailed, host)
-				for _, stat := range result.GroupStats {
-					stat.HostsRecovered++
-				}
 			}
 		}
-		// The recompute mirrors the first pass: an all-error page state
-		// stays failed even when the crawl function returned nil.
-		for host := range crawlFailed {
-			errored, total, err := db.HostPageErrorState(ctx, host)
-			if err != nil {
-				return crawlFailed, err
-			}
-			if total == 0 || errored == total {
-				crawlFailed[host] = true
-			}
-		}
+		crawlFailed = collectCrawlFailed(ctx, db, retryHosts, crawlFailed)
 	}
 
-	// Lane C: nmap on classified customer-owned IPs.
+	writeCrawlHealth(ctx, db, runID, progress, target,
+		mergeCrawlStats(firstResult, retryResult, hasRetry, groups, crawlFailed))
 	ipRecords, err := db.ListIPRecords(ctx, "", deps.Config.IP.MaxUniqueIPs)
 	if err != nil {
 		return crawlFailed, err
@@ -1290,7 +1270,6 @@ func (m *recordingMiner) TechVersion(_ context.Context, record store.TechVersion
 	_ = m.db.UpsertTechVersion(m.ctx, record)
 }
 
-// stageTakeover confirms candidates from the scout CNAME stage.
 // pulseTarget is one entry of the combined pulse queue: the URL to
 // check plus whether it is a host probe (its URL is the synthesized
 // https://host/ or the http fallback). Host provenance drives the two
@@ -1324,15 +1303,15 @@ func pulseEligibleHost(class gate.Class, crawlFailed bool) bool {
 // input order is stable (decision and set order), truncation is named
 // in the run log so the operator sees what was skipped.
 func capPulseHosts(
-	ctx context.Context, progress Progress, queue, stage string, hosts []string, cap int,
+	ctx context.Context, progress Progress, queue, stage string, hosts []string, hostCap int,
 ) []string {
-	if cap <= 0 || len(hosts) <= cap {
+	if hostCap <= 0 || len(hosts) <= hostCap {
 		return hosts
 	}
 	progress.Logf(ctx, stage, "warn", queue,
 		"pulse host cap", "%d of %d %s hosts dropped by the cap",
-		len(hosts)-cap, len(hosts), queue)
-	return hosts[:cap]
+		len(hosts)-hostCap, len(hosts), queue)
+	return hosts[:hostCap]
 }
 
 // pulseQueues builds the combined pulse queue: archive URLs scoped
@@ -1456,6 +1435,24 @@ func (r *StageRunner) stagePulse(
 			deps.Config.Surface.PulseJitter),
 		Workers: deps.Config.Surface.PulseMaxWorkers,
 		Logger:  deps.Logger,
+		// Incremental persistence: every completed check is upserted as
+		// it lands, so a cancel keeps the probe work already paid for
+		// and a resume re-probes only the missing rows. The write uses a
+		// cancel-detached context - the caller's ctx governs whether new
+		// probes start, not whether finished evidence is recorded.
+		OnResult: func(result surface.PulseResult) {
+			if result.URL == "" || result.Classification == "" {
+				return
+			}
+			writeCtx := context.WithoutCancel(ctx)
+			if err := db.UpsertPulseResult(writeCtx, store.PulseResult{
+				URL: result.URL, Classification: result.Classification,
+				StatusCode: result.StatusCode, Title: result.Title, FinalURL: result.FinalURL,
+			}, timeNow(), runID); err != nil {
+				progress.Logf(ctx, "pulse", "warn", target,
+					"pulse write failed", "%s: %v", result.URL, err)
+			}
+		},
 	}
 	pulseResults, err := checker.Run(ctx, pulseTargetURLs(targets))
 	if err != nil && ctx.Err() == nil {
@@ -1475,36 +1472,35 @@ func (r *StageRunner) stagePulse(
 		if pulseTarget.hostQueue && ok {
 			result = pulseHostWithFallback(ctx, deps, progress, pulseTarget, result)
 			resultsByUrl[pulseTarget.url] = result
-		}
-		if !ok || result.Classification == "" {
-			continue
-		}
-		if err := db.UpsertPulseResult(ctx, store.PulseResult{
-			URL: result.URL, Classification: result.Classification,
-			StatusCode: result.StatusCode, Title: result.Title, FinalURL: result.FinalURL,
-		}, timeNow(), runID); err != nil {
-			return err
-		}
-		if pulseTarget.hostQueue && result.Classification == surface.ClassificationFailed &&
-			!pulseTarget.unknown && pulseTarget.host != "" {
-			// The fallback attempt classified failed over http too: an
-			// absent host fails both schemes with the same transport
-			// shape, and the crawl already recorded NXDOMAIN for it
-			// (the set only carries non-dormant hosts, but the pulse
-			// can observe absence the crawl did not). The dormant rule
-			// applies when the failure is typed DNS absence; the
-			// fallback result's error text rides on the checker's
-			// classification, so the shape check needs the fetch
-			// error. One direct probe re-uses the same client and
-			// limiter contract: cheaper and clearer than widening
-			// surface.PulseResult with an error field.
-			probe, err := deps.Fetch.GetNoFollow(ctx, "http://"+pulseTarget.host+"/")
-			if err == nil && probe.Error != nil &&
-				isNXDomainErrorText(probe.Error.Error()) {
-				if err := db.MarkSubdomainDormant(ctx, pulseTarget.host); err != nil {
-					return err
+			if result.Classification != "" && result.URL != "" {
+				// The fallback's outcome supersedes the first attempt's
+				// stored row.
+				writeCtx := context.WithoutCancel(ctx)
+				if err := db.UpsertPulseResult(writeCtx, store.PulseResult{
+					URL: result.URL, Classification: result.Classification,
+					StatusCode: result.StatusCode, Title: result.Title, FinalURL: result.FinalURL,
+				}, timeNow(), runID); err != nil {
+					progress.Logf(ctx, "pulse", "warn", target,
+						"pulse write failed", "%s: %v", result.URL, err)
 				}
 			}
+		}
+		// Dormancy evidence: a host-queue failure that is typed DNS
+		// absence on both schemes marks the subdomain dormant, agreeing
+		// with the crawl's own rule. Unknown-class hosts are exempt:
+		// their class already tells the story. The gate runs on the
+		// recorded error text - no extra probe, no extra request.
+		if pulseTarget.hostQueue && result.Classification == surface.ClassificationFailed &&
+			!pulseTarget.unknown && pulseTarget.host != "" &&
+			isNXDomainErrorText(result.ErrorText) {
+			if err := db.MarkSubdomainDormant(ctx, pulseTarget.host); err != nil {
+				return err
+			}
+		}
+		if ctx.Err() != nil {
+			// Stop and keep: the run is canceling, everything written so
+			// far survives.
+			return nil
 		}
 		done++
 		progress.SetStage(ctx, "pulse", done, len(targets))
@@ -1517,14 +1513,17 @@ func (r *StageRunner) stagePulse(
 }
 
 // pulseHostWithFallback retries a failed host probe once over http:
-// an https-only failure shape (DNS absence, refused port, TLS-against-
-// plaintext) is a scheme problem, not an answered server. The
-// fallback's classification replaces the failed attempt's.
+// an https-only failure shape (TLS-against-plaintext, refused port)
+// is a scheme problem, not an answered server. The gate is the first
+// attempt's error text - a tarpitting IP or any timeout-shaped
+// failure never earns the second request. The fallback's
+// classification replaces the failed attempt's.
 func pulseHostWithFallback(
 	ctx context.Context, deps StageDeps, progress Progress,
 	pulseTarget pulseTarget, first surface.PulseResult,
 ) surface.PulseResult {
-	if first.Classification != surface.ClassificationFailed {
+	if first.Classification != surface.ClassificationFailed ||
+		!isSchemeFallbackErrorText(first.ErrorText) {
 		return first
 	}
 	fallbackURL := "http://" + pulseTarget.host + "/"
@@ -1553,7 +1552,7 @@ func pulseTargetURLs(targets []pulseTarget) []string {
 	return urls
 }
 
-// Method (*StageRunner).stageTakeover (line 1236)
+// stageTakeover confirms candidates from the scout CNAME stage.
 func (r *StageRunner) stageTakeover(
 	ctx context.Context, db *store.DB, domain Domain, runID int64, progress Progress,
 ) error {
@@ -1784,9 +1783,109 @@ func crawlFirst(
 	})
 }
 
-// writeCrawlHealth persists one row per crawled IP from the dispatch
-// aggregates. Fail-soft: a health-row write error is logged and never
-// fails the stage - the evidence is observability, not inventory.
+// crawlHostDoneLogger builds the OnHostDone callback for one dispatch
+// pass. The counting variant increments the stage counter and logs
+// progress lines; the retry variant (countLabel "retry", counter nil)
+// only logs failures, so a second pass never pushes the done/total
+// pair past the first pass's totals. countLabel distinguishes a
+// retry-pass log line from a first-pass one.
+func crawlHostDoneLogger(
+	ctx context.Context, progress Progress, miner *recordingMiner,
+	hostsTotal *int64, countLabel string,
+) func(ip, host string, crawlErr error, failed bool) {
+	return func(ip, host string, crawlErr error, failed bool) {
+		if crawlErr != nil && ctx.Err() == nil {
+			if countLabel != "" {
+				progress.Logf(ctx, "surface", "warn", host, countLabel+" crawl failed", "%v", crawlErr)
+			} else {
+				progress.Logf(ctx, "surface", "warn", host, "crawl failed", "%v", crawlErr)
+			}
+		}
+		if hostsTotal == nil {
+			return
+		}
+		done := miner.hostsDone.Add(1)
+		progress.SetStage(ctx, "surface", int(done), int(*hostsTotal))
+		if done%25 == 0 || done == *hostsTotal {
+			progress.Logf(ctx, "surface", "info", host, "crawl progress",
+				"%d/%d hosts, %d pages", done, *hostsTotal, miner.pagesDone.Load())
+		}
+	}
+}
+
+// collectCrawlFailed merges the dispatch failure set with the page
+// evidence: a host whose page rows are all errors (or absent) joins
+// the retry candidates, and an already-failed host stays failed when
+// its page state agrees. The context check guards the page reads on
+// a cancelled crawl: partial page data is never a verdict.
+func collectCrawlFailed(
+	ctx context.Context, db *store.DB, hosts []string, failed map[string]bool,
+) map[string]bool {
+	merged := make(map[string]bool, len(failed))
+	for host := range failed {
+		merged[strings.ToLower(host)] = true
+	}
+	if ctx.Err() != nil {
+		return merged
+	}
+	for _, host := range hosts {
+		lower := strings.ToLower(host)
+		errored, total, err := db.HostPageErrorState(ctx, host)
+		if err != nil {
+			continue
+		}
+		if total == 0 || errored == total {
+			merged[lower] = true
+		}
+	}
+	return merged
+}
+
+// mergeCrawlStats folds the first and second dispatch passes into the
+// final per-IP health aggregates: totals stay the first pass's, the
+// final failure count comes from the settled crawlFailed set, hosts
+// recovered are the second pass's correctly attributed successes, and
+// the ledger evidence sums across both passes. hasRetry false yields
+// the first pass unchanged.
+func mergeCrawlStats(
+	first, retry surface.DispatchResult, hasRetry bool,
+	groups map[string][]string, finalFailed map[string]bool,
+) surface.DispatchResult {
+	merged := surface.DispatchResult{GroupStats: map[string]*surface.GroupStat{}}
+	for ip, stat := range first.GroupStats {
+		copyStat := *stat
+		copyStat.HostsRecovered = 0
+		merged.GroupStats[ip] = &copyStat
+	}
+	if hasRetry {
+		for ip, stat := range retry.GroupStats {
+			target, ok := merged.GroupStats[ip]
+			if !ok {
+				target = &surface.GroupStat{HostsTotal: stat.HostsTotal}
+				merged.GroupStats[ip] = target
+			}
+			target.HostsRecovered += stat.HostsRecovered
+			target.FetchTimeouts += stat.FetchTimeouts
+			target.ParkEvents += stat.ParkEvents
+			target.CooldownRetries += stat.CooldownRetries
+		}
+	}
+	for ip, hosts := range groups {
+		target, ok := merged.GroupStats[ip]
+		if !ok {
+			continue
+		}
+		failedCount := 0
+		for _, host := range hosts {
+			if finalFailed[strings.ToLower(host)] {
+				failedCount++
+			}
+		}
+		target.HostsFailed = failedCount
+	}
+	return merged
+}
+
 // writeCrawlHealth persists one row per crawled IP from the dispatch
 // aggregates. Fail-soft: a health-row write error is logged and never
 // fails the stage - the evidence is observability, not inventory.
@@ -1868,5 +1967,3 @@ func apexFor(target string) string {
 	}
 	return apex
 }
-
-// isPrivateString reports whether the string parses to a private IP.

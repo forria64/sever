@@ -35,6 +35,52 @@ type Coordinator struct {
 	// whether the crawl produced no successful page data (allFetches,
 	// set by the caller from its miner stats).
 	OnHostDone func(ip, host string, crawlErr error, failed bool)
+
+	// mu guards stats across DispatchCrawl and the RecordFetchTimeout
+	// calls that arrive from the caller's OnFetchError hook while the
+	// crawl runs. Pre-dispatch events (a second pass against an
+	// already-parked IP) accumulate into pendingStats until the next
+	// DispatchCrawl folds them into the matching group's stat.
+	mu           sync.Mutex
+	stats        map[string]*GroupStat
+	pendingStats map[string]*GroupStat
+}
+
+// statFor returns the IP's live stat, creating one in the pending pool
+// when dispatch has not started (or already finished) for that IP.
+func (c *Coordinator) statFor(ip string) *GroupStat {
+	if stat, ok := c.stats[ip]; ok {
+		return stat
+	}
+	if c.pendingStats == nil {
+		c.pendingStats = map[string]*GroupStat{}
+	}
+	stat, ok := c.pendingStats[ip]
+	if !ok {
+		stat = &GroupStat{}
+		c.pendingStats[ip] = stat
+	}
+	return stat
+}
+
+// RecordFetchTimeout counts one timeout-shaped fetch failure against
+// an IP's group stat and parks the IP through the ledger when the
+// consecutive count crosses the threshold. The caller's OnFetchError
+// hook derives the IP; unattributable hosts (no resolved IP) are
+// counted nowhere, matching the dispatch groups that also cannot
+// carry them.
+func (c *Coordinator) RecordFetchTimeout(ip string) {
+	if c.Ledger == nil || ip == "" {
+		return
+	}
+	parked := c.Ledger.RecordTimeout(ip)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	stat := c.statFor(ip)
+	stat.FetchTimeouts++
+	if parked {
+		stat.ParkEvents++
+	}
 }
 
 // DispatchResult carries the per-host outcome map the surface stage
@@ -79,9 +125,27 @@ func (c *Coordinator) DispatchCrawl(
 	for ip, hosts := range groups {
 		result.GroupStats[ip] = &GroupStat{HostsTotal: len(hosts)}
 	}
+	c.mu.Lock()
+	c.stats = result.GroupStats
+	// Fold the pre-dispatch events into their groups' stats; the rest
+	// stay pending until a dispatch covers their IP.
+	for ip, pending := range c.pendingStats {
+		if stat, ok := c.stats[ip]; ok {
+			stat.FetchTimeouts += pending.FetchTimeouts
+			stat.ParkEvents += pending.ParkEvents
+			stat.CooldownRetries += pending.CooldownRetries
+			delete(c.pendingStats, ip)
+		}
+	}
+	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		c.stats = nil
+		c.mu.Unlock()
+	}()
 	var mu sync.Mutex
 
-	groupSem := make(chan struct{}, maxGroups(c.Limits.MaxGroups))
+	groupSem := make(chan struct{}, floorLimit(c.Limits.MaxGroups))
 	var wg sync.WaitGroup
 	for ip, hosts := range groups {
 		if ctx.Err() != nil {
@@ -92,8 +156,13 @@ func (c *Coordinator) DispatchCrawl(
 		go func(ip string, hosts []string) {
 			defer wg.Done()
 			defer func() { <-groupSem }()
-			hostSem := make(chan struct{}, maxGroups(c.Limits.MaxConcurrentPerIP))
+			hostSem := make(chan struct{}, floorLimit(c.Limits.MaxConcurrentPerIP))
 			var inner sync.WaitGroup
+			// Every host in the group spawns immediately and blocks on
+			// hostSem, so a wildcard-bloated group parks goroutines per
+			// lane. The gate caps wildcarded hosts at one representative
+			// per zone and crawlable classes come from real discovery,
+			// so the parked set stays bounded by the subdomain cap.
 			for _, host := range hosts {
 				if ctx.Err() != nil {
 					break
@@ -137,14 +206,18 @@ func (c *Coordinator) DispatchCrawl(
 	return result
 }
 
-// maxGroups floors a group or per-IP limit at one: a non-positive
+// floorLimit floors a group or per-IP limit at one: a non-positive
 // semaphore capacity would deadlock every acquire.
-func maxGroups(limit int) int {
+func floorLimit(limit int) int {
 	if limit < 1 {
 		return 1
 	}
 	return limit
 }
+
+// minParkWait floors the cooldown wait: a zero or negative remaining
+// delay must sleep briefly rather than tight-spin on the clock.
+const minParkWait = 10 * time.Millisecond
 
 // TimeoutShapedText classifies a crawl fetch error string as a
 // timeout signature: the server accepted the connection and never
@@ -232,8 +305,10 @@ func (l *ipLedger) waitAvailable(ctx context.Context, ip string) (bool, error) {
 		until := l.parkedUntil[ip]
 		l.mu.Unlock()
 		delay := until.Sub(now)
-		if delay <= 0 {
-			continue
+		if delay < minParkWait {
+			// Floor the wait: a zero or negative delay would tight-spin
+			// on the clock instead of sleeping.
+			delay = minParkWait
 		}
 		timer := time.NewTimer(delay)
 		select {

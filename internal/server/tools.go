@@ -64,7 +64,7 @@ func (s *Server) Register(mcpServer *mcp.Server) {
 			"the slice (summary, subdomains, urls, dns, ips, pages, " +
 			"docs, bundles, endpoints, secrets, maps, routes, deps, " +
 			"forms, fields, versions, pulse, takeover, ports, mail, " +
-			"mail_records, cves, source_health, catch_all, delta); query filters, " +
+			"mail_records, cves, source_health, catch_all, crawl_health, delta); query filters, " +
 			"limit caps the rows. delta reports what is new or changed in the " +
 			"latest run; kind narrows it to one kind.",
 	}, s.viewTarget)
@@ -87,7 +87,7 @@ func (s *Server) Register(mcpServer *mcp.Server) {
 		URI:  docResourceURI,
 		Name: "sever usage",
 		Description: Preamble + " The server's usage doctrine: the six " +
-			"tools, the six pipeline stages, the gate classes, the " +
+			"tools, the pipeline stages, the gate classes, the " +
 			"view_target sections, and the destructive-action discipline.",
 		MIMEType: "text/markdown",
 	}, s.readDoc)
@@ -304,53 +304,54 @@ func (s *Server) viewTarget(
 		rows, err := db.ListCVEs(ctx, limit)
 		return rowsOf(rows, err, string(domain))
 	case "source_health":
-		latest, err := db.LatestRun(ctx)
-		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return refusedResult(ReasonNoRuns, string(domain),
-					fmt.Sprintf("no runs for %s", domain)), nil, nil
-			}
-			return failedResult(err, string(domain)), nil, nil
+		runID, result := s.latestRunID(ctx, db, domain)
+		if result != nil {
+			return result, nil, nil
 		}
-		rows, err := db.ListSourceHealth(ctx, latest.ID, input.Query, limit)
+		rows, err := db.ListSourceHealth(ctx, runID, input.Query, limit)
 		return rowsOf(rows, err, string(domain))
 	case "crawl_health":
-		latest, err := db.LatestRun(ctx)
-		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return refusedResult(ReasonNoRuns, string(domain),
-					fmt.Sprintf("no runs for %s", domain)), nil, nil
-			}
-			return failedResult(err, string(domain)), nil, nil
+		runID, result := s.latestRunID(ctx, db, domain)
+		if result != nil {
+			return result, nil, nil
 		}
-		rows, err := db.ListCrawlHealth(ctx, latest.ID, input.Query, limit)
+		rows, err := db.ListCrawlHealth(ctx, runID, input.Query, limit)
 		return rowsOf(rows, err, string(domain))
 	case "catch_all":
-		latest, err := db.LatestRun(ctx)
-		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return refusedResult(ReasonNoRuns, string(domain),
-					fmt.Sprintf("no runs for %s", domain)), nil, nil
-			}
-			return failedResult(err, string(domain)), nil, nil
+		runID, result := s.latestRunID(ctx, db, domain)
+		if result != nil {
+			return result, nil, nil
 		}
-		rows, err := db.ListCatchAll(ctx, latest.ID, input.Query, limit)
+		rows, err := db.ListCatchAll(ctx, runID, input.Query, limit)
 		return rowsOf(rows, err, string(domain))
 	case "delta":
-		latest, err := db.LatestRun(ctx)
-		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return refusedResult(ReasonNoRuns, string(domain),
-					fmt.Sprintf("no runs for %s", domain)), nil, nil
-			}
-			return failedResult(err, string(domain)), nil, nil
+		runID, result := s.latestRunID(ctx, db, domain)
+		if result != nil {
+			return result, nil, nil
 		}
-		rows, err := db.ListDelta(ctx, latest.ID, input.Kind, input.Query, limit)
+		rows, err := db.ListDelta(ctx, runID, input.Kind, input.Query, limit)
 		return rowsOf(rows, err, string(domain))
 	default:
 		return refusedResult(ReasonUnknownSection, string(domain),
 			fmt.Sprintf("unknown section %q", input.Section)), nil, nil
 	}
+}
+
+// latestRunID resolves the target's latest run id, or a refusal result
+// when the target has no runs or the read fails. The latest-run
+// boilerplate the run-scoped view_target sections share.
+func (s *Server) latestRunID(
+	ctx context.Context, db *store.DB, domain jobs.Domain,
+) (int64, *mcp.CallToolResult) {
+	latest, err := db.LatestRun(ctx)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, refusedResult(ReasonNoRuns, string(domain),
+				fmt.Sprintf("no runs for %s", domain))
+		}
+		return 0, failedResult(err, string(domain))
+	}
+	return latest.ID, nil
 }
 
 // logsInput filters run events.
@@ -436,5 +437,5 @@ func (s *Server) clearTargets(
 	if err := s.Manager.DeleteTarget(string(domain)); err != nil {
 		return failedResult(err, string(domain)), nil, nil
 	}
-	return nil, map[string]any{"deleted": input.Domain}, nil
+	return nil, map[string]any{"deleted": string(domain)}, nil
 }

@@ -589,27 +589,27 @@ func TestWallMarkersShipped(t *testing.T) {
 	if cloudflare == nil {
 		t.Fatal("cloudflare-challenge marker missing from shipped defaults")
 	}
-	if !containsInts(cloudflare.StatusCodes, 429) {
-		t.Fatalf("cloudflare marker missing status 429: %v", cloudflare.StatusCodes)
+	// The shipped marker keys on challenge-specific signals only:
+	// ambient headers (cf-ray, server: cloudflare) and bare error
+	// statuses ride on every proxied response and would starve
+	// Cloudflare-fronted zones of baselines.
+	if len(cloudflare.StatusCodes) != 0 {
+		t.Fatalf("cloudflare marker must not key on bare statuses: %v", cloudflare.StatusCodes)
 	}
-	if !containsStrings(cloudflare.HeaderNames, "cf-ray") {
-		t.Fatalf("cloudflare marker missing cf-ray header: %v", cloudflare.HeaderNames)
+	if !containsStrings(cloudflare.HeaderNames, "cf-mitigated") {
+		t.Fatalf("cloudflare marker missing cf-mitigated header: %v", cloudflare.HeaderNames)
 	}
-	if !containsStrings(cloudflare.HeaderValues, "server: cloudflare") {
-		t.Fatalf("cloudflare marker missing server value: %v", cloudflare.HeaderValues)
+	for _, name := range cloudflare.HeaderNames {
+		if name == "cf-ray" {
+			t.Fatal("cf-ray is ambient on every proxied response and must not be a wall signal")
+		}
+	}
+	if len(cloudflare.HeaderValues) != 0 {
+		t.Fatalf("cloudflare marker must not key on ambient header values: %v", cloudflare.HeaderValues)
 	}
 	if len(cloudflare.BodyRegexes) == 0 {
 		t.Fatal("cloudflare marker missing body regexes")
 	}
-}
-
-func containsInts(values []int, want int) bool {
-	for _, value := range values {
-		if value == want {
-			return true
-		}
-	}
-	return false
 }
 
 // TestWallMarkerOverlayRules pins the merge and validation contract

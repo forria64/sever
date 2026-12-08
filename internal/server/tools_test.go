@@ -93,18 +93,29 @@ func TestSectionEnumeration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("probe: %v", err)
 	}
+	// Every section the handler accepts; the list must track the
+	// viewTarget switch.
 	sections := []string{
-		"subdomains", "urls", "dns", "ips", "pages", "docs", "bundles",
-		"endpoints", "secrets", "maps", "routes", "deps", "forms",
-		"fields", "versions", "pulse", "takeover", "ports", "mail", "cves",
-		"crawl_health",
+		"summary", "subdomains", "urls", "dns", "ips", "pages", "docs",
+		"bundles", "endpoints", "secrets", "maps", "routes", "deps",
+		"forms", "fields", "versions", "pulse", "takeover", "ports",
+		"mail", "mail_records", "cves", "source_health", "crawl_health",
+		"catch_all", "delta",
 	}
 	for _, section := range sections {
-		_, _, err := h.server.viewTarget(t.Context(), nil, viewTargetInput{
+		res, _, err := h.server.viewTarget(t.Context(), nil, viewTargetInput{
 			Domain: "example.com", Section: section, Limit: 5,
 		})
 		if err != nil {
 			t.Fatalf("section %s: %v", section, err)
+		}
+		// A section that refuses instead of returning rows fails here:
+		// the result payload is the contract, not just the absence of
+		// a transport error.
+		if res != nil && res.IsError {
+			outcome := decodeOutcome(t, res)
+			t.Fatalf("section %s returned an error result: %s/%s",
+				section, outcome.Status, outcome.Reason)
 		}
 	}
 }

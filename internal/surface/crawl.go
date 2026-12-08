@@ -66,8 +66,9 @@ type Crawler struct {
 	// outcome summary.
 	OnStats func(ctx context.Context, stats CrawlStats)
 	// OnFetchError, when set, fires for every failed fetch attempt
-	// (page, doc-probe, bundle, and sitemap) with the crawl host and
-	// the error text: the tarpit ledger's per-fetch event source.
+	// (robots, page, doc-probe, bundle, and sitemap) with the crawl
+	// host and the error text: the tarpit ledger's per-fetch event
+	// source.
 	OnFetchError func(host, errorText string)
 	// mapFetchesRemaining is the run-wide source-map fetch budget.
 	// Shared by concurrent crawl lanes, so it is atomic.
@@ -512,7 +513,13 @@ func (c *Crawler) robotsSeeds(ctx context.Context, throttle *Throttle, host, see
 		return nil
 	}
 	result, err := c.Client.Get(ctx, schemeOf(seed)+host+"/robots.txt")
-	if err != nil || result.StatusCode != http.StatusOK {
+	if err != nil {
+		// The robots fetch is the crawl's first request; a tarpitting IP
+		// times out here first, so the error feeds the ledger too.
+		c.fetchFailed(host, err.Error())
+		return nil
+	}
+	if result.StatusCode != http.StatusOK {
 		return nil
 	}
 	var seeds []string

@@ -464,6 +464,13 @@ func TestZoneCandidatesFromHosts(t *testing.T) {
 	if len(zones) != 1 || zones[0] != "other.org" {
 		t.Fatalf("foreign hosts must not add zones: %v", zones)
 	}
+
+	// Suffix overlap without ownership adds nothing: a foreign host
+	// whose labels end in the apex text is not under the apex.
+	zones = ZoneCandidates([]string{"sub.evilexample.com"}, "example.com")
+	if len(zones) != 1 || zones[0] != "example.com" {
+		t.Fatalf("suffix-overlapping foreign host must not add zones: %v", zones)
+	}
 }
 
 func TestPickRepresentative(t *testing.T) {

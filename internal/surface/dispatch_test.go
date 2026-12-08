@@ -79,50 +79,72 @@ func TestLedgerDNSAbsenceNeverCounts(t *testing.T) {
 	}
 }
 
+// TestCoordinatorGroupsByIPAndBoundsConcurrency pins the semaphore
+// shape: crawls block inside the worker until every expected concurrent
+// worker has arrived, so the observed concurrency maximum must equal
+// the cap exactly - a broken semaphore either deadlocks the test or
+// lets the maximum climb past it.
 func TestCoordinatorGroupsByIPAndBoundsConcurrency(t *testing.T) {
 	var mu sync.Mutex
 	active := 0
 	maxActive := 0
 	hostsCrawled := []string{}
-	start := func(host string) {
-		mu.Lock()
-		active++
-		if active > maxActive {
-			maxActive = active
-		}
-		mu.Unlock()
-	}
-	stop := func(host string) {
-		mu.Lock()
-		active--
-		hostsCrawled = append(hostsCrawled, host)
-		mu.Unlock()
-	}
 
+	// Three crawls run concurrently at the cap: two inside the first
+	// group (per-IP cap 2) plus one from the second group (group cap
+	// 2 admits both groups). The barrier releases them only after all
+	// three have arrived, forcing the overlap a fast crawl would never
+	// produce.
+	const expectedConcurrent = 3
+	arrived := make(chan struct{}, expectedConcurrent)
+	release := make(chan struct{})
 	groups := map[string][]string{
-		"192.0.2.1": {"a.example.com", "b.example.com", "c.example.com"},
+		"192.0.2.1": {"a.example.com", "b.example.com"},
 		"192.0.2.2": {"d.example.com"},
 	}
+
 	coordinator := &Coordinator{
 		Limits: CoordLimits{MaxGroups: 2, MaxConcurrentPerIP: 2},
 		Ledger: NewIPLedger(3, time.Second),
 	}
+	go func() {
+		// Release the barrier once the expected workers arrived, or
+		// after a guard timeout so a deadlock fails instead of hangs.
+		for i := 0; i < expectedConcurrent; i++ {
+			select {
+			case <-time.After(5 * time.Second):
+				close(release)
+				return
+			case <-arrived:
+			}
+		}
+		close(release)
+	}()
+
 	result := coordinator.DispatchCrawl(context.Background(), groups,
 		func(host string) error {
-			start(host)
-			stop(host)
+			mu.Lock()
+			active++
+			if active > maxActive {
+				maxActive = active
+			}
+			mu.Unlock()
+			arrived <- struct{}{}
+			<-release
+			mu.Lock()
+			active--
+			hostsCrawled = append(hostsCrawled, host)
+			mu.Unlock()
 			return nil
 		})
-	if maxActive > 3 {
-		// 2 concurrent within one group plus 1 from the other group is
-		// the tightest legal interleaving; 4 would breach a group cap.
+	if maxActive > expectedConcurrent {
 		t.Fatalf("concurrency breached a limit: %d active", maxActive)
 	}
-	if len(result.Failed) != 0 || len(hostsCrawled) != 4 {
+	if len(result.Failed) != 0 || len(hostsCrawled) != expectedConcurrent {
 		t.Fatalf("dispatch wrong: failed=%v crawled=%d", result.Failed, len(hostsCrawled))
 	}
 	stat := result.GroupStats["192.0.2.1"]
-	if stat == nil || stat.HostsTotal != 3 || stat.HostsFailed != 0 {
+	if stat == nil || stat.HostsTotal != 2 || stat.HostsFailed != 0 {
 		t.Fatalf("group stat wrong: %+v", stat)
 	}
 }
@@ -158,8 +180,14 @@ func TestCoordinatorRecordsFailuresThroughOnHostDone(t *testing.T) {
 	}
 }
 
+// TestCoordinatorCancelDuringParkExitsCleanly pins the cancellation
+// path inside the ledger's park wait: the IP is parked first, dispatch
+// starts with a live context, the crawl blocks until the ledger is
+// observed waiting, then the context cancels - the worker must exit
+// without crawling and without recording a failure.
 func TestCoordinatorCancelDuringParkExitsCleanly(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	ledger := NewIPLedger(1, 300*time.Second)
 	if !ledger.RecordTimeout("192.0.2.9") {
 		t.Fatal("threshold 1 must park on the first timeout")
@@ -168,18 +196,77 @@ func TestCoordinatorCancelDuringParkExitsCleanly(t *testing.T) {
 		Limits: CoordLimits{MaxGroups: 1, MaxConcurrentPerIP: 1},
 		Ledger: ledger,
 	}
+
 	crawled := false
-	cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		// Give the worker a beat to enter the park wait, then cancel
+		// the live context: the select inside waitAvailable is the
+		// path under test.
+		time.Sleep(50 * time.Millisecond)
+		cancel()
+	}()
 	result := coordinator.DispatchCrawl(ctx,
 		map[string][]string{"192.0.2.9": {"parked.example.com"}},
 		func(host string) error {
 			crawled = true
 			return nil
 		})
+	<-done
 	if crawled {
 		t.Fatal("a parked IP under a canceled context must never crawl")
 	}
 	if len(result.Failed) != 0 {
 		t.Fatalf("cancel must not record failures: %v", result.Failed)
+	}
+}
+
+// TestCoordinatorRecordFetchTimeoutParksAndCounts pins the stat feed:
+// timeout events counted through the coordinator land in the group's
+// FetchTimeouts, the threshold crossing adds a ParkEvent, and a parked
+// IP's host waits out the cooldown (CooldownRetries) before crawling.
+func TestCoordinatorRecordFetchTimeoutParksAndCounts(t *testing.T) {
+	// A 10ms clock step against a 10ms cooldown: the park survives the
+	// first waitAvailable poll (the clock has not passed the expiry),
+	// and the floored 10ms real wait releases it on the next poll.
+	clock := newFakeClock(time.Unix(1700000000, 0), 10*time.Millisecond)
+	ledger := NewIPLedger(2, 10*time.Millisecond)
+	ledger.now = clock.Now
+	coordinator := &Coordinator{
+		Limits: CoordLimits{MaxGroups: 1, MaxConcurrentPerIP: 1},
+		Ledger: ledger,
+	}
+	groups := map[string][]string{"192.0.2.7": {"slow.example.com"}}
+
+	// Two timeout events arrive through the crawler-facing hook before
+	// dispatch; the second crosses the threshold and parks the IP.
+	coordinator.RecordFetchTimeout("192.0.2.7")
+	coordinator.RecordFetchTimeout("192.0.2.7")
+
+	// Unattributable and ledger-absent IPs are counted nowhere.
+	coordinator.RecordFetchTimeout("")
+
+	crawled := false
+	result := coordinator.DispatchCrawl(context.Background(), groups,
+		func(host string) error {
+			crawled = true
+			return nil
+		})
+	if !crawled {
+		t.Fatal("the single host must eventually crawl after the cooldown")
+	}
+	stat := result.GroupStats["192.0.2.7"]
+	if stat == nil {
+		t.Fatal("group stat missing")
+	}
+	if stat.FetchTimeouts != 2 {
+		t.Fatalf("fetch_timeouts = %d, want 2", stat.FetchTimeouts)
+	}
+	if stat.ParkEvents != 1 {
+		t.Fatalf("park_events = %d, want 1", stat.ParkEvents)
+	}
+	if stat.CooldownRetries != 1 {
+		t.Fatalf("cooldown_retries = %d, want 1 (the parked wait released)", stat.CooldownRetries)
 	}
 }

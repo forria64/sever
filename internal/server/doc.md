@@ -95,8 +95,6 @@ bot walls, DNS absence); `matched_hosts` is the count of
 hall-of-mirror hosts recorded as class `catchall`, and
 `representative` names the one host per zone kept fully crawlable so
 the wildcard app still enters the page, tech, and CVE inventory.
-A zone with a baseline and zero matches is evidence the zone is
-wildcarded but nothing was suppressed.
 
 `crawl_health` reads the latest run only: one row per crawled IP.
 `outcome` distinguishes `ok`, `tarpitted` (the crawl parked the IP

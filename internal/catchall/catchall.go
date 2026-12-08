@@ -18,6 +18,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"slices"
@@ -237,6 +238,9 @@ type Baseliner struct {
 	// Rate and Burst pace every fetch this package makes.
 	Rate  float64
 	Burst int
+	// Logger receives the never-suppressing per-host match errors so a
+	// repeated crypto/rand failure is visible in the run log.
+	Logger *slog.Logger
 }
 
 // workerCount floors the worker limit at one: an errgroup limit of
@@ -446,8 +450,10 @@ func (b *Baseliner) ZoneMatches(ctx context.Context, zone string, baseline Basel
 		group.Go(func() error {
 			ok, err := b.hostMatches(groupCtx, bucket, host, baseline)
 			if err != nil {
-				// Per-host fail-soft: a transport error is never
-				// suppression evidence.
+				// Per-host fail-soft with a trace: the only error path is
+				// crypto/rand, and it never suppresses, but silence here
+				// would hide it.
+				b.logHostMatchError(err)
 				return nil
 			}
 			if ok {
@@ -458,11 +464,21 @@ func (b *Baseliner) ZoneMatches(ctx context.Context, zone string, baseline Basel
 			return nil
 		})
 	}
-	if err := group.Wait(); err != nil {
-		return nil, err
-	}
+	// Every closure returns nil (the real error path was logged above),
+	// so the wait cannot error; the return value is discarded per the
+	// errcheck contract.
+	_ = group.Wait()
 	slices.Sort(matched)
 	return matched, nil
+}
+
+// logHostMatchError records one host's non-evidence match error without
+// failing the zone; it exists so the failure is never silent.
+func (b *Baseliner) logHostMatchError(err error) {
+	if b.Logger == nil {
+		return
+	}
+	b.Logger.Warn("catchall host match error", "error", err)
 }
 
 // hostMatches runs the two-fetch match: root first, then a fresh
@@ -474,15 +490,15 @@ func (b *Baseliner) hostMatches(ctx context.Context, bucket *limiter, host strin
 	if err != nil {
 		return false, err
 	}
-	probes := []struct {
-		rawURL string
-	}{
-		{rawURL: "https://" + host + "/"},
-		{rawURL: "https://" + host + "/" + pathLabel + "/"},
+	probes := []string{
+		"https://" + host + "/",
+		"https://" + host + "/" + pathLabel + "/",
 	}
-	for _, probe := range probes {
-		result, fetchErr := b.fetchResponse(ctx, bucket, probe.rawURL)
+	for _, rawURL := range probes {
+		result, fetchErr := b.fetchResponse(ctx, bucket, rawURL)
 		if fetchErr != nil {
+			// A transport error is never suppression evidence; the host
+			// stays crawlable.
 			return false, nil
 		}
 		if IsWall(b.Markers, result) {
@@ -508,7 +524,9 @@ func PickRepresentative(matched []string) string {
 // ZoneCandidates derives the strict ancestor suffixes of every host
 // within the target apex, plus the apex itself always. Decomposition
 // never crosses the apex: a host is only broken down to its own
-// registrable parent chain, so foreign hosts add nothing.
+// registrable parent chain, so foreign hosts add nothing, including
+// hosts whose labels merely suffix-overlap the apex without belonging
+// to it (sub.evilexample.com is not under example.com).
 func ZoneCandidates(hosts []string, apex string) []string {
 	seen := map[string]bool{apex: true}
 	zones := []string{apex}
@@ -520,7 +538,7 @@ func ZoneCandidates(hosts []string, apex string) []string {
 				break
 			}
 			host = host[dot+1:]
-			if host == "" || !strings.HasSuffix(host, apex) {
+			if host == "" || (host != apex && !strings.HasSuffix(host, "."+apex)) {
 				break
 			}
 			if !seen[host] {

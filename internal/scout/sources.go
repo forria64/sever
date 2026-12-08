@@ -70,7 +70,7 @@ func IsCertSource(source string) bool {
 type EnumOptions struct {
 	// EnumTimeoutSeconds bounds each of the legacy keyless sources.
 	EnumTimeoutSeconds int
-	// Dork configures the two search-engine dork sources.
+	// Dork configures the search-engine dork sources.
 	Dork DorkOptions
 }
 
@@ -344,11 +344,12 @@ func fetchCrtSh(ctx context.Context, httpClient *http.Client, target string) ([]
 // returns 404 and the keyless url_list section returns 403 (the
 // /general section still answers), so the source was dropped from the
 // enum fan-out rather than warning on every run. The service may
-// re-open keyless indicator access; the code stays.
+// re-open keyless indicator access; the code stays, sharing the
+// endpoint constant with the dormant archive adapter.
 //
 //nolint:unused // dormant service adapter, kept for re-enablement
 func fetchOTX(ctx context.Context, httpClient *http.Client, target string) ([]string, int, error) {
-	endpoint := fmt.Sprintf("https://otx.alienvault.com/api/v1/indicators/domain/%s/subdomains", url.PathEscape(target))
+	endpoint := fmt.Sprintf("%s/domain/%s/subdomains", otxEndpoint, url.PathEscape(target))
 	var payload struct {
 		Subdomains []string `json:"subdomains"`
 	}

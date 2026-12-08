@@ -18,16 +18,16 @@ schema_version = 1
 # worse than no baseline at all. Matching is one-signal-sufficient:
 # any single hit marks the response as a wall. Markers only ever
 # shrink the evidence pool, so a marker that over-matches costs some
-# coverage of the baseline, never a wrong suppression. Production
-# error pages that merely use status 403 without challenge content
-# stay unmatched on purpose: the body regexes and header signals
-# carry the discrimination.
+# coverage of the baseline, never a wrong suppression. That property
+# also bounds what belongs in a marker: every signal must be
+# challenge-specific. Ambient markers - status codes without challenge
+# content, headers every proxied response carries - would starve whole
+# CDNs of baselines, so the shipped markers key on challenge bodies
+# and mitigation headers only.
 
 [[wall_marker]]
 name = "cloudflare-challenge"
-status_codes = [403, 429, 503]
-header_names = ["cf-ray", "cf-mitigated"]
-header_values = ["server: cloudflare"]
+header_names = ["cf-mitigated"]
 body_regexes = [
     "Just a Moment\\.\\.\\.",
     "challenges\\.cloudflare\\.com",

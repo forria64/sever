@@ -219,7 +219,17 @@ func TestPulseHostWithFallback(t *testing.T) {
 
 	target := pulseTarget{url: "https://" + addr + "/", host: addr, hostQueue: true}
 	progress := Progress{Store: db, RunID: 1}
-	first := surface.PulseResult{URL: target.url, Classification: surface.ClassificationFailed}
+	// The https attempt against the plaintext server fails with the
+	// TLS-against-plaintext shape, the classifier's gate for the
+	// scheme fallback.
+	_, probeErr := runner.Deps.Fetch.GetNoFollow(ctx, target.url)
+	if probeErr == nil {
+		t.Fatal("https probe against a plaintext server must fail")
+	}
+	first := surface.PulseResult{
+		URL: target.url, Classification: surface.ClassificationFailed,
+		ErrorText: probeErr.Error(),
+	}
 	result := pulseHostWithFallback(ctx, runner.Deps, progress, target, first)
 	if result.Classification != surface.ClassificationAlive {
 		t.Fatalf("fallback must classify alive, got %q (%+v)", result.Classification, result)

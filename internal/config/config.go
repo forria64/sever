@@ -55,8 +55,8 @@ type ScoutConfig struct {
 	// list disables every dork source.
 	Dorks []string `toml:"dorks"`
 	// DorkEngines names the dork engines that run; the registered set
-	// is duckduckgo and bing. An empty list runs all registered
-	// engines.
+	// is duckduckgo, bing, mojeek, and yandex. An empty list runs all
+	// registered engines.
 	DorkEngines        []string `toml:"dork_engines"`
 	DorkTimeoutSeconds int      `toml:"dork_timeout_seconds"`
 	DDGPaceSeconds     float64  `toml:"ddg_pace_seconds"`
@@ -359,7 +359,7 @@ func (c *Config) Validate() error {
 		case "duckduckgo", "bing", "mojeek", "yandex":
 		default:
 			errs = append(errs, fmt.Errorf(
-				"scout.dork_engines[%d] is not a registered dork engine (duckduckgo, bing), got %q",
+				"scout.dork_engines[%d] is not a registered dork engine (duckduckgo, bing, mojeek, yandex), got %q",
 				i, engine))
 		}
 	}

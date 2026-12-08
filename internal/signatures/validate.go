@@ -8,6 +8,12 @@ import (
 	"strings"
 )
 
+// The valid HTTP status range for wall_marker status signals.
+const (
+	minHTTPStatusCode = 100
+	maxHTTPStatusCode = 599
+)
+
 // compile validates every accumulated entry and produces the read-only
 // Sets: enum checks, RE2 compilation, CIDR parsing, and required-field
 // rules. Any failure names the offending entry.
@@ -225,7 +231,7 @@ func compileWallMarker(entry rawWallMarkerEntry) (WallMarker, error) {
 			entry.name)
 	}
 	for _, code := range entry.statusCodes {
-		if code < 100 || code > 599 {
+		if code < minHTTPStatusCode || code > maxHTTPStatusCode {
 			return compiled, fmt.Errorf(
 				"wall_marker %s: status code %d is not a valid HTTP status", entry.name, code)
 		}
