@@ -46,7 +46,7 @@ type ArchivePull struct {
 	Stats    []SourceStat
 }
 
-// RunArchives pulls Wayback, OTX URL lists, CommonCrawl, and urlscan
+// RunArchives pulls Wayback, CommonCrawl, and urlscan concurrently,
 // concurrently, merges their URLs scoped to the target suffix, and
 // dedupes. Cap semantics: merge stops adding at the cap.
 // ArchiveOptions carries the stage timeout and fan-out width.

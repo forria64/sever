@@ -27,7 +27,7 @@ max_resolution_queries = 1000
 # Per-source timeout for the keyless enum fetches.
 enum_timeout_seconds = 35
 
-# Whole-stage timeout for the four archive pulls.
+# Whole-stage timeout for the three archive pulls.
 archive_timeout_seconds = 75
 
 # Archive fetch fan-out width.
