@@ -2,12 +2,14 @@ package scout
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"net"
 	"net/http"
 	"time"
 
 	utls "github.com/refraction-networking/utls"
+	"golang.org/x/net/http2"
 )
 
 // The dork fetcher needs a TLS ClientHello that matches the browser
@@ -17,56 +19,74 @@ import (
 // Firefox ClientHello scored 13/13 (searxng issue 6931). The Go
 // stdlib cannot imitate browser hellos; utls can.
 
-// fingerprintTransport wraps the stdlib http.Transport's connection
-// dialing so TLS connections open with a browser ClientHello while
-// everything above TLS (HTTP/2, cookies, redirects) stays stdlib.
+// fingerprintTransport drives the dork requests over a utls browser
+// ClientHello with the parrot's native ALPN (h2 + http/1.1), then
+// speaks HTTP/2 through the x/net http2 transport - the only stdlib-
+// ecosystem path for HTTP/2 over a pre-established connection that is
+// not a *tls.Conn. The stdlib http.Transport cannot play this role:
+// its h2 dispatch reads the negotiated protocol only from connections
+// of the concrete crypto/tls type (transport.go custom-dialer branch,
+// the *tls.Conn type assertion), so a *utls.UConn degrades to
+// HTTP/1.1-into-h2-socket and dies on malformed frames - the exact
+// failure the live-target run exposed. The deprecation notice on
+// http2.Transport points at http.Transport.Protocols, which cannot
+// carry this case; the type remains fully supported by x/net.
 type fingerprintTransport struct {
-	// inner carries the connection pooling and HTTP/2 setup of the
-	// client we are copying.
+	// h2 speaks HTTP/2 over fingerprinted connections. Its dial hook
+	// is replaced per request; it never dials on its own.
+	h2 *http2.Transport
+	// inner carries the shared transport's proxy preference for the
+	// plain-HTTP fallback path.
 	inner *http.Transport
 	// helloID picks the browser ClientHello utls parrots.
 	helloID utls.ClientHelloID
 }
 
-// newFingerprintTransport builds a transport for the dork client: the
-// same pool settings as the shared transport, with TLS dialing
-// replaced by the utls Firefox hello. HTTP/2 is negotiated through
-// ALPN inside the parroted hello, matching what a real browser does.
+// newFingerprintTransport builds a transport for the dork client.
 func newFingerprintTransport(shared *http.Transport) *fingerprintTransport {
 	return &fingerprintTransport{
+		h2:      &http2.Transport{},
 		inner:   shared,
 		helloID: utls.HelloFirefox_Auto,
 	}
 }
 
-// RoundTrip dials TCP directly, wraps the connection in a utls
-// Firefox ClientHello, and hands the established connection back to
-// the stdlib transport's protocol machinery.
+// RoundTrip dials TCP, wraps the connection in a utls browser
+// ClientHello, and drives the request over HTTP/2 through the x/net
+// transport.
 func (t *fingerprintTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	// The pooling transport still owns the request lifecycle; only
-	// the TLS layer is swapped. Requests through this transport are
-	// always https (the dork endpoints are https-only); anything else
-	// falls through to the inner transport untouched.
+	// The dork endpoints are https-only; anything else falls through
+	// to the inner transport untouched.
 	if req.URL.Scheme != "https" {
 		return t.inner.RoundTrip(req)
 	}
 	addr := hostPort(req)
-	conn, err := dialContext(req.Context(), addr, t.inner)
+	conn, err := dialContext(req.Context(), addr)
 	if err != nil {
 		return nil, fmt.Errorf("dial %s: %w", addr, err)
 	}
-	tlsConn, err := t.tlsHandshake(conn, req.URL.Host, req.Context())
+	uConn, err := t.tlsHandshake(conn, req.URL.Host, req.Context())
 	if err != nil {
 		_ = conn.Close()
 		return nil, fmt.Errorf("tls handshake %s: %w", req.URL.Host, err)
 	}
-	// Reuse the stdlib transport's machinery on the established
-	// connection: register it the way a wrapped dialer would. The
-	// transport's DialTLSContext is consulted before its internal
-	// dialing, so a per-request override through the transport's own
-	// hook is not possible; instead the connection is parked in a
-	// one-shot roundtrip.
-	return roundtripOnConn(t.inner, tlsConn, req)
+	return t.roundtripH2(uConn, req)
+}
+
+// roundtripH2 drives one HTTP/2 exchange over the established utls
+// connection by lending it to the transport's dial hook. The
+// transport pools connections per host; dork walks are paced far
+// wider than reuse matters, and idle connections close with the
+// run's client.
+func (t *fingerprintTransport) roundtripH2(conn *utls.UConn, req *http.Request) (*http.Response, error) {
+	transport := t.h2
+	transport.DialTLSContext = func(_ context.Context, _, _ string, _ *tls.Config) (net.Conn, error) {
+		return conn, nil
+	}
+	defer func() {
+		transport.DialTLSContext = nil
+	}()
+	return transport.RoundTrip(req)
 }
 
 // hostPort extracts the dial address from the request, defaulting the
@@ -81,80 +101,28 @@ func hostPort(req *http.Request) string {
 	return host
 }
 
-// dialContext opens the TCP connection through the inner transport's
-// dialer so proxy settings and local address preferences stay
-// consistent with the rest of sever.
-func dialContext(ctx context.Context, addr string, inner *http.Transport) (net.Conn, error) {
+// dialContext opens the TCP connection. Proxy settings live on the
+// shared transport, and sever never sets them; the plain dialer is
+// the route.
+func dialContext(ctx context.Context, addr string) (net.Conn, error) {
 	dialer := &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}
-	if inner == nil {
-		return dialer.DialContext(ctx, "tcp", addr)
-	}
-	// The stdlib transport's DialContext hook, when set, is the
-	// proxy-aware dial path. sever never sets it, so the net dialer
-	// is the normal route.
 	return dialer.DialContext(ctx, "tcp", addr)
 }
 
 // tlsHandshake runs the utls handshake with the parroted Firefox
-// ClientHello. The ALPN is pinned to http/1.1: the one-shot stdlib
-// transport that receives the established connection speaks HTTP/1.x
-// only (ForceAttemptHTTP2 does not cover connections arriving through
-// DialTLSContext), and an h2-negotiated connection would be read as
-// HTTP/1.1, producing malformed-frame transport errors. A Firefox
-// hello with http/1.1 ALPN is still a coherent browser shape -
-// Firefox itself negotiates h2, but HTTP/1.1 over the parroted hello
-// is a fingerprint the engines accept.
-func (t *fingerprintTransport) tlsHandshake(conn net.Conn, host string, ctx context.Context) (net.Conn, error) {
+// ClientHello and its native ALPN (h2 and http/1.1), so the negotiated
+// protocol matches the imitated browser exactly. The dork endpoints
+// all negotiate h2; an http/1.1 answer fails the roundtrip with a
+// protocol error, named as such.
+func (t *fingerprintTransport) tlsHandshake(conn net.Conn, host string, ctx context.Context) (*utls.UConn, error) {
 	hostname, _, err := net.SplitHostPort(host)
 	if err != nil {
 		hostname = host
 	}
-	config := &utls.Config{
-		ServerName: hostname,
-		NextProtos: []string{"http/1.1"},
-	}
+	config := &utls.Config{ServerName: hostname}
 	uConn := utls.UClient(conn, config, t.helloID)
 	if err := uConn.HandshakeContext(ctx); err != nil {
 		return nil, err
 	}
 	return uConn, nil
-}
-
-// roundtripOnConn performs one HTTP exchange over an established
-// TLS connection using the stdlib transport's protocol code. The
-// connection is not pooled - dork walks are paced far wider than
-// connection reuse matters, and a per-request connection keeps the
-// pooling code path out of the fingerprinted exchange.
-func roundtripOnConn(inner *http.Transport, conn net.Conn, req *http.Request) (*http.Response, error) {
-	transport := &http.Transport{}
-	// Clone the inner transport's protocol preferences (HTTP/2
-	// support, timeouts) without its dial hooks.
-	transportProxy := inner.Proxy
-	transport.Proxy = transportProxy
-	// The connection arrives already TLS-established with http/1.1
-	// negotiated; no HTTP/2 attempt here, by contract with the
-	// handshake above.
-	resp, err := oneShotRoundtrip(transport, conn, req)
-	if err != nil {
-		return nil, err
-	}
-	return resp, nil
-}
-
-// oneShotRoundtrip drives the stdlib HTTP machinery over an
-// established connection by wrapping it as the transport's TLS
-// connection source.
-func oneShotRoundtrip(transport *http.Transport, conn net.Conn, req *http.Request) (*http.Response, error) {
-	// Persist the connection through a scoped transport whose dial
-	// hook returns the prepared connection once. The request happens
-	// before this function returns, so the single-conn pool is alive
-	// exactly for this exchange.
-	saved := conn
-	transport.DialTLSContext = func(_ context.Context, _, _ string) (net.Conn, error) {
-		return saved, nil
-	}
-	defer func() {
-		transport.DialTLSContext = nil
-	}()
-	return transport.RoundTrip(req)
 }

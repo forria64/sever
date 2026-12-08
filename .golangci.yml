@@ -51,6 +51,17 @@ linters:
       - linters:
           - gosec
         text: 'G404'
+      # SA1019 in fingerprint.go: the x/net http2.Transport deprecation
+      # points at http.Transport.Protocols, whose h2 dispatch reads the
+      # negotiated protocol only from concrete *tls.Conn connections;
+      # a utls connection cannot participate. The deprecated type is
+      # the maintained path for HTTP/2 over pre-established
+      # fingerprinted connections, and the file comment carries the
+      # full reasoning.
+      - path: internal/scout/fingerprint\.go
+        linters:
+          - staticcheck
+        text: 'SA1019'
 
 formatters:
   enable:
