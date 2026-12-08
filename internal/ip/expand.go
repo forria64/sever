@@ -92,7 +92,9 @@ func (c *InternetDBClient) fetch(ctx context.Context, addr netip.Addr) (Internet
 }
 
 func decodeJSON(res *http.Response, out any) error {
-	return json.NewDecoder(res.Body).Decode(out)
+	// The cap matches maxAttributionBodyBytes' contract: every keyless
+	// attribution JSON read is bounded, including this one.
+	return json.NewDecoder(io.LimitReader(res.Body, maxAttributionBodyBytes)).Decode(out)
 }
 
 func (c *InternetDBClient) degrade(addr netip.Addr) {

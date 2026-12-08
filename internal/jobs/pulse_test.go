@@ -247,8 +247,9 @@ func TestPulseHostWithFallback(t *testing.T) {
 // TestPulseDormancyFeedback pins the stage's dormancy branch against
 // a real store: a host-queue customer failure with typed NXDOMAIN text
 // marks the subdomain dormant, a non-failed classification does not,
-// and unknown-class hosts are exempt. The gates match stagePulse's
-// own conditions (hostQueue, failed, not unknown, NXDOMAIN text).
+// and unknown-class hosts are exempt. The gate under test is the
+// production pulseMarksDormant helper, so deleting or weakening the
+// branch in stagePulse turns this test red.
 func TestPulseDormancyFeedback(t *testing.T) {
 	db, runner, server := pulseTestHarness(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -290,9 +291,7 @@ func TestPulseDormancyFeedback(t *testing.T) {
 	}
 	for _, target := range targets {
 		result := results[target.url]
-		if target.hostQueue && result.Classification == surface.ClassificationFailed &&
-			!target.unknown && target.host != "" &&
-			isNXDomainErrorText(result.ErrorText) {
+		if pulseMarksDormant(target, result) {
 			if err := db.MarkSubdomainDormant(ctx, target.host); err != nil {
 				t.Fatal(err)
 			}

@@ -105,8 +105,9 @@ func TestFetchMnemonicPaginatesAndFilters(t *testing.T) {
 		calls++
 		offset := r.URL.Query().Get("offset")
 		if offset == "0" {
-			// Full first page forces the walk to continue; a CNAME
-			// row and a wildcard row exercise the filters.
+			// Full first page forces the walk to continue; the wildcard
+			// row exercises the hostname filter (rrtype is A throughout,
+			// so the rrtype filter has no row to reject here).
 			var rows string
 			for i := 0; i < mnemonicPageSize-1; i++ {
 				rows += fmt.Sprintf(

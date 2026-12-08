@@ -32,6 +32,7 @@ const redirectDrainBytes = 4 << 10
 // Client wraps http.Client with the sever defaults.
 type Client struct {
 	HTTP         *http.Client
+	noFollowHTTP *http.Client
 	userAgent    string
 	maxBodyBytes int64
 	timeout      time.Duration
@@ -63,6 +64,15 @@ func New(cfg Config) *Client {
 				return redirectPolicy(req, via, cfg.MaxRedirectHops)
 			},
 		},
+		// Built once: GetNoFollow fires per archived URL and the client
+		// is immutable, so per-call construction was pure waste.
+		noFollowHTTP: &http.Client{
+			Transport: transport,
+			Timeout:   cfg.Timeout,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
 		userAgent:    cfg.UserAgent,
 		maxBodyBytes: cfg.MaxBodyBytes,
 		timeout:      cfg.Timeout,
@@ -76,21 +86,20 @@ func redirectPolicy(req *http.Request, via []*http.Request, maxHops int) error {
 	if len(via) == 0 {
 		return nil
 	}
-	first := via[0].URL.Host
-	current := req.URL.Host
-	if strings.EqualFold(current, first) {
+	first := via[0].URL
+	current := req.URL
+	if strings.EqualFold(current.Host, first.Host) && current.Scheme == first.Scheme {
 		if len(via) > maxHops {
 			return fmt.Errorf("%w: exceeded %d hops", ErrSelfRedirect, maxHops)
 		}
 		return nil
 	}
-	// Cross-host redirect: hand back the response that carried the
-	// Location header by stopping the chain without an error, but the
-	// stdlib treats a nil error as "follow". Returning a plain error
-	// drops the response, so the caller distinguishes via Get's result
-	// instead. We signal with the sentinel to make the policy explicit
-	// and testable.
-	return fmt.Errorf("%w: %s -> %s", ErrCrossHostRedirect, first, current)
+	// Cross-host redirect: the sentinel stops the chain (the stdlib
+	// attaches the prior response to the returned error and closes its
+	// body), so the caller distinguishes via Get's result instead of
+	// receiving the response directly. The scheme check on the same-host
+	// branch also refuses an https-to-http downgrade.
+	return fmt.Errorf("%w: %s -> %s", ErrCrossHostRedirect, first.Host, current.Host)
 }
 
 // Result captures everything the crawl, pulse, and mining layers need.
@@ -164,13 +173,6 @@ func (c *Client) GetWithCap(ctx context.Context, rawURL string, maxBytes int64) 
 // redirect target instead of following it. Pulse uses this so archived
 // URLs classify redirect without chasing every hop.
 func (c *Client) GetNoFollow(ctx context.Context, rawURL string) (Result, error) {
-	noopClient := &http.Client{
-		Transport: c.HTTP.Transport,
-		Timeout:   c.timeout,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return Result{URL: rawURL, Error: err}, fmt.Errorf("building request for %s: %w", rawURL, err)
@@ -178,7 +180,7 @@ func (c *Client) GetNoFollow(ctx context.Context, rawURL string) (Result, error)
 	req.Header.Set("User-Agent", c.userAgent)
 	req.Header.Set("Accept", "*/*")
 
-	res, err := noopClient.Do(req)
+	res, err := c.noFollowHTTP.Do(req)
 	if err != nil {
 		return Result{URL: rawURL, StatusCode: statusCodeFrom(err), Error: err},
 			fmt.Errorf("fetching %s: %w", rawURL, err)
@@ -225,7 +227,8 @@ func classifyPolicyError(err error) error {
 }
 
 // statusCodeFrom extracts the HTTP status from a transport error when
-// the stdlib embedded one (redirect failures keep the response status).
+// the stdlib embedded one. CheckRedirect-sourced failures (the policy
+// sentinels) carry no status carrier, so those return 0.
 func statusCodeFrom(err error) int {
 	var urlErr *url.Error
 	if !errors.As(err, &urlErr) {

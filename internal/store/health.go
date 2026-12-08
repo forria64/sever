@@ -78,7 +78,7 @@ func (d *DB) ListSourceHealth(ctx context.Context, runID int64, query string, li
 		}
 		out = append(out, row)
 	}
-	return out, rows.Err()
+	return out, wrap("iterate source health", rows.Err())
 }
 
 // CountSourceHealth counts one run's source rows, optionally filtered.
@@ -166,5 +166,5 @@ func (d *DB) ListCrawlHealth(ctx context.Context, runID int64, query string, lim
 		}
 		out = append(out, row)
 	}
-	return out, rows.Err()
+	return out, wrap("iterate crawl health", rows.Err())
 }

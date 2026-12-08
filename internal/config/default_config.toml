@@ -244,6 +244,11 @@ max_products_per_pass = 150
 result_cap = 50
 epss_batch_size = 100
 
+# How long a memoized per-product CVE result is trusted. Older memo
+# entries re-query so advisories published after the first lookup are
+# still found.
+memo_ttl_hours = 168
+
 [logs]
 
 keep_runs = 5

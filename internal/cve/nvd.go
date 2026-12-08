@@ -10,6 +10,16 @@ import (
 	"time"
 )
 
+// HTTP constants for the enrichment and advisory reads (hardcoded
+// laws): the default per-request timeout, the CIRCL/KEV feed timeout,
+// and the response body cap. NVD's timeout is the one configurable
+// outlier because it is the slowest and most-paced endpoint.
+const (
+	defaultHTTPTimeout   = 15 * time.Second
+	circlHTTPTimeout     = 20 * time.Second
+	maxAdvisoryBodyBytes = 32 << 20
+)
+
 // keywordPhrase turns a product token into the descriptive phrase the
 // keyword search backends match against CVE descriptions: lowercased,
 // with underscore and dash runs joined as single spaces. Stored tokens
@@ -170,7 +180,7 @@ func (p *Passer) circlSearch(ctx context.Context, keyword string) ([]advisory, e
 // request: NVD is UA-sensitive and Go's default UA reads as a scanner.
 func (p *Passer) getJSON(ctx context.Context, endpoint string, timeout time.Duration) ([]byte, error) {
 	if timeout == 0 {
-		timeout = 15 * time.Second
+		timeout = defaultHTTPTimeout
 	}
 	requestCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -192,7 +202,7 @@ func (p *Passer) getJSON(ctx context.Context, endpoint string, timeout time.Dura
 	if res.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("status %d", res.StatusCode)
 	}
-	return io.ReadAll(io.LimitReader(res.Body, 32<<20))
+	return io.ReadAll(io.LimitReader(res.Body, maxAdvisoryBodyBytes))
 }
 
 func urlQueryEscape(value string) string {

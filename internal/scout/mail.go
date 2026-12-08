@@ -6,6 +6,10 @@ import (
 	"strings"
 )
 
+// errSPFLookupCap is the RFC 7208 10-lookup cap sentinel: expandSPF
+// returns it when the counted mechanisms exhaust the budget.
+var errSPFLookupCap = fmt.Errorf("RFC 7208 10-lookup cap exceeded")
+
 // Mail protocol constants (hardcoded law).
 const (
 	spfVersionPrefix    = "v=spf1"
@@ -56,6 +60,11 @@ type MailResult struct {
 
 type mailCollector struct {
 	result MailResult
+	// spfUnknown is set when the SPF lookup failed for a reason other
+	// than absence (transport error): no policy was observed, so the
+	// verdict cannot claim spoofability - a DNS outage is never
+	// evidence.
+	spfUnknown bool
 }
 
 func (m *mailCollector) finding(severity, protocol, detail string) {
@@ -96,6 +105,10 @@ func (m *mailCollector) runSPF(ctx context.Context, resolver Resolver, target st
 			return
 		}
 		m.finding("warn", "spf", err.Error())
+		// Transport failure, never evidence: the verdict stays silent
+		// about spoofability rather than flipping the flag on absence
+		// of observation.
+		m.spfUnknown = true
 		return
 	}
 	if record == "" {
@@ -172,7 +185,7 @@ func expandSPF(ctx context.Context, resolver Resolver, record string, lookups *i
 		switch {
 		case strings.HasPrefix(field, "include:"):
 			if !spendLookup(lookups) {
-				return record, fmt.Errorf("RFC 7208 10-lookup cap exceeded")
+				return record, errSPFLookupCap
 			}
 			_, included, err := spfRecord(ctx, resolver, strings.TrimPrefix(field, "include:"), lookups)
 			if err != nil {
@@ -184,7 +197,7 @@ func expandSPF(ctx context.Context, resolver Resolver, record string, lookups *i
 			expanded = append(expanded, spfMechanisms(included)...)
 		case strings.HasPrefix(field, "redirect="):
 			if !spendLookup(lookups) {
-				return record, fmt.Errorf("RFC 7208 10-lookup cap exceeded")
+				return record, errSPFLookupCap
 			}
 			_, redirected, err := spfRecord(ctx, resolver, strings.TrimPrefix(field, "redirect="), lookups)
 			if err != nil {
@@ -196,7 +209,7 @@ func expandSPF(ctx context.Context, resolver Resolver, record string, lookups *i
 			// a, mx, ptr, and exists mechanisms also spend the lookup
 			// budget (RFC 7208 section 4.6.4).
 			if lookupMechanism(field) && !spendLookup(lookups) {
-				return record, fmt.Errorf("RFC 7208 10-lookup cap exceeded")
+				return record, errSPFLookupCap
 			}
 			expanded = append(expanded, field)
 		}
@@ -367,6 +380,13 @@ func (m *mailCollector) hasRecord(protocol, key string) bool {
 }
 
 func (m *mailCollector) verdict(target string) {
+	if m.spfUnknown {
+		// No policy observed: fail soft. The warn finding already
+		// carries the transport failure; spoofability is unknown, not
+		// true.
+		m.finding("info", "verdict", target+" SPF policy could not be determined")
+		return
+	}
 	policy := m.recordValue("spf", "policy")
 	if policy == "strict" {
 		m.finding("info", "verdict", fmt.Sprintf("%s is not spoofable via SPF", target))

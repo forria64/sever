@@ -18,7 +18,6 @@ package signatures
 
 import (
 	"embed"
-	_ "embed"
 	"fmt"
 	"io"
 	"os"
@@ -29,12 +28,6 @@ import (
 
 	"github.com/BurntSushi/toml"
 )
-
-// fprintf discards the writer error: a warning that cannot be printed
-// must not block loading.
-func fprintf(w io.Writer, format string, args ...any) (int, error) {
-	return fmt.Fprintf(w, format, args...)
-}
 
 //go:embed base/*.toml
 var baseFS embed.FS
@@ -406,7 +399,8 @@ func loadFile(path string, fileTier tier, b *builder, origins map[entryKey]origi
 		if raw.SchemaVersion == 0 {
 			detail = "missing schema_version"
 		}
-		_, _ = fprintf(warnWriter, "signatures: %s %s, expected %d; loading anyway\n",
+		// A warning that cannot be printed must not block loading.
+		_, _ = fmt.Fprintf(warnWriter, "signatures: %s %s, expected %d; loading anyway\n",
 			name, detail, currentSchemaVersion)
 	}
 
@@ -531,12 +525,12 @@ func loadFile(path string, fileTier tier, b *builder, origins map[entryKey]origi
 		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
-		seen, defined := b.cidrOrigin[source.Name]
+		previous, defined := b.cidrOrigin[source.Name]
 		if defined {
-			if seen.tier != tierBase || fileTier != tierOverlay {
+			if previous.tier != tierBase || fileTier != tierOverlay {
 				return fmt.Errorf(
 					"%s: cidr_source %q is already defined by %q; the same source name in two overlays fails",
-					name, source.Name, seen.file)
+					name, source.Name, previous.file)
 			}
 			// An overlay overrides the base source by name.
 		}

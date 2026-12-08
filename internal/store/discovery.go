@@ -121,7 +121,7 @@ func (d *DB) DormantHostnames(ctx context.Context, limit int) (map[string]bool, 
 		}
 		out[hostname] = true
 	}
-	return out, rows.Err()
+	return out, wrap("iterate dormant hostnames", rows.Err())
 }
 
 // Subdomain is one row of subdomains.
@@ -166,7 +166,7 @@ func (d *DB) ListSubdomains(ctx context.Context, query string, limit int) ([]Sub
 		row.IPs = splitPack(ips)
 		out = append(out, row)
 	}
-	return out, rows.Err()
+	return out, wrap("iterate subdomains", rows.Err())
 }
 
 // CountSubdomains returns the row count, optionally filtered.
@@ -203,7 +203,7 @@ func (d *DB) UnresolvedHostnames(ctx context.Context, limit int) ([]string, erro
 		}
 		hostnames = append(hostnames, hostname)
 	}
-	return hostnames, rows.Err()
+	return hostnames, wrap("iterate hostnames", rows.Err())
 }
 
 // UpsertURL merges one URL with its sources.
@@ -255,7 +255,7 @@ func (d *DB) ListURLs(ctx context.Context, limit int) ([]URL, error) {
 		row.Sources = splitPack(sources)
 		out = append(out, row)
 	}
-	return out, rows.Err()
+	return out, wrap("iterate urls", rows.Err())
 }
 
 // URL is one row of urls.
@@ -315,7 +315,7 @@ func (d *DB) ListDNS(ctx context.Context, rtype string, limit int) ([]DNSRecord,
 		}
 		out = append(out, row)
 	}
-	return out, rows.Err()
+	return out, wrap("iterate dns", rows.Err())
 }
 
 // isNoRows reports database/sql's no-rows sentinel.

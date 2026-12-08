@@ -70,6 +70,37 @@ func TestKeywordPhraseDrivesQueryURLs(t *testing.T) {
 	}
 }
 
+// TestUserAgentRidesEveryRequest pins the identity UA contract: the
+// configured UserAgent rides advisory GETs and the OSV batch POST.
+func TestUserAgentRidesEveryRequest(t *testing.T) {
+	var gotNVD, gotOSV string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			gotOSV = r.UserAgent()
+			_ = json.NewEncoder(w).Encode(map[string]any{"results": []any{}})
+			return
+		}
+		gotNVD = r.UserAgent()
+		_ = json.NewEncoder(w).Encode(map[string]any{"vulnerabilities": []any{}})
+	}))
+	defer server.Close()
+
+	passer := &Passer{HTTP: server.Client(), NVDBase: server.URL, OSVBase: server.URL,
+		UserAgent: "sever/2.0.0-test"}
+	if _, err := passer.nvdSearch(context.Background(), "example product"); err != nil {
+		t.Fatalf("nvdSearch: %v", err)
+	}
+	if _, err := passer.osvBatch(context.Background(), []string{"example-pkg"}, []string{""}); err != nil {
+		t.Fatalf("osvBatch: %v", err)
+	}
+	if gotNVD != "sever/2.0.0-test" {
+		t.Fatalf("NVD request UA = %q, want configured identity", gotNVD)
+	}
+	if gotOSV != "sever/2.0.0-test" {
+		t.Fatalf("OSV batch UA = %q, want configured identity", gotOSV)
+	}
+}
+
 func TestConservatismRule(t *testing.T) {
 	// NVD returns one advisory naming a different product; the queried
 	// product is unpinned, and no criterion marks it all-version

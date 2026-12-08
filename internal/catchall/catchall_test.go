@@ -31,6 +31,7 @@ const (
 
 func (s *stubResolver) LookupHost(_ context.Context, name string) ([]net.IPAddr, error) {
 	lowered := strings.ToLower(name)
+	// The empty key is the default verdict for unlisted names.
 	suffix := ""
 	for candidate := range s.answers {
 		if candidate != "" && strings.HasSuffix(lowered, candidate) {
@@ -38,15 +39,12 @@ func (s *stubResolver) LookupHost(_ context.Context, name string) ([]net.IPAddr,
 			break
 		}
 	}
-	if suffix == "" {
-		suffix = ""
-	}
 	switch s.answers[suffix] {
 	case verdictNXDomain:
 		return nil, &net.DNSError{Err: "no such host", Name: name, IsNotFound: true}
 	case verdictTransport:
 		return nil, errors.New("connection refused")
-	default:
+	default: // verdictResolves and any unlisted suffix
 		return []net.IPAddr{{IP: net.IPv4(192, 0, 2, 9)}}, nil
 	}
 }
@@ -66,15 +64,13 @@ type response struct {
 
 func (s *stubFetcher) Get(_ context.Context, rawURL string) (fetch.Result, error) {
 	lowered := strings.ToLower(rawURL)
+	// The empty key is the default response for unmatched prefixes.
 	prefix := ""
 	for candidate := range s.answers {
 		if candidate != "" && strings.HasPrefix(lowered, candidate) {
 			prefix = candidate
 			break
 		}
-	}
-	if prefix == "" {
-		prefix = ""
 	}
 	got := s.answers[prefix]
 	if got.err != nil {

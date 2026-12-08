@@ -121,6 +121,10 @@ func (p *Passer) Run(
 	}
 
 	var findings []Finding
+	// failedProducts counts the per-product evaluations that errored:
+	// an all-sources-down pass must log as degraded, not as a clean
+	// "0 findings" run.
+	failedProducts := 0
 	for i, product := range products {
 		select {
 		case <-ctx.Done():
@@ -131,6 +135,7 @@ func (p *Passer) Run(
 		if err != nil {
 			// Per-product fail-soft: one broken source never aborts
 			// the pass.
+			failedProducts++
 			continue
 		}
 		findings = append(findings, productFindings...)
@@ -141,6 +146,9 @@ func (p *Passer) Run(
 			findings = findings[:resultCap]
 			break
 		}
+	}
+	if failedProducts > 0 && progressFn != nil {
+		progressFn(fmt.Sprintf("%d products failed evaluation", failedProducts), -1, -1)
 	}
 	SortFindings(findings)
 	return findings, nil

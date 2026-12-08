@@ -42,14 +42,24 @@ type BinaryScanner struct {
 	BinaryPath string
 	// Timeout is the per-scan wall clock budget.
 	Timeout time.Duration
-	// ScanMode: "auto" (SYN with connect fallback), "syn", or
-	// "connect" (forced modes never fall back).
-	ScanMode string
+	// ScanMode: ScanModeAuto (SYN with connect fallback), ScanModeSyn,
+	// or ScanModeConnect (forced modes never fall back).
+	ScanMode ScanMode
 	// synCapable caches the privilege probe result: true means SYN
 	// scans work in this environment. Zero value means unprobed.
 	synCapable bool
 	synProbed  bool
 }
+
+// ScanMode is the scan type; raw string literals are easy to mistype
+// at the config boundary.
+type ScanMode string
+
+const (
+	ScanModeAuto    ScanMode = "auto"
+	ScanModeSyn     ScanMode = "syn"
+	ScanModeConnect ScanMode = "connect"
+)
 
 // NewScanner builds the production scanner.
 func NewScanner(binaryPath string, timeout time.Duration, scanMode string) *BinaryScanner {
@@ -57,9 +67,9 @@ func NewScanner(binaryPath string, timeout time.Duration, scanMode string) *Bina
 		timeout = scanTimeoutFallback
 	}
 	if scanMode == "" {
-		scanMode = "auto"
+		scanMode = string(ScanModeAuto)
 	}
-	return &BinaryScanner{BinaryPath: binaryPath, Timeout: timeout, ScanMode: scanMode}
+	return &BinaryScanner{BinaryPath: binaryPath, Timeout: timeout, ScanMode: ScanMode(scanMode)}
 }
 
 // Available reports whether the nmap binary is usable, and for auto
@@ -83,7 +93,7 @@ func (s *BinaryScanner) Available(ctx context.Context) (bool, string) {
 	if !strings.Contains(strings.ToLower(output), "nmap") {
 		return false, "binary does not report nmap"
 	}
-	if s.ScanMode == "auto" {
+	if s.ScanMode == ScanModeAuto {
 		s.synCapable = probeSYN(ctx, lookup)
 		s.synProbed = true
 	}
@@ -135,9 +145,9 @@ func (s *BinaryScanner) Scan(ctx context.Context, ip string, ports []int) ([]Por
 	defer cancel()
 
 	switch s.ScanMode {
-	case "syn":
+	case ScanModeSyn:
 		return s.runMode(scanCtx, ip, ports, true)
-	case "connect":
+	case ScanModeConnect:
 		return s.runMode(scanCtx, ip, ports, false)
 	default: // auto: use the probed privilege capability, with the
 		// string-matched fallback as belt and braces.

@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/forria/sever/internal/config"
 	"github.com/forria/sever/internal/store"
 	"github.com/forria/sever/internal/surface"
 )
@@ -156,11 +155,6 @@ func TestWriteCrawlHealthSkipsOnCancel(t *testing.T) {
 
 func openHealthStore(t *testing.T) (*store.DB, int64) {
 	t.Helper()
-	cfg, err := config.LoadDefault()
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = cfg
 	st, err := store.New(filepath.Join(t.TempDir(), "targets"))
 	if err != nil {
 		t.Fatal(err)

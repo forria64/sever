@@ -31,6 +31,12 @@ import (
 	"github.com/forria/sever/internal/takeover"
 )
 
+// maxListRows is the effectively-unbounded read cap for list queries a
+// stage consumes in full (subdomains, DNS, dormant names, tech
+// versions): the storage config caps section reads for the tool layer,
+// not the pipeline's own working sets.
+const maxListRows = 100000
+
 // StageDeps is the full wiring the runner needs: built once at startup
 // by cmd/sever (the composition root).
 type StageDeps struct {
@@ -79,7 +85,7 @@ func (r *StageRunner) Run(ctx context.Context, db *store.DB, domain Domain, runI
 	}
 
 	progress.SetStage(ctx, "gate", 0, 0)
-	decisions, err := r.stageGate(ctx, db, domain, progress)
+	decisions, err := r.stageGate(ctx, db, progress)
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -117,7 +123,7 @@ func (r *StageRunner) Run(ctx context.Context, db *store.DB, domain Domain, runI
 
 	// Stage 3: takeover confirmation, then the CVE pass.
 	progress.SetStage(ctx, "takeover", 0, 0)
-	if err := r.stageTakeover(ctx, db, domain, runID, progress); err != nil {
+	if err := r.stageTakeover(ctx, db, runID, progress); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -482,7 +488,7 @@ func (r *StageRunner) stageIP(
 	// (paced, fail-soft), then the PTR reverse sweep on its own budget
 	// filtered to the target suffix.
 	var expandedNames []string
-	if err := r.expandASNs(ctx, db, domain, progress, &expandedNames); err != nil {
+	if err := r.expandASNs(ctx, db, progress, &expandedNames); err != nil {
 		progress.Logf(ctx, "ip", "warn", target, "expansion failed", "%v", err)
 	}
 	for _, name := range expandedNames {
@@ -507,7 +513,7 @@ func (r *StageRunner) stageIP(
 // attributed IPs are proxy edges skips the RIPEstat fetch and the
 // reverse sweep entirely.
 func (r *StageRunner) expandASNs(
-	ctx context.Context, db *store.DB, domain Domain, progress Progress, expandedNames *[]string,
+	ctx context.Context, db *store.DB, progress Progress, expandedNames *[]string,
 ) error {
 	deps := r.Deps
 	attributor := &ip.Attributor{
@@ -616,7 +622,7 @@ func (r *StageRunner) gateClassifier() *gate.Classifier {
 // stageGate classifies every discovered hostname and writes the class
 // back to the subdomains table.
 func (r *StageRunner) stageGate(
-	ctx context.Context, db *store.DB, domain Domain, progress Progress,
+	ctx context.Context, db *store.DB, progress Progress,
 ) ([]gate.Decision, error) {
 	deps := r.Deps
 	policy := gate.NewPolicy(deps.Config.Gate)
@@ -633,7 +639,7 @@ func (r *StageRunner) stageGate(
 	classifier := r.gateClassifier()
 
 	// DNS CNAME records and IP records feed the classifier.
-	dnsRecords, err := db.ListDNS(ctx, "CNAME", 100000)
+	dnsRecords, err := db.ListDNS(ctx, "CNAME", maxListRows)
 	if err != nil {
 		return nil, err
 	}
@@ -695,7 +701,7 @@ func (r *StageRunner) stageGate(
 		}
 	}
 
-	subdomains, err := db.ListSubdomains(ctx, "", 100000)
+	subdomains, err := db.ListSubdomains(ctx, "", maxListRows)
 	if err != nil {
 		return nil, err
 	}
@@ -763,7 +769,7 @@ func (r *StageRunner) stageCatchall(
 	if err != nil {
 		return decisions, fmt.Errorf("catchall apex: %w", err)
 	}
-	dormant, err := db.DormantHostnames(ctx, 100000)
+	dormant, err := db.DormantHostnames(ctx, maxListRows)
 	if err != nil {
 		return decisions, err
 	}
@@ -987,14 +993,14 @@ func (r *StageRunner) stageSurface(
 	crawlHosts := splitGateHosts(decisions)
 	// Dormant hosts (typed DNS absence observed on a previous crawl or
 	// this run's attribution) never re-crawl: dead is not broken.
-	dormant, err := db.DormantHostnames(ctx, 100000)
+	dormant, err := db.DormantHostnames(ctx, maxListRows)
 	if err != nil {
 		return crawlFailed, err
 	}
 	crawlHosts = dropDormant(crawlHosts, dormant)
 	// Subdomain rows double as the host-to-IP map the per-IP dispatch
 	// groups on; the same read feeds lane C's eligibility weights below.
-	subdomains, err := db.ListSubdomains(ctx, "", 100000)
+	subdomains, err := db.ListSubdomains(ctx, "", maxListRows)
 	if err != nil {
 		return crawlFailed, err
 	}
@@ -1056,7 +1062,7 @@ func (r *StageRunner) stageSurface(
 		// not re-crawl either: dead is not broken, the retry exists for
 		// transient provider clamps only. The set is re-read here so the
 		// retry pass never re-reads the stage-start snapshot.
-		freshDormant, dormantErr := db.DormantHostnames(ctx, 100000)
+		freshDormant, dormantErr := db.DormantHostnames(ctx, maxListRows)
 		if dormantErr != nil {
 			return crawlFailed, dormantErr
 		}
@@ -1097,7 +1103,7 @@ func (r *StageRunner) stageSurface(
 		// IPs that host more customer/proxy subdomains rank higher in
 		// the eligibility queue: the weight comes from the gate
 		// decisions joined with each hostname's resolved addresses.
-		subdomains, err := db.ListSubdomains(ctx, "", 100000)
+		subdomains, err := db.ListSubdomains(ctx, "", maxListRows)
 		if err != nil {
 			return crawlFailed, err
 		}
@@ -1116,7 +1122,7 @@ func (r *StageRunner) stageSurface(
 		}
 		var candidates []nmap.IPCandidate
 		for _, record := range ipRecords {
-			class := "customer"
+			class := string(gate.ClassCustomer)
 			if addr, parseErr := netip.ParseAddr(record.IP); parseErr == nil {
 				decision := classifier.Classify(gate.Input{
 					Hostname: record.IP, IPs: []netip.Addr{addr},
@@ -1362,7 +1368,7 @@ func pulseQueues(
 
 	// Host queues: unknown-class from the decisions, crawl-failed from
 	// the surface handoff. Dormant hosts never enter - dead is dead.
-	dormant, err := db.DormantHostnames(ctx, 100000)
+	dormant, err := db.DormantHostnames(ctx, maxListRows)
 	if err != nil {
 		return nil, 0, 0, err
 	}
@@ -1482,11 +1488,11 @@ func (r *StageRunner) stagePulse(
 	}
 
 	done := 0
-	for _, pulseTarget := range targets {
-		result, ok := resultsByUrl[pulseTarget.url]
-		if pulseTarget.hostQueue && ok {
-			result = pulseHostWithFallback(ctx, deps, progress, pulseTarget, result)
-			resultsByUrl[pulseTarget.url] = result
+	for _, entry := range targets {
+		result, ok := resultsByUrl[entry.url]
+		if entry.hostQueue && ok {
+			result = pulseHostWithFallback(ctx, deps, progress, entry, result)
+			resultsByUrl[entry.url] = result
 			if result.Classification != "" && result.URL != "" {
 				// The fallback's outcome supersedes the first attempt's
 				// stored row.
@@ -1505,17 +1511,16 @@ func (r *StageRunner) stagePulse(
 		// with the crawl's own rule. Unknown-class hosts are exempt:
 		// their class already tells the story. The gate runs on the
 		// recorded error text - no extra probe, no extra request.
-		if pulseTarget.hostQueue && result.Classification == surface.ClassificationFailed &&
-			!pulseTarget.unknown && pulseTarget.host != "" &&
-			isNXDomainErrorText(result.ErrorText) {
-			if err := db.MarkSubdomainDormant(ctx, pulseTarget.host); err != nil {
+		if pulseMarksDormant(entry, result) {
+			if err := db.MarkSubdomainDormant(ctx, entry.host); err != nil {
 				return err
 			}
 		}
 		if ctx.Err() != nil {
 			// Stop and keep: the run is canceling, everything written so
-			// far survives.
-			return nil
+			// far survives. The error propagates like the sibling stages
+			// so the stage contract never misreads a stop as success.
+			return ctx.Err()
 		}
 		done++
 		progress.SetStage(ctx, "pulse", done, len(targets))
@@ -1535,13 +1540,13 @@ func (r *StageRunner) stagePulse(
 // classification replaces the failed attempt's.
 func pulseHostWithFallback(
 	ctx context.Context, deps StageDeps, progress Progress,
-	pulseTarget pulseTarget, first surface.PulseResult,
+	entry pulseTarget, first surface.PulseResult,
 ) surface.PulseResult {
 	if first.Classification != surface.ClassificationFailed ||
 		!isSchemeFallbackErrorText(first.ErrorText) {
 		return first
 	}
-	fallbackURL := "http://" + pulseTarget.host + "/"
+	fallbackURL := "http://" + entry.host + "/"
 	fallbackResults, err := (&surface.PulseChecker{
 		Client: deps.Fetch,
 		Limiter: surface.NewThrottle(
@@ -1553,9 +1558,19 @@ func pulseHostWithFallback(
 	if err != nil || len(fallbackResults) == 0 || fallbackResults[0].URL == "" {
 		return first
 	}
-	progress.Logf(ctx, "pulse", "debug", pulseTarget.host,
+	progress.Logf(ctx, "pulse", "debug", entry.host,
 		"pulse scheme fallback", "%s -> %s", first.URL, fallbackURL)
 	return fallbackResults[0]
+}
+
+// pulseMarksDormant is the stage's single dormancy gate: a host-queue
+// failure carrying typed DNS-absence text on a named, non-unknown-class
+// host marks the subdomain dormant. The test pins this exact function
+// so the shipped condition cannot drift from the tested one.
+func pulseMarksDormant(target pulseTarget, result surface.PulseResult) bool {
+	return target.hostQueue && result.Classification == surface.ClassificationFailed &&
+		!target.unknown && target.host != "" &&
+		isNXDomainErrorText(result.ErrorText)
 }
 
 // pulseTargetURLs extracts the URL strings from the combined queue.
@@ -1569,14 +1584,14 @@ func pulseTargetURLs(targets []pulseTarget) []string {
 
 // stageTakeover confirms candidates from the scout CNAME stage.
 func (r *StageRunner) stageTakeover(
-	ctx context.Context, db *store.DB, domain Domain, runID int64, progress Progress,
+	ctx context.Context, db *store.DB, runID int64, progress Progress,
 ) error {
 	deps := r.Deps
 	subdomains, err := db.ListSubdomains(ctx, "", deps.Config.Scout.TakeoverMaxSubdomains)
 	if err != nil {
 		return err
 	}
-	dnsRecords, err := db.ListDNS(ctx, "CNAME", 100000)
+	dnsRecords, err := db.ListDNS(ctx, "CNAME", maxListRows)
 	if err != nil {
 		return err
 	}
@@ -1588,12 +1603,12 @@ func (r *StageRunner) stageTakeover(
 	confirmer := &takeover.Confirmer{Client: deps.Fetch, Sets: deps.Sigs}
 	var candidates []takeover.Candidate
 	for _, row := range subdomains {
-		target_, exists := cnameByOwner[strings.ToLower(row.Hostname)]
+		cnameTarget, exists := cnameByOwner[strings.ToLower(row.Hostname)]
 		if !exists {
 			continue
 		}
 		candidates = append(candidates, takeover.Candidate{
-			Hostname: row.Hostname, CNAMETarget: target_,
+			Hostname: row.Hostname, CNAMETarget: cnameTarget,
 		})
 		if len(candidates) >= deps.Config.Scout.TakeoverMaxCandidates {
 			break
@@ -1644,7 +1659,7 @@ func (r *StageRunner) stageCVE(ctx context.Context, db *store.DB, domain Domain,
 	seenProducts := map[string]bool{}
 	// Decomposed tech_versions inventory: the primary CVE input, built
 	// by the crawl's tech regex, custom field, and asset URL evidence.
-	techVersions, err := db.ListTechVersions(ctx, "", 100000)
+	techVersions, err := db.ListTechVersions(ctx, "", maxListRows)
 	if err != nil {
 		return err
 	}
@@ -1668,11 +1683,11 @@ func (r *StageRunner) stageCVE(ctx context.Context, db *store.DB, domain Domain,
 	// Bundle dependency inventory. License-banner captures name
 	// products ("jQuery Zoom"), not npm packages, so only path-marker
 	// deps carry npm identity into CVE matching.
-	deps_, err := db.ListBundleDeps(ctx, 500)
+	bundleDeps, err := db.ListBundleDeps(ctx, maxListRows)
 	if err != nil {
 		return err
 	}
-	for _, dep := range deps_ {
+	for _, dep := range bundleDeps {
 		if dep.Provenance != bundleDepProvenancePath {
 			continue
 		}
@@ -1697,7 +1712,7 @@ func (r *StageRunner) stageCVE(ctx context.Context, db *store.DB, domain Domain,
 	}
 
 	passer := deps.Passer
-	memo := dbMemo{db: db}
+	memo := dbMemo{db: db, ttlHours: deps.Config.CVE.MemoTTLHours}
 	// CVE progress runs through the single counter: evaluated products
 	// out of the product total. The totals are known before the pass
 	// starts, so the display is honest from the first poll.
@@ -1705,6 +1720,12 @@ func (r *StageRunner) stageCVE(ctx context.Context, db *store.DB, domain Domain,
 	findings, err := passer.Run(ctx, inputs, memo,
 		deps.Config.CVE.MaxProductsPerPass, deps.Config.CVE.ResultCap,
 		func(product string, index, total int) {
+			// index -1 is the pass's failure summary, not a progress
+			// tick: SetStage would corrupt the counter, so it only logs.
+			if index < 0 {
+				progress.Logf(ctx, "cve", "warn", target, "cve products failed", "%s", product)
+				return
+			}
 			progress.SetStage(ctx, "cve", index, total)
 			if index%5 == 0 || index == total {
 				progress.Logf(ctx, "cve", "info", target, "cve progress",
@@ -1714,13 +1735,32 @@ func (r *StageRunner) stageCVE(ctx context.Context, db *store.DB, domain Domain,
 	if err != nil && ctx.Err() == nil {
 		return err
 	}
+	// One advisory can match several products in the same pass (keyword
+	// search overlap). Merge the product sets before writing so the
+	// stored row attributes the CVE to every product it matched, not
+	// just the last writer.
+	byID := map[string]*store.CVE{}
+	var ordered []*store.CVE
 	for _, finding := range findings {
-		if err := db.UpsertCVE(ctx, store.CVE{
+		if existing, ok := byID[finding.ID]; ok {
+			merged := make([]string, 0, len(existing.MatchedPackages)+len(finding.MatchedPackages))
+			merged = append(merged, existing.MatchedPackages...)
+			merged = append(merged, finding.MatchedPackages...)
+			slices.Sort(merged)
+			existing.MatchedPackages = slices.Compact(merged)
+			continue
+		}
+		row := &store.CVE{
 			ID: finding.ID, Sources: finding.Sources, Published: finding.Published,
 			CVSS: finding.CVSS, KEV: finding.KEV, EPSS: finding.EPSS,
 			NPMSScore: finding.NPMSScore, Description: finding.Description,
 			MatchedPackages: finding.MatchedPackages,
-		}); err != nil {
+		}
+		byID[finding.ID] = row
+		ordered = append(ordered, row)
+	}
+	for _, row := range ordered {
+		if err := db.UpsertCVE(ctx, *row); err != nil {
 			return err
 		}
 	}
@@ -1731,11 +1771,13 @@ func (r *StageRunner) stageCVE(ctx context.Context, db *store.DB, domain Domain,
 // dbMemo adapts the store's cve_memo table to the cve.MemoStore
 // interface.
 type dbMemo struct {
-	db *store.DB
+	db       *store.DB
+	ttlHours int
 }
 
 func (m dbMemo) Get(ctx context.Context, product, queryKey string) (string, error) {
-	return m.db.GetCVEMemo(ctx, product, queryKey)
+	return m.db.GetCVEMemo(ctx, product, queryKey,
+		time.Duration(m.ttlHours)*time.Hour)
 }
 
 func (m dbMemo) Put(ctx context.Context, product, queryKey, resultJSON string, fetchedAt time.Time) error {

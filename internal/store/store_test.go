@@ -323,6 +323,7 @@ func TestSanitizeDomainRejectsUnsafe(t *testing.T) {
 		{"space rejected", "ex ample.com", true},
 		{"slash rejected", "ex/ample.com", true},
 		{"control char rejected", "ex\tample.com", true},
+		{"replacement rune rejected", "ex\ufffdample.com", true},
 		{"traversal rejected", "example..com", true},
 		{"empty rejected", "", true},
 	}
@@ -612,19 +613,30 @@ func TestCVEMemoRoundTrip(t *testing.T) {
 	db := openTestDB(t)
 	ctx := context.Background()
 
-	_, err := db.GetCVEMemo(ctx, "nginx", "k=nginx")
+	_, err := db.GetCVEMemo(ctx, "nginx", "k=nginx", time.Hour)
 	if err == nil {
 		t.Fatal("memo miss must error")
 	}
 	if err := db.PutCVEMemo(ctx, "nginx", "k=nginx", `[{"id":"CVE-1"}]`, time.Now()); err != nil {
 		t.Fatalf("PutCVEMemo: %v", err)
 	}
-	result, err := db.GetCVEMemo(ctx, "nginx", "k=nginx")
+	result, err := db.GetCVEMemo(ctx, "nginx", "k=nginx", time.Hour)
 	if err != nil {
 		t.Fatalf("GetCVEMemo: %v", err)
 	}
 	if result != `[{"id":"CVE-1"}]` {
 		t.Fatalf("memo value wrong: %q", result)
+	}
+	// An entry older than the TTL reads as a miss: expired entries
+	// re-query instead of pinning stale results. The fixture writes a
+	// genuinely stale timestamp directly - a fresh put is younger than
+	// any positive TTL by construction.
+	stale := time.Now().Add(-24 * time.Hour)
+	if err := db.PutCVEMemo(ctx, "nginx", "k=nginx", `[{"id":"CVE-2"}]`, stale); err != nil {
+		t.Fatalf("PutCVEMemo stale: %v", err)
+	}
+	if _, err := db.GetCVEMemo(ctx, "nginx", "k=nginx", time.Hour); err == nil {
+		t.Fatal("expired memo must read as a miss")
 	}
 }
 

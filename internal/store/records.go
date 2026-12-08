@@ -102,7 +102,7 @@ func (d *DB) ListIPRecords(ctx context.Context, query string, limit int) ([]IPRe
 		row.InternetDBTags = splitPack(tags)
 		out = append(out, row)
 	}
-	return out, rows.Err()
+	return out, wrap("iterate ip records", rows.Err())
 }
 
 // CountIPRecords returns the IP row count.
@@ -173,7 +173,7 @@ func (d *DB) ListPorts(ctx context.Context, query string, limit int) ([]Port, er
 		row.Hostnames = splitPack(hostnames)
 		out = append(out, row)
 	}
-	return out, rows.Err()
+	return out, wrap("iterate ports", rows.Err())
 }
 
 // UpsertTakeover writes one takeover candidacy row. runID stamps
@@ -229,7 +229,7 @@ func (d *DB) ListTakeover(ctx context.Context, limit int) ([]Takeover, error) {
 		row.Confirmed = confirmed == 1
 		out = append(out, row)
 	}
-	return out, rows.Err()
+	return out, wrap("iterate takeover", rows.Err())
 }
 
 // AddMailFinding records one mail posture finding.
@@ -276,7 +276,7 @@ func (d *DB) ListMailFindings(ctx context.Context, limit int) ([]MailFinding, er
 		}
 		out = append(out, row)
 	}
-	return out, rows.Err()
+	return out, wrap("iterate mail findings", rows.Err())
 }
 
 // MailRecord is one row of mail_records.
@@ -313,7 +313,7 @@ func (d *DB) ListMailRecords(ctx context.Context, query string, limit int) ([]Ma
 		}
 		out = append(out, row)
 	}
-	return out, rows.Err()
+	return out, wrap("iterate mail records", rows.Err())
 }
 
 // UpsertCVE writes one CVE result row.
@@ -376,15 +376,19 @@ func (d *DB) ListCVEs(ctx context.Context, limit int) ([]CVE, error) {
 		row.KEV = kev == 1
 		out = append(out, row)
 	}
-	return out, rows.Err()
+	return out, wrap("iterate cves", rows.Err())
 }
 
-// GetCVEMemo reads one memo entry; isNoRows reports a miss.
-func (d *DB) GetCVEMemo(ctx context.Context, product, queryKey string) (string, error) {
+// GetCVEMemo reads one memo entry; isNoRows reports a miss. Entries
+// older than the TTL are treated as a miss so advisories published
+// after the first lookup still surface on a later pass.
+func (d *DB) GetCVEMemo(ctx context.Context, product, queryKey string, ttl time.Duration) (string, error) {
 	var result string
+	cutoff := time.Now().UTC().Add(-ttl).Format(time.RFC3339)
 	err := d.db.QueryRowContext(ctx,
-		`SELECT result_json FROM cve_memo WHERE product = ? AND query_key = ?`,
-		product, queryKey).Scan(&result)
+		`SELECT result_json FROM cve_memo
+		 WHERE product = ? AND query_key = ? AND fetched_at > ?`,
+		product, queryKey, cutoff).Scan(&result)
 	if err != nil {
 		return "", err
 	}

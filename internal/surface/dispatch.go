@@ -33,7 +33,9 @@ type Coordinator struct {
 	// OnHostDone fires once per finished host with the crawl outcome:
 	// the error the crawl function returned (nil on success) plus
 	// whether the crawl produced no successful page data (allFetches,
-	// set by the caller from its miner stats).
+	// set by the caller from its miner stats). The callback must be
+	// safe for concurrent use: parallel workers inside one group call
+	// it as each host finishes.
 	OnHostDone func(ip, host string, crawlErr error, failed bool)
 
 	// mu guards stats across DispatchCrawl and the RecordFetchTimeout
@@ -48,6 +50,7 @@ type Coordinator struct {
 
 // statFor returns the IP's live stat, creating one in the pending pool
 // when dispatch has not started (or already finished) for that IP.
+// The caller must hold c.mu.
 func (c *Coordinator) statFor(ip string) *GroupStat {
 	if stat, ok := c.stats[ip]; ok {
 		return stat
@@ -290,12 +293,16 @@ func (l *IPLedger) Available(ip string, now time.Time) bool {
 
 // waitAvailable blocks until the IP exits cooldown or the context
 // ends. The boolean reports a cooldown retry: the caller counted a
-// wait, so the health row's cooldown_retries reflects it.
+// wait, so the health row's cooldown_retries reflects it. A re-park
+// that lands while the waiter sleeps loops back around: it keeps
+// waiting until the new park expires, and the retry count grows by
+// one per completed wait, not per park event.
 func (l *IPLedger) waitAvailable(ctx context.Context, ip string) (bool, error) {
+	retried := false
 	for {
 		now := l.now()
 		if l.Available(ip, now) {
-			return false, nil
+			return retried, nil
 		}
 		l.mu.Lock()
 		until := l.parkedUntil[ip]
@@ -310,15 +317,9 @@ func (l *IPLedger) waitAvailable(ctx context.Context, ip string) (bool, error) {
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return false, ctx.Err()
+			return retried, ctx.Err()
 		case <-timer.C:
-			l.mu.Lock()
-			_, stillParked := l.parkedUntil[ip]
-			if !stillParked || !l.now().Before(l.parkedUntil[ip]) {
-				delete(l.parkedUntil, ip)
-			}
-			l.mu.Unlock()
-			return true, nil
+			retried = true
 		}
 	}
 }

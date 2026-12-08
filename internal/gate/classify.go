@@ -69,9 +69,11 @@ func NewClassifier(attribution []signatures.AttributionEntry) *Classifier {
 }
 
 // Classify applies the fixed signal order: wildcard pattern, private
-// range, CNAME suffix lookup, IP CIDR membership. The ASN signal is
-// logged alongside but never decides (secondary signal). Absence of a
-// platform signature on a direct A record means customer.
+// range, CNAME suffix lookup, IP CIDR membership. The Cymru ASN
+// contributes only the hosting label, appended by the run layer
+// (jobs.Runner) after classification - the classifier never logs and
+// never decides on it. Absence of a platform signature on a direct A
+// record means customer.
 func (c *Classifier) Classify(in Input) Decision {
 	decision := Decision{Hostname: in.Hostname, Class: ClassCustomer}
 

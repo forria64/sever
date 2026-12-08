@@ -20,6 +20,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -163,12 +164,13 @@ func (f *Fetcher) refreshOne(ctx context.Context, source signatures.CidrSource) 
 	return ""
 }
 
-// Prefixes returns the parsed prefixes for one source; empty when the
-// source has never loaded.
+// Prefixes returns a copy of the parsed prefixes for one source; empty
+// when the source has never loaded. The copy keeps callers from
+// mutating the cached slice in place.
 func (f *Fetcher) Prefixes(sourceName string) []netip.Prefix {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.loaded[sourceName]
+	return slices.Clone(f.loaded[sourceName])
 }
 
 func (f *Fetcher) cachePath(name string) string {

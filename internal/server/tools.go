@@ -429,7 +429,11 @@ func (s *Server) clearTargets(
 		}
 		s.Manager.CancelAll()
 		for _, domain := range domains {
-			if err := s.Store.Delete(domain); err != nil {
+			// Route through DeleteTarget, not Store.Delete: the manager
+			// re-checks the registry under its lock, so a probe racing
+			// this loop cannot start a run whose database is deleted
+			// under the live writer.
+			if err := s.Manager.DeleteTarget(domain); err != nil {
 				if s.Logger != nil {
 					s.Logger.Error("clear-all delete failed", "domain", domain, "error", err)
 				}

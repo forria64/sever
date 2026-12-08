@@ -35,7 +35,8 @@ func TestCrossHostRedirectTargetRejectsOtherErrors(t *testing.T) {
 // TestDocPathAttributionShape pins that probe docs carry the doc's own
 // host when present (attribution follows the resource, never the
 // containing page). The crawler-side wiring is covered by
-// TestProbeDocPathsAttributesOffApexDoc below through the crawl seam.
+// TestProbeDocPathsAttributesOffApexDoc in docprobe_test.go through
+// the crawl seam.
 func TestDocTypeFromContentType(t *testing.T) {
 	cases := map[string]string{
 		"application/pdf": "pdf",

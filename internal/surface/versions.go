@@ -186,7 +186,7 @@ var namedVersionPattern = regexp.MustCompile(`(?i)([a-z][a-z0-9_.-]{1,40}?)[-/@_
 // ExtractAssetVersions mines product/version pairs from asset URL
 // shapes in body text. Curated asset patterns run first and own the
 // URLs they match: the generic fallback then covers ver-style queries
-// (resolved through literal path prefixes, then display names) and
+// (resolved through the literals' paths entries, then display names) and
 // name-adjacent versions (resolved through the display name index),
 // but skips tokens a curated pattern already claimed - otherwise a
 // plugin asset under wp-content would claim its version twice, once
@@ -319,15 +319,16 @@ func isTokenChar(r rune) bool {
 }
 
 // assetQueryProduct resolves the product behind a ?ver= reference
-// through the literal path prefixes only (with the unowned-path
-// carve-outs). A display-name contains-loop over the token is
-// structurally unsound: a vendored lib under
-// woocommerce/assets/js/accounting/?ver=0.4.2 or a path that merely
-// spells "frontend" would claim the lib's version for whatever name
-// happens to be a substring. Display names enter through the
-// name-adjacent version path instead, where the prefix is exact.
-// names is the caller's prebuilt product name index; the ver= loop
-// runs per token, so the index is built once per ExtractAssetVersions.
+// through the literals' paths entries (with the unowned-path
+// carve-outs). A paths entry matches as a substring of the token, not
+// a strict prefix: the entries are path fragments
+// ("/wp-content/plugins/woocommerce/"), and the unowned-path
+// carve-outs plus the display-name contains-loop exclusion exist
+// because substring matching over names is unsound. Display names
+// enter through the name-adjacent version path instead, where the
+// prefix is exact. names is the caller's prebuilt product name index;
+// the ver= loop runs per token, so the index is built once per
+// ExtractAssetVersions.
 func assetQueryProduct(token string, sets *signatures.Sets, names map[string]string) string {
 	return productForURLPathNamed(token, sets, names)
 }

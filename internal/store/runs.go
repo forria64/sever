@@ -94,7 +94,7 @@ func (d *DB) ListRuns(ctx context.Context, limit int) ([]Run, error) {
 		}
 		runs = append(runs, run)
 	}
-	return runs, rows.Err()
+	return runs, wrap("iterate runs", rows.Err())
 }
 
 // RunningRuns lists runs still marked running (used for restart
@@ -116,7 +116,7 @@ func (d *DB) RunningRuns(ctx context.Context) ([]Run, error) {
 		}
 		runs = append(runs, run)
 	}
-	return runs, rows.Err()
+	return runs, wrap("iterate running runs", rows.Err())
 }
 
 // Run is one row of the runs table.

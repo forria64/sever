@@ -34,10 +34,10 @@ func stubArchiveServer(query *string) *httptest.Server {
 // restores the originals at cleanup.
 func swapEndpoints(t *testing.T, url string) {
 	t.Helper()
-	origWayback, origOTX, origCC, origUrlscan := waybackEndpoint, otxEndpoint, ccEndpoint, urlscanEndpoint
-	waybackEndpoint, otxEndpoint, ccEndpoint, urlscanEndpoint = url, url, url, url
+	origWayback, origCC, origUrlscan := waybackEndpoint, ccEndpoint, urlscanEndpoint
+	waybackEndpoint, ccEndpoint, urlscanEndpoint = url, url, url
 	t.Cleanup(func() {
-		waybackEndpoint, otxEndpoint, ccEndpoint, urlscanEndpoint = origWayback, origOTX, origCC, origUrlscan
+		waybackEndpoint, ccEndpoint, urlscanEndpoint = origWayback, origCC, origUrlscan
 	})
 }
 

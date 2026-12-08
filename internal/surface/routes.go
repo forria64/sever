@@ -91,9 +91,10 @@ func ExtractRoutes(body []byte, max int) []RouteHit {
 
 // nextManifestRoutes parses Next.js build manifests: JSON objects whose
 // keys are page routes. Route-shaped keys only, sorted for deterministic
-// output under the cap.
+// output under the cap. RawMessage values keep the same key extraction
+// without allocating the value trees.
 func nextManifestRoutes(body []byte, max int) []RouteHit {
-	var manifest map[string]any
+	var manifest map[string]json.RawMessage
 	if err := json.Unmarshal(body, &manifest); err != nil {
 		return nil
 	}

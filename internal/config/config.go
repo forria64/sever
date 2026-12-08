@@ -15,12 +15,19 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/BurntSushi/toml"
 )
+
+// dnsUpstreamNamePattern accepts the host part of a resolver address:
+// letters, digits, dots, and hyphens, at least one letter present so a
+// bare string of punctuation fails.
+var dnsUpstreamNamePattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$`)
 
 //go:embed default_config.toml
 var defaultConfigTOML string
@@ -154,6 +161,10 @@ type CVEConfig struct {
 	MaxProductsPerPass int     `toml:"max_products_per_pass"`
 	ResultCap          int     `toml:"result_cap"`
 	EPSSBatchSize      int     `toml:"epss_batch_size"`
+	// MemoTTLHours bounds how long a memoized CVE pass result is
+	// trusted; older entries re-query so advisories published after
+	// the first lookup are not missed forever.
+	MemoTTLHours int `toml:"memo_ttl_hours"`
 }
 
 // LogsConfig bounds run retention.
@@ -460,6 +471,7 @@ func (c *Config) Validate() error {
 	positiveInt("cve", "max_products_per_pass", c.CVE.MaxProductsPerPass)
 	positiveInt("cve", "result_cap", c.CVE.ResultCap)
 	positiveInt("cve", "epss_batch_size", c.CVE.EPSSBatchSize)
+	positiveInt("cve", "memo_ttl_hours", c.CVE.MemoTTLHours)
 
 	positiveInt("logs", "keep_runs", c.Logs.KeepRuns)
 	positiveInt("logs", "max_events_per_run", c.Logs.MaxEventsPerRun)
@@ -479,10 +491,36 @@ func (c *Config) Validate() error {
 		}
 	}
 
+	// dns.upstream: empty means the system resolver; anything set must
+	// be a host or host:port, so a malformed value fails startup
+	// instead of failing every lookup mid-run.
+	if u := c.DNS.Upstream; u != "" && !dnsUpstreamShaped(u) {
+		errs = append(errs, fmt.Errorf("dns.upstream %q is not a host or host:port", u))
+	}
+
 	if len(errs) > 0 {
 		return errors.Join(errs...)
 	}
 	return nil
+}
+
+// dnsUpstreamShaped reports whether the value reads as a resolver
+// address: a hostname or IP, optionally with a port. SplitHostPort
+// splits "https://dns.example.com" into a bare "https", so the check
+// looks for a scheme marker first and the name pattern rejects the
+// punctuation-only remainder.
+func dnsUpstreamShaped(value string) bool {
+	if strings.Contains(value, "://") {
+		return false
+	}
+	host := value
+	if hostPort, _, err := net.SplitHostPort(value); err == nil {
+		host = hostPort
+	}
+	if strings.ContainsAny(host, "/:?#") {
+		return false
+	}
+	return net.ParseIP(host) != nil || dnsUpstreamNamePattern.MatchString(strings.ToLower(host))
 }
 
 func validateHostnames(section string, hostnames []string) error {

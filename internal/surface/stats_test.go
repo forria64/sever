@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/forria/sever/internal/fetch"
 	"github.com/forria/sever/internal/signatures"
@@ -46,7 +47,7 @@ func TestCrawlReportsPerHostStats(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := fetch.New(fetch.Config{Timeout: 5_000_000_000, MaxBodyBytes: 1 << 20})
+	client := fetch.New(fetch.Config{Timeout: 5 * time.Second, MaxBodyBytes: 1 << 20})
 	miner := &statsMiner{}
 	var stats []CrawlStats
 	crawler := NewCrawler(client, &signatures.Sets{}, Limits{

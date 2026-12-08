@@ -13,10 +13,10 @@ import (
 	"time"
 )
 
-// Archive caps (hardcoded law).
+// Archive caps (hardcoded law). Timeout and worker counts are config
+// keys; the row and page limits stay laws because they bound what one
+// source may contribute to the merged inventory.
 const (
-	archiveTimeoutSeconds  = 75
-	archiveWorkers         = 4
 	waybackRowLimit        = 50000
 	commonCrawlResultLimit = 5000
 	urlscanPageSize        = 100
@@ -174,7 +174,6 @@ func mergeArchiveResults(results []ArchiveResult, target string, cap int) []URLR
 // httptest servers.
 var (
 	waybackEndpoint = "https://web.archive.org/cdx/search/cdx"
-	otxEndpoint     = "https://otx.alienvault.com/api/v1/indicators/domain"
 	ccEndpoint      = "https://index.commoncrawl.org"
 	urlscanEndpoint = "https://urlscan.io/api/v1/search/"
 )
@@ -203,41 +202,6 @@ func fetchWayback(ctx context.Context, httpClient *http.Client, target string, l
 // The service may re-open keyless indicator access; the code stays.
 //
 //nolint:unused // dormant service adapter, kept for re-enablement
-func fetchOTXURLs(ctx context.Context, httpClient *http.Client, target string, limit int) ([]string, error) {
-	const (
-		pageSize  = 100
-		pageLimit = 100
-	)
-	var urls []string
-	for page := 1; page <= pageLimit && len(urls) < limit; page++ {
-		endpoint := fmt.Sprintf(
-			"%s/%s/url_list?limit=%d&page_num=%d",
-			otxEndpoint, url.PathEscape(target), pageSize, page)
-		var payload struct {
-			URLList []struct {
-				URL string `json:"url"`
-			} `json:"url_list"`
-			HasNext bool `json:"has_next"`
-		}
-		err := fetchJSON(ctx, httpClient, endpoint, &payload)
-		if err != nil {
-			if page == 1 {
-				return nil, err
-			}
-			break
-		}
-		for _, entry := range payload.URLList {
-			urls = append(urls, entry.URL)
-		}
-		if !payload.HasNext {
-			break
-		}
-	}
-	if len(urls) > limit {
-		urls = urls[:limit]
-	}
-	return urls, nil
-}
 
 // commonCrawlLinePattern extracts the JSON object from each response
 // line (the index prefixes lines with metadata).
@@ -265,13 +229,13 @@ func fetchCommonCrawl(ctx context.Context, httpClient *http.Client, target strin
 		return nil, err
 	}
 	defer func() { _ = res.Body.Close() }()
-	if res.StatusCode == http.StatusForbidden {
-		return nil, nil
-	}
+	// A 403 is a blocked pull, not an empty result: the ArchivePull
+	// contract says a silent zero is never indistinguishable from a
+	// blocked pull, so the status surfaces like any other non-200.
 	if res.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("status %d", res.StatusCode)
 	}
-	body, err := io.ReadAll(io.LimitReader(res.Body, 64<<20))
+	body, err := io.ReadAll(io.LimitReader(res.Body, maxEnumBodyBytes))
 	if err != nil {
 		return nil, err
 	}

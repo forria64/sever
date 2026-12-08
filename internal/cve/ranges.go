@@ -226,10 +226,10 @@ func nodeAffectsVersion(node cpeNode, identity productIdentity, version string, 
 // behavior); a record whose configuration names no matching product
 // never reported anything real and drops.
 func affectsPinnedVersion(config nvdConfigurations, token string, version string, synonyms cpeSynonyms) bool {
-	identity := identityOf(token)
 	if len(config) == 0 {
 		return true
 	}
+	identity := identityOf(token)
 	for _, entry := range config {
 		for _, node := range entry.Nodes {
 			if nodeAffectsVersion(node, identity, version, synonyms) {

@@ -7,11 +7,13 @@ package ip
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/netip"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -101,7 +103,16 @@ func (a *Attributor) Attribute(ctx context.Context, addr netip.Addr) (Attributio
 	ptrCtx, cancel := context.WithTimeout(ctx, PtrQueryTimeout)
 	defer cancel()
 	names, err := net.DefaultResolver.LookupAddr(ptrCtx, addr.String())
-	if err == nil && len(names) > 0 {
+	if err != nil {
+		// PTR absence is a fact, but a transport failure is a source
+		// problem: sibling lookups record theirs, so PTR breakage is
+		// visible instead of reading as PTR absence. DNS absence
+		// (rcode nxdomain, no PTR published) stays silent.
+		var dnsErr *net.DNSError
+		if !errors.As(err, &dnsErr) && attr.Error == "" {
+			attr.Error = fmt.Sprintf("ptr: %v", err)
+		}
+	} else if len(names) > 0 {
 		attr.PTR = strings.TrimSuffix(names[0], ".")
 	}
 
@@ -166,12 +177,11 @@ func parseCymru(record string) (int, string, string, error) {
 	if len(asnField) == 0 {
 		return 0, "", "", fmt.Errorf("no ASN in %q", record)
 	}
-	asn := 0
-	for _, r := range asnField[0] {
-		if r < '0' || r > '9' {
-			break
-		}
-		asn = asn*10 + int(r-'0')
+	// A non-numeric first token is a parse error, not ASN 0: the
+	// hand-rolled digit loop silently yielded an in-band zero.
+	asn, err := strconv.Atoi(asnField[0])
+	if err != nil {
+		return 0, "", "", fmt.Errorf("cymru asn %q: %w", asnField[0], err)
 	}
 	return asn, parts[2], parts[1], nil
 }

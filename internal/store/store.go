@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
 
 	_ "modernc.org/sqlite"
 )
@@ -32,7 +33,8 @@ func New(targetsDir string) (*Store, error) {
 // sanitizeDomain makes a domain safe as a filename: the server layer
 // validates domains before they get here, so anything unsafe is a bug
 // and fails loudly rather than silently mangling the path. The check
-// set mirrors jobs.NormalizeDomain's forbidden characters.
+// set mirrors jobs.NormalizeDomain's forbidden characters, including
+// the Unicode replacement rune that IDNA failures can leave behind.
 func sanitizeDomain(domain string) (string, error) {
 	cleaned := strings.ToLower(strings.TrimSuffix(domain, "."))
 	if cleaned == "" {
@@ -41,7 +43,9 @@ func sanitizeDomain(domain string) (string, error) {
 	if strings.ContainsAny(cleaned, ` /\:*?"<>|@#%`) {
 		return "", fmt.Errorf("unsafe domain %q", domain)
 	}
-	if strings.ContainsFunc(cleaned, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+	if strings.ContainsFunc(cleaned, func(r rune) bool {
+		return r < 0x20 || r == 0x7f || r == unicode.ReplacementChar
+	}) {
 		return "", fmt.Errorf("unsafe domain %q", domain)
 	}
 	if strings.Contains(cleaned, "..") {

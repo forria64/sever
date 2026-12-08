@@ -94,5 +94,5 @@ func (d *DB) ListCatchAll(ctx context.Context, runID int64, query string, limit 
 		row.HasBaseline = baselineFlag == 1
 		out = append(out, row)
 	}
-	return out, rows.Err()
+	return out, wrap("iterate catch_all", rows.Err())
 }

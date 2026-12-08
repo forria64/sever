@@ -291,6 +291,14 @@ const (
 	// minutes.
 	altchaMaxCounter = 10000
 
+	// altchaMaxCost and altchaMaxKeyLength bound the PBKDF2 grind's
+	// per-candidate cost: Cost is the HMAC iteration count and
+	// KeyLength the output size, both challenge-supplied, so a hostile
+	// endpoint inflating either defeats the maxnumber cap's protection
+	// without these clamps. Values exceeding the caps fail the solve.
+	altchaMaxCost      = 10000
+	altchaMaxKeyLength = 64
+
 	// altchaMinTime and altchaMaxTime mimic the human solve time the
 	// ALTCHA widget reports alongside the proof.
 	altchaMinTime = 100
@@ -362,6 +370,9 @@ func fetchAltchaChallenge(ctx context.Context, fetch pageFetch) (*altchaChalleng
 // the solve, and reached directly the result is unsolved.
 func solveAltcha(challenge *altchaChallenge) (derivedKey string, counter int, solved bool) {
 	limit := min(challenge.MaxNumber, altchaMaxCounter)
+	if challenge.Cost > altchaMaxCost || challenge.KeyLength > altchaMaxKeyLength {
+		return "", 0, false
+	}
 	nonce, err := hex.DecodeString(challenge.Nonce)
 	if err != nil {
 		return "", 0, false

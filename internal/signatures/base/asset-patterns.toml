@@ -80,16 +80,6 @@ product = "akismet"
 pattern = '/wp-content/plugins/akismet/.+\.js(?:\?ver=(\d+(?:\.\d+)+))?'
 
 [[asset_pattern]]
-name = "allyant-1"
-product = "allyant"
-pattern = '/accessible360/accessible-slick/slick/slick\.min\.js\?v=([\d\.]+)'
-
-[[asset_pattern]]
-name = "allyant-2"
-product = "allyant"
-pattern = '/npm/@accessible360/accessible-slick@([\d\.]+)/'
-
-[[asset_pattern]]
 name = "amaze-ui"
 product = "amaze-ui"
 pattern = '(?:((?:\d+\.)+\d+)\/(?:js\/)?)?amazeui(?:\/js\/jquery)?(?:\.widgets)?(?:\.helper)?(?:\.legacy)?(?:\.min)?\.js'

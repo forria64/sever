@@ -49,7 +49,7 @@ pattern = [{ regex = 'content="[^"]*aerocms', gate = 'content="' }]
 name = "akamai-bot-manager"
 source = "header"
 mode = "any"
-pattern = [{ regex = 'set-cookie:\s*_abck=|set-cookie:\s*bm_sv=|set-cookie:\s*ak_bmsc=|set-cookie:\s*bm_sz=|set-cookie:\s*bm_mi=', gate = "set-cookie:s" }]
+pattern = [{ regex = 'set-cookie:\s*_abck=|set-cookie:\s*bm_sv=|set-cookie:\s*ak_bmsc=|set-cookie:\s*bm_sz=|set-cookie:\s*bm_mi=', gate = "set-cookie:" }]
 
 [[tech_regex]]
 name = "apache"
@@ -82,7 +82,7 @@ pattern = [{ regex = '<!-- powerd by appcms (?:.*) -->', gate = "<!-- powerd by 
 name = "apprise-api"
 source = "body"
 mode = "all"
-pattern = [{ regex = '<title>\s*apprise api\s*</title>', gate = "apprise apis" }]
+pattern = [{ regex = '<title>\s*apprise api\s*</title>', gate = "<title>apprise api" }]
 
 [[tech_regex]]
 name = "autobahn-python"
@@ -94,7 +94,7 @@ pattern = [{ regex = '<h1>autobahnpython([ 0-9.]+)<\/h1>', gate = "<h1>autobahnp
 name = "bagisto"
 source = "body"
 mode = "all"
-pattern = [{ regex = '<meta\s+name="generator"\s+content="bagisto"', gate = 'name="generator"s' }]
+pattern = [{ regex = '<meta\s+name="generator"\s+content="bagisto"', gate = 'name="generator" content="bagisto' }]
 
 [[tech_regex]]
 name = "bahmni"
@@ -160,7 +160,7 @@ pattern = [{ regex = "craft_csrf_token", gate = "craft_csrf_token" }]
 name = "cups"
 source = "header"
 mode = "any"
-pattern = [{ regex = '(?mi)^server: cups\b', gate = "server: cupsb" }]
+pattern = [{ regex = '(?mi)^server: cups\b', gate = "server: cups" }]
 
 [[tech_regex]]
 name = "cvsweb"
@@ -178,7 +178,7 @@ pattern = [{ regex = "<title>[^<]*dataverse[^<]*</title>", gate = "dataverse" }]
 name = "default-codeigniter-page"
 source = "body"
 mode = "all"
-pattern = [{ regex = '^<title>welcome to codeigniter\s?(?:[0-9]!)?</title>$', gate = "<title>welcome to codeigniters" }]
+pattern = [{ regex = '^<title>welcome to codeigniter\s?(?:[0-9]!)?</title>$', gate = "<title>welcome to codeigniter" }]
 
 [[tech_regex]]
 name = "docusaurus"
@@ -262,7 +262,7 @@ pattern = [{ regex = "server: gabia", gate = "server: gabia" }]
 name = "galaxy-project"
 source = "body"
 mode = "all"
-pattern = [{ regex = '(?is)<title>\s*galaxy(?:\s*\|[^<]*)?\s*</title>', gate = "<title>s" }]
+pattern = [{ regex = '(?is)<title>\s*galaxy(?:\s*\|[^<]*)?\s*</title>', gate = "<title>galaxy" }]
 
 [[tech_regex]]
 name = "gitbook"
@@ -337,7 +337,7 @@ pattern = [{ regex = "<title>jirafeau[^<]*</title>", gate = "<title>jirafeau" }]
 name = "keila"
 source = "body"
 mode = "all"
-pattern = [{ regex = '(?is)<title>\s*sign in\s*·\s*keila\s*</title>', gate = "<title>s" }]
+pattern = [{ regex = '(?is)<title>\s*sign in\s*·\s*keila\s*</title>', gate = "<title>sign in" }]
 
 [[tech_regex]]
 name = "kener"
@@ -379,7 +379,7 @@ pattern = [{ regex = "^magento/.*$", gate = "magento/" }]
 name = "mailu"
 source = "body"
 mode = "all"
-pattern = [{ regex = '<title>mailu-admin\s*\|[^<]+</title>', gate = "<title>mailu-admins" }]
+pattern = [{ regex = '<title>mailu-admin\s*\|[^<]+</title>', gate = "<title>mailu-admin" }]
 
 [[tech_regex]]
 name = "materialize-css"
@@ -449,7 +449,7 @@ pattern = [{ regex = "nginx/[0-9.]+", gate = "nginx/" }]
 name = "nymea"
 source = "header"
 mode = "all"
-pattern = [{ regex = '(?mi)^server:\s*nymea/[0-9]', gate = "server:s" }]
+pattern = [{ regex = '(?mi)^server:\s*nymea/[0-9]', gate = "server:" }]
 
 [[tech_regex]]
 name = "omeka-s"
@@ -536,7 +536,7 @@ pattern = [{ regex = "<title>r-seenet (?:.*)</title>", gate = "<title>r-seenet "
 name = "sailsjs"
 source = "header"
 mode = "all"
-pattern = [{ regex = 'set-cookie:\s*sails\.sid=', gate = "set-cookie:s" }]
+pattern = [{ regex = 'set-cookie:\s*sails\.sid=', gate = "set-cookie:" }]
 
 [[tech_regex]]
 name = "semantic-ui"
@@ -617,7 +617,7 @@ pattern = [{ regex = "websphere application server", gate = "websphere applicati
 name = "winstone"
 source = "header"
 mode = "any"
-pattern = [{ regex = 'server:\s*winstone servlet engine\s*v?[0-9.]+|winstone/[0-9.]+|x-powered-by:\s*servlet/[0-9.]+\s*\(winstone/[0-9.]+\)', gate = "winstone servlet engines" }]
+pattern = [{ regex = 'server:\s*winstone servlet engine\s*v?[0-9.]+|winstone/[0-9.]+|x-powered-by:\s*servlet/[0-9.]+\s*\(winstone/[0-9.]+\)', gate = "winstone servlet engine" }]
 
 [[tech_regex]]
 name = "zigbee2mqtt"
@@ -635,7 +635,12 @@ pattern = [{ regex = '\./assets/index[.-][a-za-z0-9_-]+\.js', gate = "./assets/i
 name = "zk-framework"
 source = "body"
 mode = "any"
-pattern = [{ regex = 'zk framework v?([0-9.]+)|<!-- zk v?([0-9.]+) [\d\s\w]+ -->|zkau/web/js/zk/zk\.wpd\?v=([0-9.]+)|zkau/web/js/zk/zk\.js\?v=([0-9.]+)', gate = "zkau/web/js/zk/zk.wpd?v=" }]
+pattern = [
+  { regex = 'zk framework v?([0-9.]+)', gate = "zk framework" },
+  { regex = '<!-- zk v?([0-9.]+) [\d\s\w]+ -->', gate = "<!-- zk v" },
+  { regex = 'zkau/web/js/zk/zk\.wpd\?v=([0-9.]+)', gate = "zkau/web/js/zk/zk.wpd?v=" },
+  { regex = 'zkau/web/js/zk/zk\.js\?v=([0-9.]+)', gate = "zkau/web/js/zk/zk.js?v=" }
+]
 
 [[tech_regex]]
 name = "zurb-foundation"
@@ -667,7 +672,7 @@ source = "body"
 mode = "any"
 pattern = [
   { regex = 'adminer</a> <span class="version">([\d.]+)</span>', gate = "adminer</a> <span class=\"version\">" },
-  { regex = '''onclick="bodyclick\(event\);" onload="verifyversion\('([\d.]+)'\);">''', gate = "onclick=\"bodyclickevent;\" onload=\"verifyversion'" }
+  { regex = '''onclick="bodyclick\(event\);" onload="verifyversion\('([\d.]+)'\);">''', gate = '''onclick="bodyclick(event);" onload="verifyversion' ''' }
 ]
 
 [[tech_regex]]
@@ -737,7 +742,7 @@ pattern = [{ regex = 'angie(?:/([\d\.]+))?', gate = "server:" }]
 name = "antibot-cloud"
 source = "body"
 mode = "any"
-pattern = [{ regex = 'antibot\.cloud\sv\.\s([\d\.]+)', gate = "antibotcloud" }]
+pattern = [{ regex = 'antibot\.cloud\sv\.\s([\d\.]+)', gate = "antibot.cloud" }]
 
 [[tech_regex]]
 name = "apache-apisix"
@@ -1094,7 +1099,7 @@ pattern = [{ regex = 'name="generator" content="ghost(?:\s([\d.]+))?"', gate = "
 name = "gitea"
 source = "body"
 mode = "any"
-pattern = [{ regex = '<div class="ui left">\n\s+© gitea version: ([\d.]+)', gate = "<div class=\"ui left\">n" }]
+pattern = [{ regex = '<div class="ui left">\n\s+© gitea version: ([\d.]+)', gate = "© gitea version:" }]
 
 [[tech_regex]]
 name = "glassfish"
@@ -1150,7 +1155,7 @@ pattern = [{ regex = 'hp-ilo-server(?:/([\d.]+))?', gate = "server:" }]
 name = "haddock"
 source = "body"
 mode = "any"
-pattern = [{ regex = '<p>produced by <a href="http://www\.haskell\.org/haddock/">haddock</a> version ([0-9.]+)</p>', gate = "<p>produced by <a href=\"http://wwwhaskellorg/haddock/\">haddock</a> version " }]
+pattern = [{ regex = '<p>produced by <a href="http://www\.haskell\.org/haddock/">haddock</a> version ([0-9.]+)</p>', gate = "haddock</a> version" }]
 
 [[tech_regex]]
 name = "halo"
@@ -1201,7 +1206,6 @@ name = "ibexa-dxp"
 source = "header"
 mode = "any"
 pattern = [
-  { regex = 'ibexa\sexperience\sv([\d\.]+)', gate = "x-powered-by:" },
   { regex = 'ibexa\sexperience\sv([\d\.]+)', gate = "x-powered-by:" }
 ]
 

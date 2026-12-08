@@ -284,6 +284,68 @@ func TestLoadRejectsEmptyPath(t *testing.T) {
 	}
 }
 
+// TestValidateRejectsNonFiniteFloats pins the AGENTS.md law: TOML
+// nan/inf literals survive decode as Go NaN/Inf and Validate rejects
+// them by name.
+func TestValidateRejectsNonFiniteFloats(t *testing.T) {
+	tests := []struct {
+		name    string
+		old     string
+		setting string
+	}{
+		{"nan", "max_requests_per_second = 10.0", "max_requests_per_second = nan"},
+		{"positive inf", "max_requests_per_second = 10.0", "max_requests_per_second = inf"},
+		{"negative inf", "max_requests_per_second = 10.0", "max_requests_per_second = -inf"},
+		{"nvd nan", "nvd_pace_seconds = 6.5", "nvd_pace_seconds = nan"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			// Load runs Validate internally, so the rejection surfaces
+			// as a Load error naming the key and its finiteness.
+			_, err := Load(writeConfigDir(t, strings.Replace(defaultConfigTOML, test.old, test.setting, 1)))
+			if err == nil {
+				t.Fatalf("load with %s must fail validation", test.setting)
+			}
+			if !strings.Contains(err.Error(), "finite") {
+				t.Fatalf("error should name finiteness: %v", err)
+			}
+		})
+	}
+}
+
+// TestValidateRejectsMalformedUpstream pins the dns.upstream boundary
+// check: empty passes (system resolver), a host or host:port passes,
+// and a scheme-bearing or punctuation-only value fails startup.
+func TestValidateRejectsMalformedUpstream(t *testing.T) {
+	tests := []struct {
+		name     string
+		upstream string
+		wantErr  bool
+	}{
+		{"empty uses system resolver", "", false},
+		{"ip address", "192.0.2.53", false},
+		{"ip with port", "192.0.2.53:53", false},
+		{"hostname", "dns.example.com", false},
+		{"hostname with port", "dns.example.com:53", false},
+		{"scheme rejected", "https://dns.example.com", true},
+		{"path rejected", "dns.example.com/resolver", true},
+		{"punctuation rejected", "://", true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			cfg, err := Load(writeConfigDir(t, defaultConfigTOML))
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg.DNS.Upstream = test.upstream
+			err = cfg.Validate()
+			if (err != nil) != test.wantErr {
+				t.Fatalf("Validate(upstream=%q) err = %v, wantErr %v", test.upstream, err, test.wantErr)
+			}
+		})
+	}
+}
+
 func TestNewTunableKeysLoad(t *testing.T) {
 	cfg, err := LoadDefault()
 	if err != nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"sort"
 	"strconv"
@@ -39,6 +40,9 @@ func (p *Passer) osvBatch(ctx context.Context, packages []string, versions []str
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if p.UserAgent != "" {
+		req.Header.Set("User-Agent", p.UserAgent)
+	}
 	res, err := p.HTTP.Do(req)
 	if err != nil {
 		return nil, err
@@ -52,7 +56,8 @@ func (p *Passer) osvBatch(ctx context.Context, packages []string, versions []str
 			VulnIDs []string `json:"vulns"`
 		} `json:"results"`
 	}
-	if err := json.NewDecoder(res.Body).Decode(&parsed); err != nil {
+	decodeCtx := json.NewDecoder(io.LimitReader(res.Body, maxAdvisoryBodyBytes))
+	if err := decodeCtx.Decode(&parsed); err != nil {
 		return nil, err
 	}
 
@@ -103,7 +108,7 @@ func (p *Passer) kevCatalog(ctx context.Context) (map[string]bool, bool) {
 		if base == "" {
 			base = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
 		}
-		body, err := p.getJSON(ctx, base, 20*time.Second)
+		body, err := p.getJSON(ctx, base, circlHTTPTimeout)
 		if err != nil {
 			return
 		}
@@ -131,7 +136,7 @@ func (p *Passer) enrichEPSS(ctx context.Context, findings []Finding) {
 	}
 	for _, batch := range batchByID(findings, p.epssBatch()) {
 		endpoint := base + "?cve=" + strings.Join(batch, ",")
-		body, err := p.getJSON(ctx, endpoint, 15*time.Second)
+		body, err := p.getJSON(ctx, endpoint, defaultHTTPTimeout)
 		if err != nil {
 			continue
 		}
@@ -163,7 +168,7 @@ func (p *Passer) enrichNpms(ctx context.Context, findings []Finding, pkg string)
 		base = "https://api.npms.io/v2/package"
 	}
 	endpoint := fmt.Sprintf("%s/%s", base, urlQueryEscape(pkg))
-	body, err := p.getJSON(ctx, endpoint, 15*time.Second)
+	body, err := p.getJSON(ctx, endpoint, defaultHTTPTimeout)
 	if err != nil {
 		return
 	}

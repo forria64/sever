@@ -123,5 +123,5 @@ func (d *DB) ListDelta(ctx context.Context, runID int64, kind, query string, lim
 		}
 		out = append(out, row)
 	}
-	return out, rows.Err()
+	return out, wrap("iterate delta", rows.Err())
 }

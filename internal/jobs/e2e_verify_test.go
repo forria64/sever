@@ -2,9 +2,12 @@ package jobs
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"net/http"
 
 	"github.com/forria/sever/internal/config"
 	"github.com/forria/sever/internal/cve"
@@ -214,18 +217,24 @@ func TestExpandASNSSkipsProxyEdges(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// Non-proxied ASN 64513: must expand (the RIPEstat fetch will fail
-	// against the black-hole test HTTP client, which the stage treats
-	// fail-soft - the assertion is the sweep attempt, not success).
+	// Non-proxied ASN 64513: must expand. The RIPEstat fetch fails
+	// against the failing-transport client below, which the stage
+	// treats fail-soft - the assertion is the sweep attempt, not
+	// success, and no real network I/O happens in this test.
 	if err := db.UpsertIPRecord(ctx, store.IPRecord{
 		IP: "192.0.2.99", ASN: 64513, Prefix: "192.0.2.0/24", Proxied: false,
 	}); err != nil {
 		t.Fatal(err)
 	}
 
-	r := &StageRunner{Deps: StageDeps{Config: cfg, Sigs: &signatures.Sets{}, Fetch: fetch.New(fetch.Config{})}}
+	// fetch.New builds a live transport; tests never touch the network,
+	// so wrap a transport whose every request fails immediately.
+	blackHole := fetch.New(fetch.Config{})
+	blackHole.HTTP.Transport = failingRoundTripper{}
+
+	r := &StageRunner{Deps: StageDeps{Config: cfg, Sigs: &signatures.Sets{}, Fetch: blackHole}}
 	var expandedNames []string
-	if err := r.expandASNs(ctx, db, "example.com", progress, &expandedNames); err != nil {
+	if err := r.expandASNs(ctx, db, progress, &expandedNames); err != nil {
 		t.Fatalf("expandASNs: %v", err)
 	}
 
@@ -244,4 +253,12 @@ func TestExpandASNSSkipsProxyEdges(t *testing.T) {
 	if skipEvents != 1 {
 		t.Fatalf("expansion skipped events = %d, want 1: %+v", skipEvents, events)
 	}
+}
+
+// failingRoundTripper fails every request without network I/O: the
+// tests that use it never leave the process.
+type failingRoundTripper struct{}
+
+func (failingRoundTripper) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, errors.New("network access is forbidden in tests")
 }

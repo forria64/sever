@@ -14,8 +14,17 @@ type SecretHit struct {
 	Confidence string
 }
 
-// PREVIEW_CHARS is the truncation length (hardcoded law).
-const PREVIEW_CHARS = 12
+// previewChars is the truncation length (hardcoded law).
+const previewChars = 12
+
+// maxResourceValue bounds one resource lead's value: a body of only
+// resource characters would otherwise stream its whole length into
+// the custom-field table.
+
+// maxResourceValue bounds one resource lead's value: a body of only
+// resource characters would otherwise stream its whole length into
+// the custom-field table.
+const maxResourceValue = 256
 
 // ResourceHit is a resource-shaped lead reported with the full value
 // (bucket, queue, database names) - split from truncated secrets.
@@ -40,7 +49,7 @@ type ResourcePattern struct {
 }
 
 // FindSecrets runs the compiled secret shapes over a bundle body.
-// Previews are always truncated to PREVIEW_CHARS.
+// Previews are always truncated to previewChars.
 func FindSecrets(body []byte, sets *signatures.Sets, maxPerSource int) []SecretHit {
 	text := string(body)
 	hits := make([]SecretHit, 0, maxPerSource)
@@ -59,7 +68,7 @@ func FindSecrets(body []byte, sets *signatures.Sets, maxPerSource int) []SecretH
 			}
 			hits = append(hits, SecretHit{
 				Label:      pattern.Name,
-				Preview:    Truncate(value, PREVIEW_CHARS),
+				Preview:    Truncate(value, previewChars),
 				Confidence: pattern.Confidence,
 			})
 		}
@@ -112,7 +121,7 @@ func FindResources(body []byte) []ResourceHit {
 			rest = rest[idx+len(pattern.Prefix):]
 			end := len(rest)
 			for i, r := range rest {
-				if !isResourceChar(r) {
+				if i >= maxResourceValue || !isResourceChar(r) {
 					end = i
 					break
 				}

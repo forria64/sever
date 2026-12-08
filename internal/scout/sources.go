@@ -18,6 +18,14 @@ import (
 // enumUserAgent identifies the scanner to sources that care.
 const enumUserAgent = "sever subdomain enumeration"
 
+// Response body caps for the keyless HTTP reads (hardcoded law): the
+// enum JSON pulls and the text scrapes bound what one third-party
+// endpoint may stream into the process.
+const (
+	maxEnumBodyBytes   = 64 << 20
+	maxScrapeBodyBytes = 32 << 20
+)
+
 // EnumResult carries one source's output.
 type EnumResult struct {
 	Source        string
@@ -297,7 +305,7 @@ func fetchJSON(ctx context.Context, httpClient *http.Client, endpoint string, ou
 	if res.StatusCode != http.StatusOK {
 		return fmt.Errorf("status %d", res.StatusCode)
 	}
-	body, err := io.ReadAll(io.LimitReader(res.Body, 64<<20))
+	body, err := io.ReadAll(io.LimitReader(res.Body, maxEnumBodyBytes))
 	if err != nil {
 		return fmt.Errorf("body: %w", err)
 	}
@@ -354,25 +362,6 @@ func fetchCrtSh(ctx context.Context, httpClient *http.Client, target string) ([]
 // endpoint constant with the dormant archive adapter.
 //
 //nolint:unused // dormant service adapter, kept for re-enablement
-func fetchOTX(ctx context.Context, httpClient *http.Client, target string) ([]string, int, error) {
-	endpoint := fmt.Sprintf("%s/domain/%s/subdomains", otxEndpoint, url.PathEscape(target))
-	var payload struct {
-		Subdomains []string `json:"subdomains"`
-	}
-	if err := fetchJSON(ctx, httpClient, endpoint, &payload); err != nil {
-		return nil, 0, err
-	}
-	var hostnames []string
-	for _, entry := range payload.Subdomains {
-		if !strings.Contains(entry, ".") {
-			entry = entry + "." + target
-		}
-		if validHostname(entry) {
-			hostnames = append(hostnames, entry)
-		}
-	}
-	return hostnames, 0, nil
-}
 
 func fetchCertSpotter(ctx context.Context, httpClient *http.Client, target string) ([]string, int, error) {
 	endpoint := fmt.Sprintf(
@@ -532,7 +521,7 @@ func fetchTHC(ctx context.Context, httpClient *http.Client, target string) ([]st
 			if res.StatusCode != http.StatusOK {
 				return fmt.Errorf("status %d", res.StatusCode)
 			}
-			bodyBytes, err := io.ReadAll(io.LimitReader(res.Body, 32<<20))
+			bodyBytes, err := io.ReadAll(io.LimitReader(res.Body, maxScrapeBodyBytes))
 			if err != nil {
 				return fmt.Errorf("body: %w", err)
 			}
@@ -568,7 +557,7 @@ func fetchBody(ctx context.Context, httpClient *http.Client, endpoint string) ([
 	if res.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("status %d", res.StatusCode)
 	}
-	return io.ReadAll(io.LimitReader(res.Body, 32<<20))
+	return io.ReadAll(io.LimitReader(res.Body, maxScrapeBodyBytes))
 }
 
 // scanmalwareArchivePageLimit and scanmalwareArchivePageSize are the
@@ -635,8 +624,11 @@ func fetchScanMalware(ctx context.Context, httpClient *http.Client, target strin
 			valid = append(valid, entry)
 		}
 	}
-	if len(valid) == 0 && len(errs) > 0 {
-		return nil, 0, errors.Join(errs...)
+	// Errors surface even when the walk harvested hostnames: a
+	// rate-limited sub-endpoint must not hide behind a healthy-looking
+	// source (the merge keeps hostnames regardless of Error).
+	if len(errs) > 0 {
+		return valid, 0, errors.Join(errs...)
 	}
 	return valid, 0, nil
 }
@@ -781,7 +773,10 @@ func fetchMnemonic(ctx context.Context, httpClient *http.Client, target string) 
 			break
 		}
 		if payload.ResponseCode != http.StatusOK {
-			return nil, 0, fmt.Errorf("mnemonic response: status %d", payload.ResponseCode)
+			// Keep the pages already harvested (the urlscan pattern)
+			// but surface the failure: a non-200 response code is a
+			// source problem, never a clean stop.
+			return hostnames, count, fmt.Errorf("mnemonic response: status %d", payload.ResponseCode)
 		}
 		for _, entry := range payload.Data {
 			count++

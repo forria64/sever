@@ -102,10 +102,8 @@ func (d *DB) ListPages(ctx context.Context, query string, limit int) ([]Page, er
 		row.PrivateRange = private == 1
 		out = append(out, row)
 	}
-	return out, rows.Err()
+	return out, wrap("iterate pages", rows.Err())
 }
-
-// CountPages returns the page row count.
 func (d *DB) CountPages(ctx context.Context) (int, error) {
 	var count int
 	if err := d.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pages`).Scan(&count); err != nil {
@@ -150,7 +148,7 @@ func (d *DB) ListDocs(ctx context.Context, query string, limit int) ([]Doc, erro
 		}
 		out = append(out, row)
 	}
-	return out, rows.Err()
+	return out, wrap("iterate docs", rows.Err())
 }
 
 // Doc is one row of docs.
@@ -219,7 +217,7 @@ func (d *DB) ListBundles(ctx context.Context, bundleHost string, limit int) ([]B
 		}
 		out = append(out, row)
 	}
-	return out, rows.Err()
+	return out, wrap("iterate bundles", rows.Err())
 }
 
 // UpsertEndpoint records one JS-mined endpoint with its in-scope flag.
@@ -261,7 +259,7 @@ func (d *DB) ListEndpoints(ctx context.Context, query string, limit int) ([]Endp
 		row.InScope = inScope == 1
 		out = append(out, row)
 	}
-	return out, rows.Err()
+	return out, wrap("iterate endpoints", rows.Err())
 }
 
 // Endpoint is one row of js_endpoints.
@@ -302,7 +300,7 @@ func (d *DB) ListSecrets(ctx context.Context, limit int) ([]Secret, error) {
 		}
 		out = append(out, row)
 	}
-	return out, rows.Err()
+	return out, wrap("iterate secrets", rows.Err())
 }
 
 // Secret is one row of js_secrets.
@@ -360,7 +358,7 @@ func (d *DB) ListSourceMaps(ctx context.Context, limit int) ([]SourceMap, error)
 		row.SecretLabels = splitPack(labels)
 		out = append(out, row)
 	}
-	return out, rows.Err()
+	return out, wrap("iterate source maps", rows.Err())
 }
 
 // UpsertRoute records one framework route.
@@ -391,7 +389,7 @@ func (d *DB) ListRoutes(ctx context.Context, limit int) ([]Route, error) {
 		}
 		out = append(out, row)
 	}
-	return out, rows.Err()
+	return out, wrap("iterate routes", rows.Err())
 }
 
 // Route is one row of routes.
@@ -434,7 +432,7 @@ func (d *DB) ListBundleDeps(ctx context.Context, limit int) ([]BundleDep, error)
 		}
 		out = append(out, row)
 	}
-	return out, rows.Err()
+	return out, wrap("iterate bundle deps", rows.Err())
 }
 
 // BundleDep is one row of bundle_deps.
@@ -486,7 +484,7 @@ func (d *DB) ListForms(ctx context.Context, query string, limit int) ([]Form, er
 		row.Fields = splitPack(fields)
 		out = append(out, row)
 	}
-	return out, rows.Err()
+	return out, wrap("iterate forms", rows.Err())
 }
 
 // Form is one row of forms.
@@ -525,7 +523,7 @@ func (d *DB) ListCustomFields(ctx context.Context, limit int) ([]CustomField, er
 		}
 		out = append(out, row)
 	}
-	return out, rows.Err()
+	return out, wrap("iterate custom fields", rows.Err())
 }
 
 // CustomField is one row of custom_fields.
@@ -573,7 +571,7 @@ func (d *DB) ListTechVersions(ctx context.Context, query string, limit int) ([]T
 		}
 		out = append(out, row)
 	}
-	return out, rows.Err()
+	return out, wrap("iterate tech versions", rows.Err())
 }
 
 // TechVersion is one row of tech_versions.
@@ -667,7 +665,7 @@ func (d *DB) ListPulseResults(ctx context.Context, query string, limit int) ([]P
 		}
 		out = append(out, row)
 	}
-	return out, rows.Err()
+	return out, wrap("iterate pulse results", rows.Err())
 }
 
 func boolToInt(value bool) int {

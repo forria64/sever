@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -29,12 +30,19 @@ func renderSummary(ctx context.Context, db *store.DB, domain string) map[string]
 		"pages": func(ctx context.Context) (int, error) { return db.CountPages(ctx) },
 		"ips":   func(ctx context.Context) (int, error) { return db.CountIPRecords(ctx) },
 	}
+	var failures []string
 	for name, counter := range counts {
-		if count, err := counter(ctx); err == nil {
+		count, err := counter(ctx)
+		if err == nil {
 			out[name] = count
-		} else {
-			out[name] = -1
+			continue
 		}
+		// A failed count is surfaced, not swallowed into an in-band
+		// sentinel: the summary contract never promised a -1 shape.
+		failures = append(failures, fmt.Sprintf("%s: %v", name, err))
+	}
+	if len(failures) > 0 {
+		out["errors"] = failures
 	}
 
 	if run, err := db.LatestRun(ctx); err == nil {
