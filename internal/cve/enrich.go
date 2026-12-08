@@ -85,29 +85,43 @@ func (p *Passer) enrich(ctx context.Context, findings []Finding, product Product
 }
 
 func (p *Passer) enrichKEV(ctx context.Context, findings []Finding) {
-	base := p.KEVBase
-	if base == "" {
-		base = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
-	}
-	body, err := p.getJSON(ctx, base, 20*time.Second)
-	if err != nil {
+	kev, ok := p.kevCatalog(ctx)
+	if !ok {
 		return
-	}
-	var feed struct {
-		Vulnerabilities []struct {
-			CVEID string `json:"cveID"`
-		} `json:"vulnerabilities"`
-	}
-	if json.Unmarshal(body, &feed) != nil {
-		return
-	}
-	kev := make(map[string]bool, len(feed.Vulnerabilities))
-	for _, entry := range feed.Vulnerabilities {
-		kev[entry.CVEID] = true
 	}
 	for i := range findings {
 		findings[i].KEV = kev[findings[i].ID]
 	}
+}
+
+// kevCatalog downloads and memoizes the KEV membership set once per
+// pass. ok is false when the feed failed or decoded wrong: the pass
+// degrades to KEV=false rather than re-downloading per product.
+func (p *Passer) kevCatalog(ctx context.Context) (map[string]bool, bool) {
+	p.kevOnce.Do(func() {
+		base := p.KEVBase
+		if base == "" {
+			base = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
+		}
+		body, err := p.getJSON(ctx, base, 20*time.Second)
+		if err != nil {
+			return
+		}
+		var feed struct {
+			Vulnerabilities []struct {
+				CVEID string `json:"cveID"`
+			} `json:"vulnerabilities"`
+		}
+		if json.Unmarshal(body, &feed) != nil {
+			return
+		}
+		kev := make(map[string]bool, len(feed.Vulnerabilities))
+		for _, entry := range feed.Vulnerabilities {
+			kev[entry.CVEID] = true
+		}
+		p.kevSet = kev
+	})
+	return p.kevSet, p.kevSet != nil
 }
 
 func (p *Passer) enrichEPSS(ctx context.Context, findings []Finding) {

@@ -225,7 +225,10 @@ func mergeEnumResults(results []EnumResult, target string, urlCap int) []Hostnam
 
 	add := func(source, hostname string, issuance int) {
 		hostname = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(hostname), "."))
-		if hostname == "" || !withinTargetScope(hostname, target) {
+		// Every enum source passes through the same shape gate: dork
+		// bodies especially yield names with leading or trailing
+		// hyphens and underscores that no other source would carry.
+		if hostname == "" || !validHostname(hostname) || !withinTargetScope(hostname, target) {
 			return
 		}
 		if len(merged) >= urlCap {
@@ -312,6 +315,9 @@ var hostnamePattern = regexp.MustCompile(
 var htmlCellPattern = regexp.MustCompile(
 	`>([A-Za-z0-9*_\-]+(?:\.[A-Za-z0-9_\-]+)+)<`)
 
+// siteDossierNextPattern matches the next-page link of the scrape walk.
+var siteDossierNextPattern = regexp.MustCompile(`<a href="([A-Za-z0-9/.]+)"><b>`)
+
 func validHostname(candidate string) bool {
 	candidate = strings.ToLower(candidate)
 	return candidate != "" &&
@@ -394,7 +400,10 @@ func fetchRapidDNS(ctx context.Context, httpClient *http.Client, target string) 
 	marker := `<th scope="col " width="8%">#</th>`
 	idx := strings.Index(string(body), marker)
 	if idx < 0 {
-		return nil, 0, nil
+		// A 200 body without the table marker is a rate-limit or
+		// challenge interstitial, never a genuinely empty result: the
+		// table renders even for a domain with zero entries.
+		return nil, 0, fmt.Errorf("rapiddns: table marker missing (interstitial page?)")
 	}
 	var hostnames []string
 	for _, candidate := range htmlCellPattern.FindAllStringSubmatch(string(body)[idx:], -1) {
@@ -441,6 +450,9 @@ func fetchSubdomainCenter(ctx context.Context, httpClient *http.Client, target s
 }
 
 func fetchCrtName(ctx context.Context, httpClient *http.Client, target string) ([]string, int, error) {
+	// Apex-only source: the query needs exactly one dot after a www.
+	// strip. A genuine subdomain target yields nothing rather than a
+	// wrong query against the caller-specified name.
 	registrable := strings.TrimPrefix(target, "www.")
 	if strings.Count(registrable, ".") != 1 {
 		return nil, 0, nil
@@ -651,8 +663,7 @@ func fetchSiteDossier(ctx context.Context, httpClient *http.Client, target strin
 			}
 			hostnames = append(hostnames, candidate)
 		}
-		nextMatch := regexp.MustCompile(`<a href="([A-Za-z0-9/.]+)"><b>`).
-			FindSubmatch(body)
+		nextMatch := siteDossierNextPattern.FindSubmatch(body)
 		if nextMatch == nil {
 			break
 		}

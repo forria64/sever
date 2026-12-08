@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/netip"
@@ -40,6 +41,11 @@ const PtrQueryTimeout = 5 * time.Second
 // reason as the PTR bound: the stage loop must never hang on one
 // resolver path.
 const cymruQueryTimeout = 5 * time.Second
+
+// maxAttributionBodyBytes caps the keyless attribution JSON reads
+// (Cloudflare's prefix list, RIPEstat expansions): a hostile or broken
+// endpoint cannot stream unbounded bytes into memory.
+const maxAttributionBodyBytes = 8 << 20
 
 // Attributor collects the HTTP endpoints the stage talks to; tests
 // point it at httptest servers.
@@ -116,13 +122,27 @@ func (a *Attributor) Attribute(ctx context.Context, addr netip.Addr) (Attributio
 	return attr, nil
 }
 
-// cymruASN queries Team Cymru's IP-to-ASN DNS interface.
+// cymruASN queries Team Cymru's IP-to-ASN DNS interface. The IPv6
+// branch nibble-reverses the address into the origin6 zone, the same
+// reversed-hex encoding the IPv4 branch uses in dotted-octet form.
 func (a *Attributor) cymruASN(ctx context.Context, addr netip.Addr) (int, string, string, error) {
 	zone := "origin6.asn.cymru.com"
 	if addr.Is4() {
 		octets := addr.As4()
 		zone = fmt.Sprintf("%d.%d.%d.%d.origin.asn.cymru.com",
 			octets[3], octets[2], octets[1], octets[0])
+	} else {
+		const hexDigits = "0123456789abcdef"
+		bytes := addr.As16()
+		var reversed strings.Builder
+		reversed.Grow(2 * len(bytes))
+		for i := len(bytes) - 1; i >= 0; i-- {
+			reversed.WriteByte(hexDigits[bytes[i]&0x0f])
+			reversed.WriteByte('.')
+			reversed.WriteByte(hexDigits[bytes[i]>>4])
+			reversed.WriteByte('.')
+		}
+		zone = reversed.String() + zone
 	}
 	txtCtx, cancel := context.WithTimeout(ctx, cymruQueryTimeout)
 	defer cancel()
@@ -181,11 +201,31 @@ var (
 
 func (a *Attributor) cloudflareRanges(ctx context.Context) ([]netip.Prefix, error) {
 	cloudflareCacheMu.Lock()
-	defer cloudflareCacheMu.Unlock()
 	if cloudflareCache != nil {
-		return cloudflareCache, nil
+		ranges := cloudflareCache
+		cloudflareCacheMu.Unlock()
+		return ranges, nil
 	}
-	endpoint := a.CloudflareAPI
+	cloudflareCacheMu.Unlock()
+	ranges, err := fetchCloudflareRanges(ctx, a.CloudflareAPI, a.HTTP)
+	if err != nil {
+		return nil, err
+	}
+	cloudflareCacheMu.Lock()
+	defer cloudflareCacheMu.Unlock()
+	// Double-checked store: a concurrent caller may have filled the
+	// cache while this request was in flight.
+	if cloudflareCache == nil {
+		cloudflareCache = ranges
+		return ranges, nil
+	}
+	return cloudflareCache, nil
+}
+
+func fetchCloudflareRanges(
+	ctx context.Context, endpointOverride string, httpClient *http.Client,
+) ([]netip.Prefix, error) {
+	endpoint := endpointOverride
 	if endpoint == "" {
 		endpoint = CloudflareRangesURL
 	}
@@ -193,7 +233,7 @@ func (a *Attributor) cloudflareRanges(ctx context.Context) ([]netip.Prefix, erro
 	if err != nil {
 		return nil, err
 	}
-	res, err := a.HTTP.Do(req)
+	res, err := httpClient.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -201,13 +241,17 @@ func (a *Attributor) cloudflareRanges(ctx context.Context) ([]netip.Prefix, erro
 	if res.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("status %d", res.StatusCode)
 	}
+	body, err := io.ReadAll(io.LimitReader(res.Body, maxAttributionBodyBytes))
+	if err != nil {
+		return nil, err
+	}
 	var payload struct {
 		Result struct {
 			IPv4CIDRs []string `json:"ipv4_cidrs"`
 			IPv6CIDRs []string `json:"ipv6_cidrs"`
 		} `json:"result"`
 	}
-	if err := json.NewDecoder(res.Body).Decode(&payload); err != nil {
+	if err := json.Unmarshal(body, &payload); err != nil {
 		return nil, err
 	}
 	var ranges []netip.Prefix
@@ -218,7 +262,6 @@ func (a *Attributor) cloudflareRanges(ctx context.Context) ([]netip.Prefix, erro
 		}
 		ranges = append(ranges, prefix.Masked())
 	}
-	cloudflareCache = ranges
 	return ranges, nil
 }
 

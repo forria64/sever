@@ -217,12 +217,18 @@ func (f *Fetcher) writeCache(name string, prefixes []netip.Prefix) error {
 		return err
 	}
 	// Atomic write: temp file plus rename, so a crash never leaves a
-	// half-written cache that readCache would have to distrust.
+	// half-written cache that readCache would have to distrust. A
+	// failed rename cleans the temp file up - a stale .tmp left in the
+	// cache dir is debris, not data.
 	tmp := f.cachePath(name) + ".tmp"
 	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, f.cachePath(name))
+	if err := os.Rename(tmp, f.cachePath(name)); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 // parse decodes one feed body per its format. Count-capped and

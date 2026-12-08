@@ -207,7 +207,6 @@ func TestWalkDorkDDGPostsEngineHeaders(t *testing.T) {
 }
 
 func TestWalkDorkRetriesBlockedPageOnce(t *testing.T) {
-	dorkRetryBackoff = time.Millisecond
 	stub := newStubFetch(map[string][]stubResponse{
 		"https://www.bing.com/search": {
 			{status: http.StatusForbidden},
@@ -218,7 +217,7 @@ func TestWalkDorkRetriesBlockedPageOnce(t *testing.T) {
 	opts := defaultDorkOptions()
 	opts.MaxPages = 1
 	hostnames, pages, spent, notes := walkDork(context.Background(), stub.fetch, newPacer(0.001),
-		engine, "site:example.com", "example.com", opts, opts.MaxRequests, dorkRetryBackoff)
+		engine, "site:example.com", "example.com", opts, opts.MaxRequests, time.Millisecond)
 	if len(hostnames) != 1 || pages != 1 || spent != 2 {
 		t.Fatalf("hostnames=%v pages=%d spent=%d, want retry to succeed once",
 			collectHostnames(hostnames), pages, spent)
@@ -229,7 +228,6 @@ func TestWalkDorkRetriesBlockedPageOnce(t *testing.T) {
 }
 
 func TestWalkDorkStopsAfterSecondBlock(t *testing.T) {
-	dorkRetryBackoff = time.Millisecond
 	stub := newStubFetch(map[string][]stubResponse{
 		"https://html.duckduckgo.com/html": {
 			{status: http.StatusAccepted},
@@ -240,7 +238,7 @@ func TestWalkDorkStopsAfterSecondBlock(t *testing.T) {
 	opts := defaultDorkOptions()
 	opts.MaxPages = 2
 	_, pages, spent, notes := walkDork(context.Background(), stub.fetch, newPacer(0.001),
-		engine, "site:example.com", "example.com", opts, opts.MaxRequests+1, dorkRetryBackoff)
+		engine, "site:example.com", "example.com", opts, opts.MaxRequests+1, time.Millisecond)
 	if pages != 0 || spent != 2 {
 		t.Fatalf("pages=%d spent=%d, want two requests and nothing kept", pages, spent)
 	}
@@ -251,7 +249,6 @@ func TestWalkDorkStopsAfterSecondBlock(t *testing.T) {
 }
 
 func TestWalkDorkCaptchaUnder200IsABlock(t *testing.T) {
-	dorkRetryBackoff = time.Millisecond
 	stub := newStubFetch(map[string][]stubResponse{
 		"https://www.bing.com/search": {
 			{status: 200, body: `<div>please complete the CAPTCHA to continue</div>`},
@@ -262,7 +259,7 @@ func TestWalkDorkCaptchaUnder200IsABlock(t *testing.T) {
 	opts := defaultDorkOptions()
 	opts.MaxPages = 1
 	_, _, _, notes := walkDork(context.Background(), stub.fetch, newPacer(0.001),
-		engine, "site:example.com", "example.com", opts, opts.MaxRequests, dorkRetryBackoff)
+		engine, "site:example.com", "example.com", opts, opts.MaxRequests, time.Millisecond)
 	if len(notes) != 1 || !strings.Contains(notes[0], "captcha page") {
 		t.Fatalf("expected the captcha-page block note, got %v", notes)
 	}

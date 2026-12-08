@@ -402,8 +402,12 @@ func loadFile(path string, fileTier tier, b *builder, origins map[entryKey]origi
 		return err
 	}
 	if raw.SchemaVersion != currentSchemaVersion {
-		_, _ = fprintf(warnWriter, "signatures: %s declares schema_version %d, expected %d; loading anyway\n",
-			name, raw.SchemaVersion, currentSchemaVersion)
+		detail := fmt.Sprintf("declares schema_version %d", raw.SchemaVersion)
+		if raw.SchemaVersion == 0 {
+			detail = "missing schema_version"
+		}
+		_, _ = fprintf(warnWriter, "signatures: %s %s, expected %d; loading anyway\n",
+			name, detail, currentSchemaVersion)
 	}
 
 	claims := map[entryKey]string{}
@@ -550,6 +554,10 @@ func loadFile(path string, fileTier tier, b *builder, origins map[entryKey]origi
 // edge-only; customer classification through a dynamic feed would
 // silently widen the crawl scope), and a cache-safe name: the name
 // becomes a file name under the CIDR cache directory.
+// cidrSourceNamePattern is the cache-safe shape of a feed's name: the
+// name doubles as the cache file name under the CIDR cache directory
+// (see compileCidrSource's doc), so anything outside lowercase letters,
+// digits, and hyphens would produce an unsafe or confusing file name.
 var cidrSourceNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
 func compileCidrSource(entry rawCidrSource) (CidrSource, error) {

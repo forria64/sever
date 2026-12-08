@@ -149,7 +149,11 @@ func (r *StageRunner) stageScout(
 ) error {
 	deps := r.Deps
 	target := string(domain)
-	group, groupCtx := errgroup.WithContext(ctx)
+	// Plain group, not WithContext: scout is fail-soft per source. A
+	// single failing source must never cancel the sibling fan-out mid-
+	// flight; each source logs its own problems and the merged wait
+	// error is only a summary line.
+	var group errgroup.Group
 
 	var wildcard scout.WildcardBaseline
 	var records []scout.SweepRecord
@@ -164,24 +168,24 @@ func (r *StageRunner) stageScout(
 	var mu sync.Mutex
 
 	group.Go(func() error {
-		baseline, err := scout.DetectWildcard(groupCtx, deps.Resolver, target)
+		baseline, err := scout.DetectWildcard(ctx, deps.Resolver, target)
 		mu.Lock()
 		wildcard = baseline
 		mu.Unlock()
 		if err != nil {
-			progress.Logf(groupCtx, "scout", "warn", target, "wildcard detection failed", "%v", err)
+			progress.Logf(ctx, "scout", "warn", target, "wildcard detection failed", "%v", err)
 		}
 		return nil
 	})
 	group.Go(func() error {
-		sweep, err := scout.SweepTarget(groupCtx, deps.Resolver, target)
+		sweep, err := scout.SweepTarget(ctx, deps.Resolver, target)
 		mu.Lock()
 		records = sweep
 		mu.Unlock()
 		return err
 	})
 	group.Go(func() error {
-		pull, err := scout.RunEnum(groupCtx, deps.Fetch.HTTP, target, deps.Config.Scout.ArchiveURLCap, scout.EnumOptions{
+		pull, err := scout.RunEnum(ctx, deps.Fetch.HTTP, target, deps.Config.Scout.ArchiveURLCap, scout.EnumOptions{
 			EnumTimeoutSeconds: deps.Config.Scout.EnumTimeoutSeconds,
 			Dork: scout.DorkOptions{
 				TimeoutSeconds: deps.Config.Scout.DorkTimeoutSeconds,
@@ -203,7 +207,7 @@ func (r *StageRunner) stageScout(
 		return err
 	})
 	group.Go(func() error {
-		merged, err := scout.RunArchives(groupCtx, deps.Fetch.HTTP, target, deps.Config.Scout.ArchiveURLCap,
+		merged, err := scout.RunArchives(ctx, deps.Fetch.HTTP, target, deps.Config.Scout.ArchiveURLCap,
 			scout.ArchiveOptions{
 				TimeoutSeconds: deps.Config.Scout.ArchiveTimeoutSeconds,
 				Workers:        deps.Config.Scout.ArchiveWorkers,
@@ -216,7 +220,7 @@ func (r *StageRunner) stageScout(
 		return err
 	})
 	group.Go(func() error {
-		result, err := scout.RunMail(groupCtx, deps.Resolver, target)
+		result, err := scout.RunMail(ctx, deps.Resolver, target)
 		mu.Lock()
 		mailResult = result
 		mu.Unlock()
@@ -224,7 +228,7 @@ func (r *StageRunner) stageScout(
 	})
 	group.Go(func() error {
 		mu.Lock()
-		rdapResult = scout.RunRDAP(groupCtx, deps.Fetch.HTTP, target)
+		rdapResult = scout.RunRDAP(ctx, deps.Fetch.HTTP, target)
 		mu.Unlock()
 		return nil
 	})
@@ -951,7 +955,7 @@ func (r *StageRunner) stageSurface(
 		return nil, err
 	}
 	miner := &recordingMiner{
-		db: db, ctx: ctx, apex: apex, sigs: deps.Sigs, cfg: deps.Config,
+		db: db, apex: apex, sigs: deps.Sigs, cfg: deps.Config,
 		runID: runID, progress: progress,
 	}
 
@@ -1042,18 +1046,30 @@ func (r *StageRunner) stageSurface(
 	// the pulse stage's resurrection queue reads.
 	var retryResult surface.DispatchResult
 	hasRetry := false
+	var retryHosts []string
+	var retryGroups map[string][]string
 	if ctx.Err() == nil && deps.Config.Surface.CrawlRetryPass && len(crawlFailed) > 0 {
-		retryHosts := make([]string, 0, len(crawlFailed))
 		for host := range crawlFailed {
 			retryHosts = append(retryHosts, host)
 		}
+		// Dormancy observed by the first pass's own page callbacks must
+		// not re-crawl either: dead is not broken, the retry exists for
+		// transient provider clamps only. The set is re-read here so the
+		// retry pass never re-reads the stage-start snapshot.
+		freshDormant, dormantErr := db.DormantHostnames(ctx, 100000)
+		if dormantErr != nil {
+			return crawlFailed, dormantErr
+		}
+		retryHosts = dropDormant(retryHosts, freshDormant)
+	}
+	if len(retryHosts) > 0 {
 		progress.Logf(ctx, "surface", "info", target, "second pass",
 			"%d crawl-failed hosts re-crawl", len(retryHosts))
 		// The retry pass must not re-count the stage counter: the pair
 		// already reads the first pass's totals, and hostsDone would
 		// climb past hostsTotal.
 		coordinator.OnHostDone = crawlHostDoneLogger(ctx, progress, miner, nil, "retry")
-		retryGroups := groupHostsByIP(retryHosts, ipsByHost)
+		retryGroups = groupHostsByIP(retryHosts, ipsByHost)
 		retryResult = crawlFirst(ctx, coordinator, retryGroups, crawler)
 		hasRetry = true
 		for host := range crawlFailed {
@@ -1065,7 +1081,7 @@ func (r *StageRunner) stageSurface(
 	}
 
 	writeCrawlHealth(ctx, db, runID, progress, target,
-		mergeCrawlStats(firstResult, retryResult, hasRetry, groups, crawlFailed))
+		mergeCrawlStats(firstResult, retryResult, hasRetry, retryGroups, groups, crawlFailed))
 	ipRecords, err := db.ListIPRecords(ctx, "", deps.Config.IP.MaxUniqueIPs)
 	if err != nil {
 		return crawlFailed, err
@@ -1148,7 +1164,6 @@ func (r *StageRunner) stageSurface(
 // running the mining passes over bundle bodies.
 type recordingMiner struct {
 	db    *store.DB
-	ctx   context.Context
 	apex  string
 	sigs  *signatures.Sets
 	cfg   *config.Config
@@ -1160,37 +1175,37 @@ type recordingMiner struct {
 	hostsTotal int64
 }
 
-func (m *recordingMiner) Page(_ context.Context, page store.Page, harvested surface.Harvested) {
-	if err := m.db.UpsertPage(m.ctx, page, m.runID); err != nil {
+func (m *recordingMiner) Page(ctx context.Context, page store.Page, harvested surface.Harvested) {
+	if err := m.db.UpsertPage(ctx, page, m.runID); err != nil {
 		return
 	}
 	// A typed NXDOMAIN on a crawl fetch is DNS absence, not a page
 	// error: recorded as a dormant marker on the subdomain row so
 	// resumption and triage read the host as dead, not broken.
 	if page.Error != "" && isNXDomainErrorText(page.Error) {
-		_ = m.db.MarkSubdomainDormant(m.ctx, page.Hostname)
+		_ = m.db.MarkSubdomainDormant(ctx, page.Hostname)
 	}
 	m.pagesDone.Add(1)
 	for _, form := range harvested.Forms {
-		_ = m.db.UpsertForm(m.ctx, page.URL, form.Action, form.Method, form.Enctype, form.Fields)
+		_ = m.db.UpsertForm(ctx, page.URL, form.Action, form.Method, form.Enctype, form.Fields)
 	}
 	// Cross-host redirect intel: the fetch layer refuses to follow, the
 	// target lands in the error string, and the structured fact is
 	// extracted here into a dns row (owner = page host, rtype
 	// redirect, value = target).
 	if target, ok := surface.CrossHostRedirectTarget(page.Error); ok {
-		_ = m.db.UpsertDNS(m.ctx, hostOfURL(page.URL), "redirect", target, 0)
+		_ = m.db.UpsertDNS(ctx, hostOfURL(page.URL), "redirect", target, 0)
 	}
 }
 
 func (m *recordingMiner) Bundle(
-	_ context.Context, bundleURL, bundleHost string, body []byte, status int, fetchErr string,
+	ctx context.Context, bundleURL, bundleHost string, body []byte, status int, fetchErr string,
 ) {
 	bundler := ""
 	if body != nil {
 		bundler = surface.DetectBundler(body)
 	}
-	if err := m.db.UpsertBundle(m.ctx, store.Bundle{
+	if err := m.db.UpsertBundle(ctx, store.Bundle{
 		URL: bundleURL, BundleHost: bundleHost, StatusCode: status,
 		Bundler: bundler, Error: fetchErr,
 	}, m.runID); err != nil {
@@ -1208,37 +1223,37 @@ func (m *recordingMiner) Bundle(
 		return surface.InScope(endpoint, m.apex)
 	}
 	for _, hit := range surface.ExtractEndpoints(body, m.sigs, m.cfg.Surface.MaxEndpointsPerSource, inScope) {
-		_ = m.db.UpsertEndpoint(m.ctx, hit.Endpoint, bundleURL, hit.InScope, m.runID)
+		_ = m.db.UpsertEndpoint(ctx, hit.Endpoint, bundleURL, hit.InScope, m.runID)
 	}
 	for _, hit := range surface.FindSecrets(body, m.sigs, m.cfg.Surface.MaxSecretsPerSource) {
-		_ = m.db.UpsertSecret(m.ctx, hit.Label, hit.Preview, bundleURL, hit.Confidence, m.runID)
+		_ = m.db.UpsertSecret(ctx, hit.Label, hit.Preview, bundleURL, hit.Confidence, m.runID)
 	}
 	for _, dep := range surface.ExtractDeps(body, 200) {
-		_ = m.db.UpsertBundleDep(m.ctx, dep.Package, dep.Version, bundleURL, bundleHost,
+		_ = m.db.UpsertBundleDep(ctx, dep.Package, dep.Version, bundleURL, bundleHost,
 			bundleDepProvenance(dep.Source))
 	}
-	for _, route := range surface.ExtractRoutes(body, bundler, 100) {
-		_ = m.db.UpsertRoute(m.ctx, route.Route, route.Params, bundleURL, route.Framework)
+	for _, route := range surface.ExtractRoutes(body, 100) {
+		_ = m.db.UpsertRoute(ctx, route.Route, route.Params, bundleURL, route.Framework)
 	}
 	// Client-rendered form reconstruction: forms the browser builds
 	// from JS are invisible to HTML harvest. The lead carries the
 	// bundle URL as page_url so triage reads it as reconstructed, not
 	// server-rendered.
 	for _, lead := range surface.ExtractFormLeads(body, m.cfg.Surface.MaxFormsPerPage) {
-		_ = m.db.UpsertForm(m.ctx, bundleURL, lead.Action, lead.Method, "", lead.Fields)
+		_ = m.db.UpsertForm(ctx, bundleURL, lead.Action, lead.Method, "", lead.Fields)
 	}
 	for _, hit := range surface.FindResources(body) {
-		_ = m.db.UpsertCustomField(m.ctx, hit.Label, hit.Value, "resource", bundleURL)
+		_ = m.db.UpsertCustomField(ctx, hit.Label, hit.Value, "resource", bundleURL)
 	}
 	for _, hit := range surface.ExtractAssetVersions(body, m.sigs, m.cfg.Surface.MaxAssetVersionsPerSource) {
-		_ = m.db.UpsertTechVersion(m.ctx, store.TechVersion{
+		_ = m.db.UpsertTechVersion(ctx, store.TechVersion{
 			Product: hit.Product, Version: hit.Version,
 			Source: surface.TechVersionSourceAssetURL, SourceURL: bundleURL,
 		})
 	}
 	if surface.IsServiceWorkerName(bundleURL) {
 		for _, hit := range surface.ExtractServiceWorkerCaches(body) {
-			_ = m.db.UpsertCustomField(m.ctx, hit.Label, hit.Value, "service-worker", bundleURL)
+			_ = m.db.UpsertCustomField(ctx, hit.Label, hit.Value, "service-worker", bundleURL)
 		}
 	}
 }
@@ -1258,16 +1273,16 @@ func bundleDepProvenance(source string) string {
 	return bundleDepProvenanceBanner
 }
 
-func (m *recordingMiner) SourceMap(_ context.Context, record store.SourceMap) {
-	_ = m.db.UpsertSourceMap(m.ctx, record)
+func (m *recordingMiner) SourceMap(ctx context.Context, record store.SourceMap) {
+	_ = m.db.UpsertSourceMap(ctx, record)
 }
 
-func (m *recordingMiner) Doc(_ context.Context, record store.Doc) {
-	_ = m.db.UpsertDoc(m.ctx, record.Hostname, record.URL, record.DocType, record.StatusCode)
+func (m *recordingMiner) Doc(ctx context.Context, record store.Doc) {
+	_ = m.db.UpsertDoc(ctx, record.Hostname, record.URL, record.DocType, record.StatusCode)
 }
 
-func (m *recordingMiner) TechVersion(_ context.Context, record store.TechVersion) {
-	_ = m.db.UpsertTechVersion(m.ctx, record)
+func (m *recordingMiner) TechVersion(ctx context.Context, record store.TechVersion) {
+	_ = m.db.UpsertTechVersion(ctx, record)
 }
 
 // pulseTarget is one entry of the combined pulse queue: the URL to
@@ -1744,10 +1759,11 @@ func splitGateHosts(decisions []gate.Decision) (full []string) {
 }
 
 // groupHostsByIP buckets crawl hosts by their first resolved IP; a
-// host with no resolved address forms its own singleton group keyed
+// host with no parseable address forms its own singleton group keyed
 // by the host itself. Grouping is a pacing heuristic, not a
 // correctness boundary: a round-robin host may land in one group
-// while its other IP gets no crawl.
+// while its other IP gets no crawl. Hostname-keyed groups carry no
+// IP attribution and writeCrawlHealth skips them.
 func groupHostsByIP(hosts []string, ipsByHost map[string][]string) map[string][]string {
 	groups := map[string][]string{}
 	for _, host := range hosts {
@@ -1760,10 +1776,15 @@ func groupHostsByIP(hosts []string, ipsByHost map[string][]string) map[string][]
 	return groups
 }
 
-// firstIP returns the first resolved address of a host.
+// firstIP returns the first resolved address of a host. Entries that
+// do not parse as an address never qualify: the IPs column can carry
+// a CNAME chain hostname, and that entry is not an IP key.
 func firstIP(ips []string) (string, bool) {
 	for _, ip := range ips {
-		if ip != "" {
+		if ip == "" {
+			continue
+		}
+		if _, err := netip.ParseAddr(ip); err == nil {
 			return ip, true
 		}
 	}
@@ -1844,12 +1865,12 @@ func collectCrawlFailed(
 // mergeCrawlStats folds the first and second dispatch passes into the
 // final per-IP health aggregates: totals stay the first pass's, the
 // final failure count comes from the settled crawlFailed set, hosts
-// recovered are the second pass's correctly attributed successes, and
-// the ledger evidence sums across both passes. hasRetry false yields
-// the first pass unchanged.
+// recovered are the retry hosts that set no longer lists (attributed
+// through the retry grouping), and the ledger evidence sums across
+// both passes. hasRetry false yields the first pass unchanged.
 func mergeCrawlStats(
 	first, retry surface.DispatchResult, hasRetry bool,
-	groups map[string][]string, finalFailed map[string]bool,
+	retryGroups, groups map[string][]string, finalFailed map[string]bool,
 ) surface.DispatchResult {
 	merged := surface.DispatchResult{GroupStats: map[string]*surface.GroupStat{}}
 	for ip, stat := range first.GroupStats {
@@ -1861,13 +1882,22 @@ func mergeCrawlStats(
 		for ip, stat := range retry.GroupStats {
 			target, ok := merged.GroupStats[ip]
 			if !ok {
-				target = &surface.GroupStat{HostsTotal: stat.HostsTotal}
-				merged.GroupStats[ip] = target
+				continue
 			}
-			target.HostsRecovered += stat.HostsRecovered
 			target.FetchTimeouts += stat.FetchTimeouts
 			target.ParkEvents += stat.ParkEvents
 			target.CooldownRetries += stat.CooldownRetries
+		}
+		for ip, hosts := range retryGroups {
+			target, ok := merged.GroupStats[ip]
+			if !ok {
+				continue
+			}
+			for _, host := range hosts {
+				if !finalFailed[strings.ToLower(host)] {
+					target.HostsRecovered++
+				}
+			}
 		}
 	}
 	for ip, hosts := range groups {
@@ -1887,13 +1917,23 @@ func mergeCrawlStats(
 }
 
 // writeCrawlHealth persists one row per crawled IP from the dispatch
-// aggregates. Fail-soft: a health-row write error is logged and never
-// fails the stage - the evidence is observability, not inventory.
+// aggregates. Hostname-keyed groups (hosts with no resolved address)
+// carry no IP to attribute a row to and stay out of the table. A
+// cancelled crawl's partial aggregates never persist: an outcome ok
+// row for a host never crawled is false evidence. Fail-soft: a
+// health-row write error is logged and never fails the stage - the
+// evidence is observability, not inventory.
 func writeCrawlHealth(
 	ctx context.Context, db *store.DB, runID int64, progress Progress,
 	target string, result surface.DispatchResult,
 ) {
+	if ctx.Err() != nil {
+		return
+	}
 	for ip, stat := range result.GroupStats {
+		if _, parseErr := netip.ParseAddr(ip); parseErr != nil {
+			continue
+		}
 		outcome := store.CrawlOutcomeOK
 		switch {
 		case stat.ParkEvents > 0:

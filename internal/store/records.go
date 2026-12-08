@@ -494,7 +494,15 @@ func (d *DB) TrimLogEvents(ctx context.Context, runID int64, maxEvents int) erro
 }
 
 // TrimRuns removes run rows beyond keepRuns, keeping the newest, and
-// deletes their log events.
+// deletes their log events plus the per-run tables that only ever read
+// the latest run (catch_all, source_health, crawl_health): without the
+// cascade those three accumulate one run's worth of rows forever.
+// trimRunsPerRunTables are the per-run tables TrimRuns cascades with
+// the run deletions. The names are schema constants, not user input;
+// the identifier is a fixed set, so the string-built statement is not
+// injectable (nolint: gosec).
+var trimRunsPerRunTables = []string{"log_events", "catch_all", "source_health", "crawl_health"}
+
 func (d *DB) TrimRuns(ctx context.Context, keepRuns int) error {
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -502,11 +510,14 @@ func (d *DB) TrimRuns(ctx context.Context, keepRuns int) error {
 	}
 	defer tx.Rollback()
 
-	if _, err := tx.ExecContext(ctx,
-		`DELETE FROM log_events WHERE run_id NOT IN (
-		   SELECT run_id FROM runs ORDER BY run_id DESC LIMIT ?
-		 )`, keepRuns); err != nil {
-		return wrap("trim runs", err)
+	for _, table := range trimRunsPerRunTables {
+		//nolint:gosec // table names are a fixed schema constant list.
+		if _, err := tx.ExecContext(ctx,
+			`DELETE FROM `+table+` WHERE run_id NOT IN (
+			   SELECT run_id FROM runs ORDER BY run_id DESC LIMIT ?
+			 )`, keepRuns); err != nil {
+			return wrap("trim runs", err)
+		}
 	}
 	if _, err := tx.ExecContext(ctx,
 		`DELETE FROM runs WHERE run_id NOT IN (

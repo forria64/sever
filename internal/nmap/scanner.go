@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os/exec"
 	"sort"
 	"strings"
@@ -122,8 +123,14 @@ func execVersion(ctx context.Context, path string) (string, error) {
 
 // Scan runs one host scan with the pinned port set plus extras,
 // preferring SYN when the mode resolves to it, falling back to connect
-// mode once on the privilege error.
+// mode once on the privilege error. The target is validated as an
+// address at this boundary: nmap reads a leading - as an option, so a
+// malformed IP field would inject scanner flags (argument arrays stop
+// shell injection, not option injection).
 func (s *BinaryScanner) Scan(ctx context.Context, ip string, ports []int) ([]PortRecord, error) {
+	if _, parseErr := netip.ParseAddr(ip); parseErr != nil {
+		return nil, fmt.Errorf("invalid scan target %q: %w", ip, parseErr)
+	}
 	scanCtx, cancel := context.WithTimeout(ctx, s.Timeout)
 	defer cancel()
 

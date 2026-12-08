@@ -17,7 +17,7 @@ schema_version = 1
 [[asset_pattern]]
 name = "a-frame"
 product = "a-frame"
-pattern = '/?([\d.]+)?/aframe(?:\.min)?\.js'
+pattern = '/([\d.]+)/aframe(?:\.min)?\.js'
 
 [[asset_pattern]]
 name = "aos-1"
@@ -788,7 +788,7 @@ pattern = '/(?:([\d.])+/)?highlight(?:\.min)?\.js'
 [[asset_pattern]]
 name = "highstock"
 product = "highstock"
-pattern = 'highstock[.-]?([\d\.]*\d).*\.js'
+pattern = 'highstock[.-]?([\d\.]*\d)[^/]*\.js'
 
 [[asset_pattern]]
 name = "hogan-js-1"
@@ -948,7 +948,7 @@ pattern = 'cdn\.linkmink\.com/lm-js/([\d\.]+)/'
 [[asset_pattern]]
 name = "linkedin-sign-in"
 product = "linkedin-sign-in"
-pattern = 'platform\.linkedin\.com/(?:.*)?in\.js(?:\?version)?([\d.]+)?'
+pattern = 'platform\.linkedin\.com/(?:in\.js\?version=([\d.]+)|litms/utag/[^?]+\.js\?cb=[\d]+)'
 
 [[asset_pattern]]
 name = "list-js"
@@ -1053,12 +1053,12 @@ pattern = '([\d\.]+)/.*/materialize\.min\.js'
 [[asset_pattern]]
 name = "mathjax"
 product = "mathjax"
-pattern = '([\d.]+)?/mathjax\.js'
+pattern = '([\d.]+)/mathjax\.js'
 
 [[asset_pattern]]
 name = "matter-js"
 product = "matter-js"
-pattern = 'matter(?:-wrap)?(?:\/demo\/js\/lib(?:\/matter-tools\/jquery)?(?:\/decomp)?)?(?:\/?-?((?:\d+\.)+\d+))?(?:\.min)?\.js'
+pattern = 'matter(?:-wrap)?(?:\/demo\/js\/lib(?:\/matter-tools\/jquery)?(?:\/decomp)?)?\/?-?((?:\d+\.)+\d+)(?:\.min)?\.js'
 
 [[asset_pattern]]
 name = "max-mega-menu"

@@ -157,7 +157,14 @@ func (c *Classifier) matchIPCIDR(ips []netip.Addr) (netip.Prefix, *signatures.At
 	return netip.Prefix{}, nil
 }
 
+// isPrivateIP screens the never-probe shapes. IPv4-in-IPv6 unmaps
+// first: the same private address evaluated in both encodings must
+// screen identically, or a ::ffff: form falls through to platform
+// classification.
 func isPrivateIP(ip netip.Addr) bool {
+	if ip.Is4In6() {
+		ip = ip.Unmap()
+	}
 	return ip.IsPrivate() ||
 		ip.IsLoopback() ||
 		ip.IsLinkLocalUnicast() ||

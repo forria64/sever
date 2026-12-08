@@ -28,7 +28,7 @@ type CoordLimits struct {
 // events through its own host-to-IP map.
 type Coordinator struct {
 	Limits CoordLimits
-	Ledger *ipLedger
+	Ledger *IPLedger
 
 	// OnHostDone fires once per finished host with the crawl outcome:
 	// the error the crawl function returned (nil on success) plus
@@ -229,11 +229,11 @@ func TimeoutShapedText(errorText string) bool {
 		strings.Contains(lower, "client.timeout")
 }
 
-// ipLedger counts consecutive timeout-shaped crawl failures per IP
+// IPLedger counts consecutive timeout-shaped crawl failures per IP
 // and parks a crossing IP behind a timed cooldown. All methods are
 // safe for concurrent use: dispatch goroutines within one group touch
 // the same IP's entry.
-type ipLedger struct {
+type IPLedger struct {
 	mu          sync.Mutex
 	consecutive map[string]int
 	parkedUntil map[string]time.Time
@@ -244,15 +244,11 @@ type ipLedger struct {
 
 // NewIPLedger builds the per-IP failure ledger with the config's
 // threshold and cooldown. A non-positive threshold floors at one.
-func NewIPLedger(threshold int, cooldown time.Duration) *ipLedger {
-	return newIPLedger(threshold, cooldown)
-}
-
-func newIPLedger(threshold int, cooldown time.Duration) *ipLedger {
+func NewIPLedger(threshold int, cooldown time.Duration) *IPLedger {
 	if threshold < 1 {
 		threshold = 1
 	}
-	return &ipLedger{
+	return &IPLedger{
 		consecutive: map[string]int{},
 		parkedUntil: map[string]time.Time{},
 		threshold:   threshold,
@@ -264,7 +260,7 @@ func newIPLedger(threshold int, cooldown time.Duration) *ipLedger {
 // RecordTimeout counts one timeout-shaped failure and parks the IP
 // when the count crosses the threshold. DNS absence must never reach
 // here - the caller filters.
-func (l *ipLedger) RecordTimeout(ip string) bool {
+func (l *IPLedger) RecordTimeout(ip string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.consecutive[ip]++
@@ -278,14 +274,14 @@ func (l *ipLedger) RecordTimeout(ip string) bool {
 
 // RecordSuccess clears the consecutive count: an answered server is
 // not tarpitting, whatever its history.
-func (l *ipLedger) RecordSuccess(ip string) {
+func (l *IPLedger) RecordSuccess(ip string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	delete(l.consecutive, ip)
 }
 
 // Available reports whether the IP is out of cooldown at now.
-func (l *ipLedger) Available(ip string, now time.Time) bool {
+func (l *IPLedger) Available(ip string, now time.Time) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	until, parked := l.parkedUntil[ip]
@@ -295,7 +291,7 @@ func (l *ipLedger) Available(ip string, now time.Time) bool {
 // waitAvailable blocks until the IP exits cooldown or the context
 // ends. The boolean reports a cooldown retry: the caller counted a
 // wait, so the health row's cooldown_retries reflects it.
-func (l *ipLedger) waitAvailable(ctx context.Context, ip string) (bool, error) {
+func (l *IPLedger) waitAvailable(ctx context.Context, ip string) (bool, error) {
 	for {
 		now := l.now()
 		if l.Available(ip, now) {

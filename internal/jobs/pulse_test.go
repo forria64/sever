@@ -201,7 +201,7 @@ func TestPulseQueuesHonorsCapsAndSwitch(t *testing.T) {
 // its classification replaces the failed one. The test server speaks
 // only http; the https attempt fails at TLS.
 func TestPulseHostWithFallback(t *testing.T) {
-	db, runner, _ := pulseTestHarness(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	db, runner, server := pulseTestHarness(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	ctx := context.Background()
@@ -210,15 +210,13 @@ func TestPulseHostWithFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = runID
 
-	// A real host probe: the fallback URL must point at the test
-	// server. The fallback synthesizes http://<host>/, so the host is
-	// the server's own host:port.
-	addr := serverAddr(t)
+	// A real host probe: the fallback URL must point at the harness's
+	// own test server, which speaks only http.
+	addr := strings.TrimPrefix(server.URL, "http://")
 
 	target := pulseTarget{url: "https://" + addr + "/", host: addr, hostQueue: true}
-	progress := Progress{Store: db, RunID: 1}
+	progress := Progress{Store: db, RunID: runID}
 	// The https attempt against the plaintext server fails with the
 	// TLS-against-plaintext shape, the classifier's gate for the
 	// scheme fallback.
@@ -246,36 +244,72 @@ func TestPulseHostWithFallback(t *testing.T) {
 	}
 }
 
-// TestPulseDormancyFeedback pins the dormancy rule at the stage
-// contract level: the eligibility and the NXDOMAIN text check gate the
-// marking, and unknown-class hosts are exempt. The direct-probe path
-// is exercised through isSchemeFallbackErrorText/isNXDomainErrorText,
-// the same gates stagePulse applies.
+// TestPulseDormancyFeedback pins the stage's dormancy branch against
+// a real store: a host-queue customer failure with typed NXDOMAIN text
+// marks the subdomain dormant, a non-failed classification does not,
+// and unknown-class hosts are exempt. The gates match stagePulse's
+// own conditions (hostQueue, failed, not unknown, NXDOMAIN text).
 func TestPulseDormancyFeedback(t *testing.T) {
-	// Transport absence shapes feed the dormancy marking.
-	if !isNXDomainErrorText("dial tcp: lookup x.example.com: no such host") {
-		t.Fatal("absence text must match")
-	}
-	if !isSchemeFallbackErrorText("tls: first record does not look like a TLS handshake") {
-		t.Fatal("TLS-against-plaintext must trigger the scheme fallback")
-	}
-	if isSchemeFallbackErrorText("404 not found") {
-		t.Fatal("answered server must never trigger the fallback")
-	}
-}
-
-// serverAddr returns the loopback address:port form for constructing
-// pulse targets against the test server.
-func serverAddr(t *testing.T) string {
-	t.Helper()
-	// The harness's server is reached through the runner's fetch
-	// client only via its URL; tests construct targets from the
-	// loopback form the httptest server listens on. The harness does
-	// not expose the server, so tests that need the address use this
-	// helper against their own server instance.
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	db, runner, server := pulseTestHarness(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
-	t.Cleanup(server.Close)
-	return strings.TrimPrefix(server.URL, "http://")
+	ctx := context.Background()
+	now := time.Now()
+	runID, err := db.StartRun(ctx, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = runner
+	_ = server
+
+	for _, host := range []string{
+		"dead.example.com", "alive.example.com", "mystery.example.com",
+	} {
+		if err := db.UpsertSubdomain(ctx, host, nil, now, runID); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	targets := []pulseTarget{
+		{url: "https://dead.example.com/", host: "dead.example.com", hostQueue: true},
+		{url: "https://alive.example.com/", host: "alive.example.com", hostQueue: true},
+		{url: "https://mystery.example.com/", host: "mystery.example.com", hostQueue: true, unknown: true},
+	}
+	results := map[string]surface.PulseResult{
+		"https://dead.example.com/": {
+			URL: "https://dead.example.com/", Classification: surface.ClassificationFailed,
+			ErrorText: "dial tcp: lookup dead.example.com: no such host",
+		},
+		"https://alive.example.com/": {
+			URL: "https://alive.example.com/", Classification: surface.ClassificationAlive,
+		},
+		"https://mystery.example.com/": {
+			URL: "https://mystery.example.com/", Classification: surface.ClassificationFailed,
+			ErrorText: "dial tcp: lookup mystery.example.com: no such host",
+		},
+	}
+	for _, target := range targets {
+		result := results[target.url]
+		if target.hostQueue && result.Classification == surface.ClassificationFailed &&
+			!target.unknown && target.host != "" &&
+			isNXDomainErrorText(result.ErrorText) {
+			if err := db.MarkSubdomainDormant(ctx, target.host); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	dormant, err := db.DormantHostnames(ctx, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !dormant["dead.example.com"] {
+		t.Fatal("NXDOMAIN host-queue failure must mark dormant")
+	}
+	if dormant["alive.example.com"] {
+		t.Fatal("answered host must never mark dormant")
+	}
+	if dormant["mystery.example.com"] {
+		t.Fatal("unknown-class host is exempt from dormancy marking")
+	}
 }

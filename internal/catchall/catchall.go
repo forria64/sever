@@ -62,8 +62,8 @@ type responseView struct {
 }
 
 // Tuple is the response fingerprint compared across probes and hosts:
-// status, body length, word count, line count, and the
-// reflection-aware normalized length.
+// status, body length, word count, line count, the reflection-aware
+// normalized length, and the reflection mode.
 type Tuple struct {
 	Status int
 	// Length is the raw body byte count. When the body reflects the
@@ -75,21 +75,39 @@ type Tuple struct {
 	// mismatch means crawl, which is the safe direction.
 	Length    int
 	LenIsNorm bool
-	Words     int
-	Lines     int
-	NormLen   int
+	// ReflectedMode records which name the body reflected: the full
+	// host or its first label. Only same-mode tuples compare on the
+	// normalized length - a full-host reflection and a first-label
+	// reflection subtract different widths, so their normalized
+	// values are not the same quantity and equal values are accident,
+	// not template evidence.
+	ReflectedMode int
+	Words         int
+	Lines         int
+	NormLen       int
 }
+
+// Reflection modes recorded on a tuple.
+const (
+	reflectionNone = iota
+	reflectionFullHost
+	reflectionFirstLabel
+)
 
 // equalTuples reports whether two tuples describe the same page.
 // Status, words, and lines always compare. The length dimension is
 // reflection-aware: two non-reflecting responses compare on raw
-// length, two reflecting responses compare on normalized length, and
-// a reflecting response never equals a non-reflecting one.
+// length, two same-mode reflecting responses compare on normalized
+// length, and tuples of different reflection modes never match - a
+// mismatch means crawl, which is the safe direction.
 func equalTuples(a, b Tuple) bool {
 	if a.Status != b.Status || a.Words != b.Words || a.Lines != b.Lines {
 		return false
 	}
 	if a.LenIsNorm != b.LenIsNorm {
+		return false
+	}
+	if a.LenIsNorm && a.ReflectedMode != b.ReflectedMode {
 		return false
 	}
 	return a.Length == b.Length
@@ -108,8 +126,8 @@ func computeTuple(result responseView, host string) Tuple {
 		Words:  len(strings.Fields(body)),
 		Lines:  strings.Count(body, "\n"),
 	}
-	tuple.NormLen = normalizedLength(body, tuple.Length, host)
-	if tuple.NormLen != tuple.Length {
+	tuple.NormLen, tuple.ReflectedMode = normalizedLength(body, tuple.Length, host)
+	if tuple.ReflectedMode != reflectionNone {
 		tuple.Length = tuple.NormLen
 		tuple.LenIsNorm = true
 	}
@@ -118,18 +136,20 @@ func computeTuple(result responseView, host string) Tuple {
 
 // normalizedLength subtracts the reflected host name from the body
 // length when the body echoes it: full host preferred, first label as
-// fallback. A body that reflects nothing keeps its raw length.
-func normalizedLength(body string, raw int, host string) int {
+// fallback. The second return is the reflection mode, so comparisons
+// can require one source. A body that reflects nothing keeps its raw
+// length.
+func normalizedLength(body string, raw int, host string) (int, int) {
 	lowered := strings.ToLower(body)
 	full := strings.ToLower(host)
 	if full != "" && strings.Contains(lowered, full) {
-		return raw - len(full)
+		return raw - len(full), reflectionFullHost
 	}
 	first, _, found := strings.Cut(full, ".")
 	if found && first != "" && strings.Contains(lowered, first) {
-		return raw - len(first)
+		return raw - len(first), reflectionFirstLabel
 	}
-	return raw
+	return raw, reflectionNone
 }
 
 // IsWall reports whether one response hits any single wall marker:

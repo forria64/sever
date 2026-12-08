@@ -42,14 +42,11 @@ func confirmer() *Confirmer {
 // entry's own nxdomain flag is irrelevant: the typed DNS fact alone
 // kills the GET.
 func TestNXDomainCandidateRecordsAbsenceWithoutGET(t *testing.T) {
-	result, err := confirmer().ConfirmOne(context.Background(), Candidate{
+	result := confirmer().ConfirmOne(context.Background(), Candidate{
 		Hostname:    "app.example.com",
 		CNAMETarget: "dangling.azurewebsites.net",
 		NXDomain:    true,
 	})
-	if err != nil {
-		t.Fatalf("ConfirmOne: %v", err)
-	}
 	if result.Service != "Azure" {
 		t.Fatalf("service: got %q want Azure", result.Service)
 	}
@@ -68,14 +65,11 @@ func TestNXDomainCandidateRecordsAbsenceWithoutGET(t *testing.T) {
 // though the entry does not carry the nxdomain flag: the hostname
 // cannot resolve, so the fetch is a guaranteed failure.
 func TestNXDomainCandidateSkipsGETWithoutEntryFlag(t *testing.T) {
-	result, err := confirmer().ConfirmOne(context.Background(), Candidate{
+	result := confirmer().ConfirmOne(context.Background(), Candidate{
 		Hostname:    "app.example.com",
 		CNAMETarget: "dangling.github.io",
 		NXDomain:    true,
 	})
-	if err != nil {
-		t.Fatalf("ConfirmOne: %v", err)
-	}
 	if result.Service != "GitHub Pages" {
 		t.Fatalf("service: got %q want GitHub Pages", result.Service)
 	}
@@ -92,14 +86,11 @@ func TestNXDomainCandidateSkipsGETWithoutEntryFlag(t *testing.T) {
 // takeover slice records nothing - per the import policy.
 func TestAttributionOnlyEntryYieldsBareResult(t *testing.T) {
 	for _, nx := range []bool{false, true} {
-		result, err := confirmer().ConfirmOne(context.Background(), Candidate{
+		result := confirmer().ConfirmOne(context.Background(), Candidate{
 			Hostname:    "tunnel.example.com",
 			CNAMETarget: "custom.ngrok.io",
 			NXDomain:    nx,
 		})
-		if err != nil {
-			t.Fatalf("ConfirmOne(nx=%v): %v", nx, err)
-		}
 		if result.Service != "" || result.Confirmed || result.Evidence != "" {
 			t.Fatalf("nx=%v: attribution-only entry must stay bare, got %+v", nx, result)
 		}
@@ -108,13 +99,10 @@ func TestAttributionOnlyEntryYieldsBareResult(t *testing.T) {
 
 // No matching entry: bare result, no service, no evidence.
 func TestUnmatchedTargetYieldsBareResult(t *testing.T) {
-	result, err := confirmer().ConfirmOne(context.Background(), Candidate{
+	result := confirmer().ConfirmOne(context.Background(), Candidate{
 		Hostname:    "x.example.com",
 		CNAMETarget: "unknown.example.net",
 	})
-	if err != nil {
-		t.Fatalf("ConfirmOne: %v", err)
-	}
 	if result.Service != "" || result.Evidence != "" || result.Confirmed {
 		t.Fatalf("bare result expected, got %+v", result)
 	}

@@ -111,6 +111,7 @@ func run() error {
 		NVDPace:       secondsToDuration(cfg.CVE.NVDPaceSeconds),
 		NVDTimeout:    secondsToDuration(cfg.Fetch.TimeoutSeconds),
 		EPSSBatchSize: cfg.CVE.EPSSBatchSize,
+		UserAgent:     userAgent,
 		Synonyms:      sets.ProductSynonyms,
 	}
 
@@ -142,7 +143,14 @@ func run() error {
 	serverInstance.Register(mcpServer)
 
 	logger.Info("sever ready", "targets_dir", paths.TargetsDir)
-	return mcpServer.Run(context.Background(), &mcp.StdioTransport{})
+	// Graceful shutdown: the run context cancels when the stdio stream
+	// ends, and every active background run stops and keeps its partial
+	// data before the process exits - the next start's Recover() then
+	// only marks the interrupted runs, it never finds live writers.
+	runCtx, stopRuns := context.WithCancel(context.Background())
+	defer stopRuns()
+	defer manager.CancelAll()
+	return mcpServer.Run(runCtx, &mcp.StdioTransport{})
 }
 
 // version is the reported server version.

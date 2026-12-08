@@ -273,15 +273,69 @@ func TestDormantMarking(t *testing.T) {
 	}
 }
 
+// TestPackRoundTrip pins the escape round trip for every ambiguous
+// sequence: a lone pipe, a lone backslash, the literal \p pair, and
+// the backslash-then-pipe mix whose old encoding corrupted silently.
 func TestPackRoundTrip(t *testing.T) {
-	values := []string{"has|pipe", "plain"}
-	packed := joinPack(values)
-	got := splitPack(packed)
-	if len(got) != 2 || got[0] != "has|pipe" || got[1] != "plain" {
-		t.Fatalf("pack round trip broken: %q -> %v", packed, got)
+	tests := []struct {
+		name   string
+		values []string
+	}{
+		{"pipe", []string{"has|pipe", "plain"}},
+		{"backslash", []string{`has\slash`, "plain"}},
+		{"literal escape pair", []string{`has\pmark`}},
+		{"backslash before pipe", []string{`tail\`, "has|pipe"}},
+		{"all three", []string{`a\`, `b|c`, `d\pe`}},
+		{"windows-ish path", []string{`C:\Users\test`}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			packed := joinPack(test.values)
+			got := splitPack(packed)
+			if len(got) != len(test.values) {
+				t.Fatalf("pack %q -> %v: count mismatch", packed, got)
+			}
+			for i := range test.values {
+				if got[i] != test.values[i] {
+					t.Fatalf("pack round trip broken: %q -> %v", packed, got)
+				}
+			}
+		})
 	}
 	if splitPack("") != nil {
 		t.Fatal("empty pack must split to nil")
+	}
+}
+
+// TestSanitizeDomainRejectsUnsafe pins the filename-safety contract:
+// the check set mirrors jobs.NormalizeDomain, so #, %, spaces, and
+// control characters fail loudly instead of reaching a path.
+func TestSanitizeDomainRejectsUnsafe(t *testing.T) {
+	tests := []struct {
+		name    string
+		domain  string
+		wantErr bool
+	}{
+		{"clean domain", "example.com", false},
+		{"uppercase folds", "EXAMPLE.com", false},
+		{"hash rejected", "ex#ample.com", true},
+		{"percent rejected", "ex%ample.com", true},
+		{"space rejected", "ex ample.com", true},
+		{"slash rejected", "ex/ample.com", true},
+		{"control char rejected", "ex\tample.com", true},
+		{"traversal rejected", "example..com", true},
+		{"empty rejected", "", true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			cleaned, err := sanitizeDomain(test.domain)
+			if (err != nil) != test.wantErr {
+				t.Fatalf("sanitizeDomain(%q) err = %v, wantErr %v", test.domain, err, test.wantErr)
+			}
+			if err == nil && cleaned != strings.ToLower(strings.TrimSuffix(test.domain, ".")) {
+				t.Fatalf("cleaned = %q, want lowercased trimmed input", cleaned)
+			}
+		})
 	}
 }
 

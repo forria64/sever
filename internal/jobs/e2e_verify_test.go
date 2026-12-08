@@ -44,7 +44,7 @@ func TestRecordingMinerDormantAndRedirect(t *testing.T) {
 
 	r := &StageRunner{Deps: StageDeps{Config: cfg, Sigs: &signatures.Sets{}, Fetch: fetch.New(fetch.Config{})}}
 	m := &recordingMiner{
-		db: db, ctx: ctx, apex: "example.com", sigs: r.Deps.Sigs, cfg: cfg,
+		db: db, apex: "example.com", sigs: r.Deps.Sigs, cfg: cfg,
 		runID: runID, progress: Progress{Store: db, RunID: runID},
 	}
 
@@ -114,7 +114,7 @@ func TestRecordingMinerTechVersions(t *testing.T) {
 
 	r := &StageRunner{Deps: StageDeps{Config: cfg, Sigs: &signatures.Sets{}, Fetch: fetch.New(fetch.Config{})}}
 	m := &recordingMiner{
-		db: db, ctx: ctx, apex: "example.com", sigs: r.Deps.Sigs, cfg: cfg,
+		db: db, apex: "example.com", sigs: r.Deps.Sigs, cfg: cfg,
 		runID: runID, progress: Progress{Store: db, RunID: runID},
 	}
 

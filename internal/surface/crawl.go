@@ -194,13 +194,18 @@ func (c *Crawler) Crawl(ctx context.Context, host, seed string) error {
 		c.harvestVersions(ctx, current.url, result.Body, techHits, fieldHits)
 		pages++
 
-		// Bundle mining for harvested script URLs.
+		// Bundle mining for harvested script URLs. Only a real mining
+		// pass counts: a host whose bundle budget ran out reports the
+		// URLs it saw, not bundles it never mined.
 		for _, bundleURL := range harvested.Bundles {
-			if !chunksSeen[bundleURL] {
-				chunksSeen[bundleURL] = true
-				minedBundles++
-				c.mineBundle(ctx, throttle, host, bundleURL, chunksSeen, &bundlesBudget)
+			if chunksSeen[bundleURL] {
+				continue
 			}
+			chunksSeen[bundleURL] = true
+			if bundlesBudget > 0 {
+				minedBundles++
+			}
+			c.mineBundle(ctx, throttle, host, bundleURL, chunksSeen, &bundlesBudget)
 		}
 
 		// Doc-path probing on extension-bearing links, capped per host.
@@ -306,10 +311,14 @@ func (c *Crawler) probeDocPaths(ctx context.Context, throttle *Throttle, host st
 			effectiveType = "spa-shell"
 		case contentType == "":
 			// Missing header: keep the path-derived type.
+		case DocTypeFromContentType(contentType) != "":
+			effectiveType = DocTypeFromContentType(contentType)
 		default:
-			if named := DocTypeFromContentType(contentType); named != "" {
-				effectiveType = named
-			}
+			// A present-but-unmapped Content-Type decides: the answer
+			// is not the path's extension, and the path guess would
+			// contradict the header. A non-path marker keeps the row
+			// honest without inventing a type.
+			effectiveType = docTypeNonPath
 		}
 		c.Miner.Doc(ctx, store.Doc{
 			Hostname: docHost, URL: link, DocType: effectiveType,
@@ -319,6 +328,15 @@ func (c *Crawler) probeDocPaths(ctx context.Context, throttle *Throttle, host st
 	}
 	return probed
 }
+
+// docTypeNonPath marks a doc whose Content-Type answered but mapped to
+// no known doc type: present evidence wins over the path guess.
+const docTypeNonPath = "other"
+
+// defaultBundleBodyBytes caps one bundle fetch when the config carries
+// no cap (hardcoded law: the page-body default is too small for
+// modern vendor chunks).
+const defaultBundleBodyBytes = 16 << 20
 
 // mineBundle fetches one bundle, mines it, enqueues discovered chunks
 // (depth bounded only by the bundle budget and the seen set), and
@@ -339,7 +357,7 @@ func (c *Crawler) mineBundle(
 	bundleHost := URLHost(bundleURL)
 	bundleCap := c.Limits.BundleBodyMaxBytes
 	if bundleCap <= 0 {
-		bundleCap = 16 << 20
+		bundleCap = defaultBundleBodyBytes
 	}
 	result, err := c.Client.GetWithCap(ctx, bundleURL, bundleCap)
 	if err != nil {
@@ -355,7 +373,8 @@ func (c *Crawler) mineBundle(
 		return
 	}
 
-	// Chunk graph: enqueue discovered chunk files one level deep.
+	// Chunk graph: enqueue discovered chunk files recursively, bounded
+	// by the per-host bundle budget and the chunk seen set.
 	for _, chunk := range ExtractChunks(result.Body, c.Limits.MaxChunksPerBundle, bundleURL, bundler) {
 		if chunksSeen[chunk.URL] || !SameHost(chunk.URL, host) {
 			continue

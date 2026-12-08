@@ -181,10 +181,10 @@ func TestCoordinatorRecordsFailuresThroughOnHostDone(t *testing.T) {
 }
 
 // TestCoordinatorCancelDuringParkExitsCleanly pins the cancellation
-// path inside the ledger's park wait: the IP is parked first, dispatch
-// starts with a live context, the crawl blocks until the ledger is
-// observed waiting, then the context cancels - the worker must exit
-// without crawling and without recording a failure.
+// path inside the ledger's park wait: the IP is parked first and the
+// context is already cancelled when dispatch starts - the worker
+// observes ctx.Done inside waitAvailable's select (no wall-clock race)
+// and must exit without crawling or recording a failure.
 func TestCoordinatorCancelDuringParkExitsCleanly(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -198,22 +198,25 @@ func TestCoordinatorCancelDuringParkExitsCleanly(t *testing.T) {
 	}
 
 	crawled := false
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		// Give the worker a beat to enter the park wait, then cancel
-		// the live context: the select inside waitAvailable is the
-		// path under test.
-		time.Sleep(50 * time.Millisecond)
-		cancel()
-	}()
+	entered := make(chan struct{})
+	// Cancel immediately: the park wait's select watches ctx.Done, so
+	// the context is already cancelled when the worker enters
+	// waitAvailable - the code path under test races no sleep. The
+	// entered channel would only close inside crawl, which a parked IP
+	// must never reach.
+	cancel()
 	result := coordinator.DispatchCrawl(ctx,
 		map[string][]string{"192.0.2.9": {"parked.example.com"}},
 		func(host string) error {
+			close(entered)
 			crawled = true
 			return nil
 		})
-	<-done
+	select {
+	case <-entered:
+		t.Fatal("a parked IP under a canceled context must never crawl")
+	default:
+	}
 	if crawled {
 		t.Fatal("a parked IP under a canceled context must never crawl")
 	}

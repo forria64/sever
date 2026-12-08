@@ -91,6 +91,10 @@ func (m *mailCollector) runSPF(ctx context.Context, resolver Resolver, target st
 	lookups := 0
 	record, expanded, err := spfRecord(ctx, resolver, target, &lookups)
 	if err != nil {
+		if isAbsence(err) {
+			m.finding("high", "spf", "no SPF record published; sender domain is unprotected")
+			return
+		}
 		m.finding("warn", "spf", err.Error())
 		return
 	}
@@ -100,8 +104,13 @@ func (m *mailCollector) runSPF(ctx context.Context, resolver Resolver, target st
 	}
 	m.record("spf", "record", expanded)
 	switch spfAllQualifier(record) {
-	case spfAllFail, spfAllNeutral:
+	case spfAllFail:
 		m.record("spf", "policy", "strict")
+	case spfAllNeutral:
+		// RFC 7208: the neutral qualifier is an explicit no-assertion;
+		// the domain is spoofable, never a strict policy.
+		m.record("spf", "policy", "neutral")
+		m.finding("medium", "spf", "SPF ends with neutral all; the domain makes no assertion")
 	case spfAllSoft:
 		m.record("spf", "policy", "soft")
 		m.finding("medium", "spf", "SPF ends with soft all; spoofing is possible")
@@ -252,14 +261,17 @@ func dmarcRecord(ctx context.Context, resolver Resolver, owner, target string, d
 			}
 		}
 	}
-	// Org-domain walk-up: strip the leftmost label and retry.
+	// Org-domain walk-up: strip the leftmost label and retry. The
+	// walk stops once nothing below the public suffix remains - a
+	// TLD-level _dmarc answer would be public DNS noise, never the
+	// target's record.
 	next := target
 	idx := strings.Index(next, ".")
 	if idx <= 0 {
 		return ""
 	}
 	orgDomain := next[idx+1:]
-	if orgDomain == target {
+	if !strings.Contains(orgDomain, ".") {
 		return ""
 	}
 	return dmarcRecord(ctx, resolver, dmarcOwnerPrefix+"."+orgDomain, orgDomain, depth+1)

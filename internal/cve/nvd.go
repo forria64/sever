@@ -165,7 +165,9 @@ func (p *Passer) circlSearch(ctx context.Context, keyword string) ([]advisory, e
 	return records, nil
 }
 
-// getJSON performs one GET with a timeout and returns the body.
+// getJSON performs one GET with a timeout and returns the body. The
+// configured identity UA rides on every advisory and enrichment
+// request: NVD is UA-sensitive and Go's default UA reads as a scanner.
 func (p *Passer) getJSON(ctx context.Context, endpoint string, timeout time.Duration) ([]byte, error) {
 	if timeout == 0 {
 		timeout = 15 * time.Second
@@ -175,6 +177,9 @@ func (p *Passer) getJSON(ctx context.Context, endpoint string, timeout time.Dura
 	req, err := http.NewRequestWithContext(requestCtx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, err
+	}
+	if p.UserAgent != "" {
+		req.Header.Set("User-Agent", p.UserAgent)
 	}
 	res, err := p.HTTP.Do(req)
 	if err != nil {

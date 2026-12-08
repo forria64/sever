@@ -217,10 +217,11 @@ func TestExtractAssetVersionsNameClaimNeedsDottedShape(t *testing.T) {
 	}
 }
 
+// TestExtractAssetVersionsCuratedClaimSuppressesGenericVer pins the
+// ver= path: a wp-content plugin asset whose curated pattern names the
+// plugin must not also claim its version for wordpress through the
+// literal path prefixes.
 func TestExtractAssetVersionsCuratedClaimSuppressesGenericVer(t *testing.T) {
-	// A wp-content plugin asset whose curated pattern names the plugin
-	// must not also claim its version for wordpress through the literal
-	// path prefixes.
 	sets := &signatures.Sets{
 		AssetPatterns: []signatures.AssetPattern{
 			{
@@ -238,6 +239,32 @@ func TestExtractAssetVersionsCuratedClaimSuppressesGenericVer(t *testing.T) {
 	}
 	if hits[0].Product != "contact-form-7" || hits[0].Version != "6.1.3" {
 		t.Fatalf("wrong curated row: %+v", hits[0])
+	}
+}
+
+// TestExtractAssetVersionsCuratedClaimSuppressesNameAdjacent pins the
+// name-adjacent path: a curated pattern claiming the whole asset URL
+// also stops the display-name index there, so a claimed URL carries
+// exactly the curated row and nothing else.
+func TestExtractAssetVersionsCuratedClaimSuppressesNameAdjacent(t *testing.T) {
+	sets := &signatures.Sets{
+		AssetPatterns: []signatures.AssetPattern{
+			{
+				Name:    "contact-form-7",
+				Product: "contact-form-7",
+				Pattern: compileForTest(t, `/wp-content/plugins/contact-form-7/.+\.js`),
+			},
+		},
+		TechLiterals: append(wordpressLiterals(),
+			signatures.TechLiteral{
+				Name: "jquery", Source: signatures.SourceBody, Mode: signatures.ModeAny, Literals: []string{"jquery"},
+			},
+		),
+	}
+	body := []byte(`<script src="/wp-content/plugins/contact-form-7/includes/js/jquery-3.6.0.min.js"></script>`)
+	hits := ExtractAssetVersions(body, sets, 100)
+	if len(hits) != 0 {
+		t.Fatalf("curated-claimed URL must suppress the name-adjacent path: %v", hits)
 	}
 }
 

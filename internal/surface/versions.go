@@ -215,26 +215,30 @@ func ExtractAssetVersions(body []byte, sets *signatures.Sets, maxMatches int) []
 	}
 
 	// Curated patterns claim the spans they matched, not just the
-	// version: the same URL must not feed the generic paths. The
-	// capture group is optional in some curated patterns (slick's
-	// version prefix is `(?:/([\d.]+))?`), so an unmatched group has
-	// loc[2] == -1 and the claim is skipped with the span kept.
+	// version: the same URL must not feed the generic paths. A pattern
+	// without a capture group (or with an unmatched one) still claims
+	// its span, so both generic paths stay suppressed.
 	var claimed [][2]int
 	for _, pattern := range sets.AssetPatterns {
 		for _, loc := range pattern.Pattern.FindAllStringSubmatchIndex(text, maxMatches) {
-			if len(loc) < 4 {
+			if len(loc) < 2 {
 				continue
 			}
 			claimed = append(claimed, [2]int{loc[0], loc[1]})
-			if loc[2] >= 0 {
+			if len(loc) >= 4 && loc[2] >= 0 {
 				add(pattern.Product, text[loc[2]:loc[3]])
 			}
 		}
 	}
 
 	names := productNameIndex(sets)
-	for _, match := range namedVersionPattern.FindAllStringSubmatch(text, maxMatches) {
-		version := match[2]
+	for _, loc := range namedVersionPattern.FindAllStringSubmatchIndex(text, maxMatches) {
+		// The curated-claim skip covers the name-adjacent path too: a
+		// plugin asset under a claimed URL must not add a second row.
+		if overlapsClaim(claimed, loc[0], loc[1]) {
+			continue
+		}
+		version := text[loc[4]:loc[5]]
 		if !strings.Contains(version, ".") {
 			// The ver= path already rejects undotted values: a bare
 			// number beside a name is a year, a cache buster, or a
@@ -242,7 +246,7 @@ func ExtractAssetVersions(body []byte, sets *signatures.Sets, maxMatches int) []
 			// holds the same line.
 			continue
 		}
-		add(names[strings.ToLower(match[1])], version)
+		add(names[strings.ToLower(text[loc[2]:loc[3]])], version)
 	}
 	for _, loc := range verQueryPattern.FindAllStringSubmatchIndex(text, maxMatches) {
 		// The token expands from the match's own position: two assets
@@ -258,7 +262,7 @@ func ExtractAssetVersions(body []byte, sets *signatures.Sets, maxMatches int) []
 			// Cache busters and epoch timestamps are not versions.
 			continue
 		}
-		add(assetQueryProduct(token, sets), version)
+		add(assetQueryProduct(token, sets, names), version)
 	}
 	return hits
 }
@@ -322,8 +326,10 @@ func isTokenChar(r rune) bool {
 // spells "frontend" would claim the lib's version for whatever name
 // happens to be a substring. Display names enter through the
 // name-adjacent version path instead, where the prefix is exact.
-func assetQueryProduct(token string, sets *signatures.Sets) string {
-	return ProductForURLPath(token, sets)
+// names is the caller's prebuilt product name index; the ver= loop
+// runs per token, so the index is built once per ExtractAssetVersions.
+func assetQueryProduct(token string, sets *signatures.Sets, names map[string]string) string {
+	return productForURLPathNamed(token, sets, names)
 }
 
 // ProductForURLPath resolves an asset URL's product through the
@@ -342,11 +348,15 @@ func assetQueryProduct(token string, sets *signatures.Sets) string {
 //     jquery-migrate.min.js) is owned by that product even on a
 //     platform-managed path: the vendored copy's ver= is the library's.
 func ProductForURLPath(reference string, sets *signatures.Sets) string {
+	return productForURLPathNamed(reference, sets, productNameIndex(sets))
+}
+
+func productForURLPathNamed(reference string, sets *signatures.Sets, names map[string]string) string {
 	lowered := strings.ToLower(reference)
 	// Known file names own their version before the vendored-path rule:
 	// a recognized library name is positive ownership evidence even on a
 	// path that would otherwise be unowned.
-	if product := fileNameOwner(lowered, sets); product != "" {
+	if product := fileNameOwner(lowered, names); product != "" {
 		return product
 	}
 	if unownedAssetPath(lowered) {
@@ -365,7 +375,8 @@ func ProductForURLPath(reference string, sets *signatures.Sets) string {
 // fileNameOwner matches the URL's base file name against known product
 // asset names (jquery.min.js, underscore.min.js, jquery-migrate.min.js)
 // so a vendored library copy on a platform path keeps its own product.
-func fileNameOwner(lowered string, sets *signatures.Sets) string {
+// names is the prebuilt product name index.
+func fileNameOwner(lowered string, names map[string]string) string {
 	base := lowered
 	if idx := strings.LastIndexAny(base, "?#"); idx >= 0 {
 		base = base[:idx]
@@ -377,7 +388,6 @@ func fileNameOwner(lowered string, sets *signatures.Sets) string {
 	if base == "" || !strings.Contains(base, ".") {
 		return ""
 	}
-	names := productNameIndex(sets)
 	if product, ok := names[base]; ok {
 		return product
 	}

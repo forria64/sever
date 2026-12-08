@@ -47,9 +47,8 @@ type ArchivePull struct {
 }
 
 // RunArchives pulls Wayback, CommonCrawl, and urlscan concurrently,
-// concurrently, merges their URLs scoped to the target suffix, and
-// dedupes. Cap semantics: merge stops adding at the cap.
-// ArchiveOptions carries the stage timeout and fan-out width.
+// merges their URLs scoped to the target suffix, and dedupes.
+// Cap semantics: merge stops adding at the cap.
 type ArchiveOptions struct {
 	TimeoutSeconds int
 	Workers        int
@@ -320,7 +319,9 @@ func fetchURLScan(ctx context.Context, httpClient *http.Client, target string, l
 		}
 		if err := fetchJSON(ctx, httpClient, endpoint, &payload); err != nil {
 			if len(urls) > 0 {
-				break
+				// Partial failure rides along as an error: the caller
+				// records a degraded source, never a healthy one.
+				return urls, fmt.Errorf("urlscan page %d: %w", page+1, err)
 			}
 			return nil, err
 		}

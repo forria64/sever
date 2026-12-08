@@ -280,22 +280,63 @@ type cnaVersion struct {
 
 // cnaEntryNamesProduct reports whether one affected entry names the
 // product identity. CNA product names are verbose display names ("Embed
-// Any Document – Embed PDF, Word, PowerPoint and Excel Files"), so the
+// Any Document - Embed PDF, Word, PowerPoint and Excel Files"), so the
 // comparison is containment of the normalized token in the normalized
 // name; the synonym table participates on the plain-token side. A
 // containment match is broader than the CPE tier's segment equality
-// and can accept family spellings the exact match would drop.
+// and can accept family spellings the exact match would drop. Tokens
+// below minCNATokenLength only match as a whole word: a short token
+// like "go" is a substring of "django", "gogs", and half the catalog.
+const minCNATokenLength = 4
+
 func cnaEntryNamesProduct(entry cnaAffected, identity productIdentity, synonyms cpeSynonyms) bool {
 	name := normalizeToken(entry.Product)
-	if strings.Contains(name, identity.product) {
+	if tokenMatchesName(name, identity.product) {
 		return true
 	}
 	for _, synonym := range synonyms[identity.product] {
-		if strings.Contains(name, synonym) {
+		if tokenMatchesName(name, synonym) {
 			return true
 		}
 	}
 	return false
+}
+
+// tokenMatchesName reports whether the normalized token matches the
+// normalized CNA name: substring containment for tokens long enough
+// not to collide, whole-word otherwise.
+func tokenMatchesName(name, token string) bool {
+	if token == "" {
+		return false
+	}
+	if len(token) < minCNATokenLength {
+		return containsWholeWord(name, token)
+	}
+	return strings.Contains(name, token)
+}
+
+// containsWholeWord reports whether name carries token delimited by
+// the start, the end, or a non-alphanumeric character.
+func containsWholeWord(name, token string) bool {
+	for offset := 0; ; offset++ {
+		idx := strings.Index(name[offset:], token)
+		if idx < 0 {
+			return false
+		}
+		start := offset + idx
+		end := start + len(token)
+		if start > 0 && isAlphanumeric(name[start-1]) {
+			continue
+		}
+		if end < len(name) && isAlphanumeric(name[end]) {
+			continue
+		}
+		return true
+	}
+}
+
+func isAlphanumeric(r byte) bool {
+	return r >= 'a' && r <= 'z' || r >= '0' && r <= '9'
 }
 
 // cnaVersionAffected reports whether the entry is a vulnerable range;

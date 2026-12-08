@@ -8,9 +8,11 @@ package cve
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
+	"sync"
 	"time"
 )
 
@@ -46,9 +48,18 @@ type Passer struct {
 	NpmsBase      string
 	NVDPace       time.Duration
 	EPSSBatchSize int
+	// UserAgent is the identity header every enrichment and advisory
+	// GET sends; empty means Go's default UA.
+	UserAgent string
 	// Synonyms carries the product_synonym signature table, normalized
 	// token to normalized CPE segments; nil means no equivalence data.
 	Synonyms cpeSynonyms
+
+	// kevOnce memoizes the CISA KEV catalog for the pass's lifetime:
+	// the feed is multi-MB, and evaluate fires once per product, so an
+	// unmemoized fetch downloads it up to the product cap.
+	kevOnce sync.Once
+	kevSet  map[string]bool
 }
 
 // advisory is the normalized advisory record.
@@ -257,5 +268,8 @@ func (p *Passer) fetchAdvisories(ctx context.Context, product ProductInput) ([]a
 			}
 		}
 	}
-	return nil, fmt.Errorf("nvd: %v; circl: %w", err, circlErr)
+	return nil, errors.Join(
+		fmt.Errorf("nvd: %w", err),
+		fmt.Errorf("circl: %w", circlErr),
+	)
 }

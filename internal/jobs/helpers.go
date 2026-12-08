@@ -42,14 +42,13 @@ func isNXDomainErrorText(errorText string) bool {
 }
 
 // isSchemeFallbackErrorText classifies a host pulse failure as worth
-// one http:// retry: DNS absence, a refused port, the TLS-against-
-// plaintext shapes (https spoken to an http-only endpoint), or the
-// stdlib's plaintext-over-https response shape. A clean 4xx/5xx never
-// matches - an answered server is not a scheme problem.
+// one http:// retry: a refused port, the TLS-against-plaintext shapes
+// (https spoken to an http-only endpoint), or the stdlib's
+// plaintext-over-https response shape. DNS absence never matches -
+// the dormancy branch consumes that error from the first attempt, and
+// a dead name earns no second request. A clean 4xx/5xx never matches
+// either - an answered server is not a scheme problem.
 func isSchemeFallbackErrorText(errorText string) bool {
-	if isNXDomainErrorText(errorText) {
-		return true
-	}
 	lower := strings.ToLower(errorText)
 	return strings.Contains(lower, "connection refused") ||
 		strings.Contains(lower, "first record does not look like a tls handshake") ||

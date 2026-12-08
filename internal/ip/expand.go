@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/netip"
 	"strings"
@@ -167,6 +168,10 @@ func (a *Attributor) RIPEstatPrefixes(ctx context.Context, asn int) (ExpandResul
 	if res.StatusCode != http.StatusOK {
 		return ExpandResult{ASN: asn}, fmt.Errorf("status %d", res.StatusCode)
 	}
+	body, err := io.ReadAll(io.LimitReader(res.Body, maxAttributionBodyBytes))
+	if err != nil {
+		return ExpandResult{ASN: asn}, err
+	}
 	var payload struct {
 		Data struct {
 			Prefixes []struct {
@@ -174,7 +179,7 @@ func (a *Attributor) RIPEstatPrefixes(ctx context.Context, asn int) (ExpandResul
 			} `json:"prefixes"`
 		} `json:"data"`
 	}
-	if err := json.NewDecoder(res.Body).Decode(&payload); err != nil {
+	if err := json.Unmarshal(body, &payload); err != nil {
 		return ExpandResult{ASN: asn}, err
 	}
 	result := ExpandResult{ASN: asn}
@@ -216,10 +221,15 @@ const progressEveryQueries = 500
 // Run sweeps the prefixes, returning hostname candidates and the
 // coverage fraction disclosed when the budget or the wall clock
 // exhausts. The parent context is honored: cancellation returns
-// ctx.Err() without a coverage line.
+// ctx.Err() without a coverage line. A non-positive budget is an
+// immediate no-op with zero coverage - the coverage fraction divides
+// by the budget, so a zero denominator would report NaN.
 func (s *SweepPrefixes) Run(
 	ctx context.Context, prefixes []string,
 ) (names []string, queriesSpent int, coverageFraction float64, err error) {
+	if s.Budget <= 0 {
+		return nil, 0, 0, nil
+	}
 	sweepCtx := ctx
 	if s.Deadline > 0 {
 		var cancel context.CancelFunc

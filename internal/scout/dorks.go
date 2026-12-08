@@ -54,8 +54,9 @@ const (
 )
 
 // dorkRetryBackoff is the pause before the single retry of a blocked
-// page. A variable so tests can shrink it.
-var dorkRetryBackoff = 10 * time.Second
+// page. It travels as a walkDork parameter; tests pass their own value
+// instead of mutating a shared variable.
+const dorkRetryBackoff = 10 * time.Second
 
 // dorkDomainToken is the placeholder in a config dork template that
 // the target replaces.

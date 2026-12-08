@@ -2,6 +2,7 @@ package surface
 
 import (
 	"strings"
+	"unicode/utf8"
 
 	"github.com/forria/sever/internal/signatures"
 )
@@ -130,10 +131,15 @@ func isResourceChar(r rune) bool {
 		r >= '0' && r <= '9' || r == '-' || r == '_' || r == '.'
 }
 
-// Truncate cuts s to n characters.
+// Truncate cuts s to n bytes on a rune boundary: a cut through a
+// multi-byte UTF-8 rune would carry an invalid byte through SQLite
+// text columns and JSON output.
 func Truncate(s string, n int) string {
 	if len(s) <= n {
 		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
 	}
 	return s[:n]
 }

@@ -292,6 +292,38 @@ func TestReflectionAwareNormalization(t *testing.T) {
 	}
 }
 
+// TestReflectionModeGuardsMatch pins the mixed-mode rule: a full-host
+// reflection and a first-label reflection subtract different widths,
+// so equal normalized values across modes are accident, not template
+// evidence, and the tuples never match.
+func TestReflectionModeGuardsMatch(t *testing.T) {
+	host := "web.example.com"
+	// Body reflecting the full host (full mode) and a body reflecting
+	// only the first label (label mode), built so the normalized
+	// lengths agree: the label-mode body is padded until its
+	// raw-minus-label length equals the full body's raw-minus-host
+	// length.
+	fullBody := "Cannot find " + host + " on this server"
+	// 30 chars: its raw-minus-label length equals the full body's
+	// raw-minus-host length, and its word count matches.
+	labelBody := "welcome to the web and explore"
+	fullTuple := computeTuple(responseView{StatusCode: 404, Body: []byte(fullBody)}, host)
+	labelTuple := computeTuple(responseView{StatusCode: 404, Body: []byte(labelBody)}, host)
+	if fullTuple.Length != labelTuple.Length ||
+		fullTuple.ReflectedMode == labelTuple.ReflectedMode {
+		t.Fatalf("fixture must normalize to equal lengths across modes: %+v vs %+v", fullTuple, labelTuple)
+	}
+	if equalTuples(fullTuple, labelTuple) {
+		t.Fatal("mixed reflection modes must never match")
+	}
+	sameMode := computeTuple(
+		responseView{StatusCode: 404,
+			Body: []byte("Cannot find other.example.org on this server")}, "other.example.org")
+	if !equalTuples(fullTuple, sameMode) {
+		t.Fatalf("same-mode template pages must still match: %+v vs %+v", fullTuple, sameMode)
+	}
+}
+
 func TestWallMarkerSignals(t *testing.T) {
 	markers := []signatures.WallMarker{{
 		Name:         "test",
@@ -310,6 +342,8 @@ func TestWallMarkerSignals(t *testing.T) {
 			responseView{StatusCode: 200, Headers: http.Header{"Cf-Ray": {"abc"}}, Body: []byte("x")}, true},
 		{"header value hit",
 			responseView{StatusCode: 200, Headers: http.Header{"Server": {"Cloudflare"}}, Body: []byte("x")}, true},
+		{"header value miss", responseView{StatusCode: 200,
+			Headers: http.Header{"Server": {"nginx"}}, Body: []byte("x")}, false},
 		{"body regex hit",
 			responseView{StatusCode: 200, Headers: http.Header{}, Body: []byte("please wait, Just a Moment")}, true},
 		{"clean response", responseView{StatusCode: 200, Headers: http.Header{}, Body: []byte("hello world")}, false},

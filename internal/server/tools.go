@@ -30,8 +30,10 @@ type Server struct {
 	Manager *jobs.Manager
 	Store   *store.Store
 	Config  *config.Config
-	Logger  *slog.Logger
-	Runner  jobs.Runner
+	// Logger records the clear-all failure path; the tool layer's own
+	// operational events otherwise live in the run log, not stderr.
+	Logger *slog.Logger
+	Runner jobs.Runner
 }
 
 // Register attaches the six tools to the MCP server.
@@ -186,8 +188,11 @@ func (s *Server) targetStatus(
 	}
 	status, err := s.Manager.StatusOf(jobs.Domain(domain))
 	if err != nil {
-		return refusedResult(ReasonNoRuns, string(domain),
-			fmt.Sprintf("no runs for %s", domain)), targetStatusOutput{}, nil
+		if errors.Is(err, jobs.ErrNoRuns) {
+			return refusedResult(ReasonNoRuns, string(domain),
+				fmt.Sprintf("no runs for %s", domain)), targetStatusOutput{}, nil
+		}
+		return failedResult(err, string(domain)), targetStatusOutput{}, nil
 	}
 	return nil, targetStatusOutput{
 		Domain:    status.Domain,
@@ -425,6 +430,9 @@ func (s *Server) clearTargets(
 		s.Manager.CancelAll()
 		for _, domain := range domains {
 			if err := s.Store.Delete(domain); err != nil {
+				if s.Logger != nil {
+					s.Logger.Error("clear-all delete failed", "domain", domain, "error", err)
+				}
 				return failedResult(err, domain), nil, nil
 			}
 		}

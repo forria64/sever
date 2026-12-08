@@ -295,6 +295,24 @@ CREATE TABLE IF NOT EXISTS crawl_health (
 
 // migrate applies the schema idempotently. A database written by a newer
 // schema fails loudly instead of half-working.
+// provenanceStamps is the table/name pairs of the integer run-stamp
+// columns: one list drives both the ensureColumn migration and the
+// partial provenance indexes.
+var provenanceStamps = []struct{ table, column string }{
+	{"subdomains", "first_run_id"},
+	{"subdomains", "live_run_id"},
+	{"pages", "first_run_id"},
+	{"pages", "last_changed_run_id"},
+	{"js_bundles", "first_run_id"},
+	{"js_bundles", "last_changed_run_id"},
+	{"js_endpoints", "first_run_id"},
+	{"js_secrets", "first_run_id"},
+	{"takeover", "first_run_id"},
+	{"takeover", "last_changed_run_id"},
+	{"pulse_results", "checked_run_id"},
+	{"pulse_results", "first_checked_run_id"},
+}
+
 func migrate(ctx context.Context, db *sql.DB) error {
 	if _, err := db.ExecContext(ctx, schemaSQL); err != nil {
 		return fmt.Errorf("applying schema: %w", err)
@@ -317,27 +335,14 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		`ALTER TABLE runs ADD COLUMN total INTEGER NOT NULL DEFAULT 0`); err != nil {
 		return err
 	}
-	// Post-release columns: integer stamp columns built from the
-	// table/name pairs, plus the one TEXT column with its own DDL.
-	intStampColumns := []struct{ table, name string }{
-		{"subdomains", "first_run_id"},
-		{"subdomains", "live_run_id"},
-		{"pages", "first_run_id"},
-		{"pages", "last_changed_run_id"},
-		{"js_bundles", "first_run_id"},
-		{"js_bundles", "last_changed_run_id"},
-		{"js_endpoints", "first_run_id"},
-		{"js_secrets", "first_run_id"},
-		{"takeover", "first_run_id"},
-		{"takeover", "last_changed_run_id"},
-		{"pulse_results", "checked_run_id"},
-		{"pulse_results", "first_checked_run_id"},
-	}
-	for _, col := range intStampColumns {
+	// Post-release columns: integer stamp columns and their provenance
+	// indexes both derive from one list, so adding a pair cannot
+	// produce an unstamped or unindexed column.
+	for _, col := range provenanceStamps {
 		alter := fmt.Sprintf(
 			`ALTER TABLE %s ADD COLUMN %s INTEGER NOT NULL DEFAULT 0`,
-			col.table, col.name)
-		if err := ensureColumn(ctx, db, col.table, col.name, alter); err != nil {
+			col.table, col.column)
+		if err := ensureColumn(ctx, db, col.table, col.column, alter); err != nil {
 			return err
 		}
 	}
@@ -350,21 +355,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	// schema, because a v1 database gains the stamp columns only
 	// through ensureColumn above - the index DDL would fail against
 	// the un-migrated table.
-	provenanceIndexes := []struct{ table, column string }{
-		{"pages", "first_run_id"},
-		{"pages", "last_changed_run_id"},
-		{"subdomains", "first_run_id"},
-		{"subdomains", "live_run_id"},
-		{"js_bundles", "first_run_id"},
-		{"js_bundles", "last_changed_run_id"},
-		{"js_endpoints", "first_run_id"},
-		{"js_secrets", "first_run_id"},
-		{"takeover", "first_run_id"},
-		{"takeover", "last_changed_run_id"},
-		{"pulse_results", "checked_run_id"},
-		{"pulse_results", "first_checked_run_id"},
-	}
-	for _, idx := range provenanceIndexes {
+	for _, idx := range provenanceStamps {
 		ddl := fmt.Sprintf(
 			`CREATE INDEX IF NOT EXISTS idx_%s_%s ON %s (%s) WHERE %s <> 0`,
 			idx.table, idx.column, idx.table, idx.column, idx.column)
@@ -426,23 +417,50 @@ func ensureColumn(ctx context.Context, db *sql.DB, table, column, alter string) 
 }
 
 // joinPack serializes a string slice into the pipe-joined form the
-// TEXT columns use. Values containing a pipe are escaped as \p.
+// TEXT columns use. A literal backslash doubles first, then a pipe
+// escapes as \p, so every packed value round-trips.
 func joinPack(values []string) string {
 	escaped := make([]string, len(values))
 	for i, value := range values {
+		value = strings.ReplaceAll(value, `\`, `\\`)
 		escaped[i] = strings.ReplaceAll(value, "|", `\p`)
 	}
 	return strings.Join(escaped, "|")
 }
 
-// splitPack reverses joinPack.
+// splitPack reverses joinPack. The escape scan walks the string so
+// \\ decodes as a backslash before \p can misread it.
 func splitPack(packed string) []string {
 	if packed == "" {
 		return nil
 	}
 	parts := strings.Split(packed, "|")
 	for i, part := range parts {
-		parts[i] = strings.ReplaceAll(part, `\p`, "|")
+		parts[i] = unescapePack(part)
 	}
 	return parts
+}
+
+func unescapePack(s string) string {
+	if !strings.ContainsRune(s, '\\') {
+		return s
+	}
+	var builder strings.Builder
+	builder.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+1 < len(s) {
+			switch s[i+1] {
+			case 'p':
+				builder.WriteByte('|')
+				i++
+				continue
+			case '\\':
+				builder.WriteByte('\\')
+				i++
+				continue
+			}
+		}
+		builder.WriteByte(s[i])
+	}
+	return builder.String()
 }
