@@ -584,19 +584,30 @@ type TechVersion struct {
 	SourceURL string
 }
 
-// UpsertPulseResult records one pulse classification.
-func (d *DB) UpsertPulseResult(ctx context.Context, result PulseResult, checkedAt time.Time) error {
+// UpsertPulseResult records one pulse classification. Run provenance
+// follows the discovery-table pattern: checked_run_id carries the
+// latest run that classified the URL, first_checked_run_id survives
+// from the inserting run, and previous_classification keeps the
+// pre-overwrite value so the delta reader can report a change without
+// query gymnastics over history.
+func (d *DB) UpsertPulseResult(
+	ctx context.Context, result PulseResult, checkedAt time.Time, runID int64,
+) error {
 	_, err := d.db.ExecContext(ctx,
-		`INSERT INTO pulse_results (url, classification, status_code, title, final_url, checked_at)
-		 VALUES (?, ?, ?, ?, ?, ?)
+		`INSERT INTO pulse_results (url, classification, status_code, title,
+		                            final_url, checked_at, checked_run_id,
+		                            first_checked_run_id, previous_classification)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, '')
 		 ON CONFLICT (url) DO UPDATE SET
 		   classification = excluded.classification,
 		   status_code = excluded.status_code,
 		   title = excluded.title,
 		   final_url = excluded.final_url,
-		   checked_at = excluded.checked_at`,
+		   checked_at = excluded.checked_at,
+		   checked_run_id = excluded.checked_run_id,
+		   previous_classification = pulse_results.classification`,
 		result.URL, result.Classification, result.StatusCode, result.Title,
-		result.FinalURL, checkedAt.UTC().Format(time.RFC3339))
+		result.FinalURL, checkedAt.UTC().Format(time.RFC3339), runID, runID)
 	return wrap("upsert pulse result", err)
 }
 
@@ -608,6 +619,24 @@ type PulseResult struct {
 	Title          string
 	FinalURL       string
 }
+
+// HostPageErrorState reports a crawl host's page-error shape: how many
+// page rows the host carries and how many of those carry a non-empty
+// error. The caller treats errored == total > 0 as "the crawl recorded
+// nothing but failures" - the resurrection-pulse evidence - and
+// total == 0 as "no page data at all" (crawl returned before writing).
+func (d *DB) HostPageErrorState(ctx context.Context, host string) (errored int, total int, err error) {
+	row := d.db.QueryRowContext(ctx,
+		`SELECT COUNT(*),
+		        COALESCE(SUM(CASE WHEN error <> '' THEN 1 ELSE 0 END), 0)
+		 FROM pages WHERE hostname = ?`, host)
+	if err = row.Scan(&total, &errored); err != nil {
+		return 0, 0, wrap("page error state", err)
+	}
+	return errored, total, nil
+}
+
+// PulseResult is one row of pulse_results.
 
 // ListPulseResults returns pulse rows (query matches a URL substring,
 // per the view_target substring contract).

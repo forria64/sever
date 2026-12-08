@@ -116,3 +116,33 @@ func TestClassOfHost(t *testing.T) {
 		t.Fatal("unknown host must classify unknown")
 	}
 }
+
+// TestPulseEligibleHost pins the host-pulse class matrix: unknown
+// always qualifies, customer/proxy qualify only as crawl-failed
+// resurrection, and the protected classes never qualify.
+func TestPulseEligibleHost(t *testing.T) {
+	cases := []struct {
+		class       gate.Class
+		crawlFailed bool
+		want        bool
+	}{
+		{gate.ClassUnknown, false, true},
+		{gate.ClassUnknown, true, true},
+		{gate.ClassCustomer, false, false},
+		{gate.ClassCustomer, true, true},
+		{gate.ClassProxy, false, false},
+		{gate.ClassProxy, true, true},
+		{gate.ClassPlatform, false, false},
+		{gate.ClassPlatform, true, false},
+		{gate.ClassCatchAll, false, false},
+		{gate.ClassCatchAll, true, false},
+		{gate.ClassPrivate, false, false},
+		{gate.ClassPrivate, true, false},
+	}
+	for _, tc := range cases {
+		if got := pulseEligibleHost(tc.class, tc.crawlFailed); got != tc.want {
+			t.Fatalf("pulseEligibleHost(%s, %v) = %v, want %v",
+				tc.class, tc.crawlFailed, got, tc.want)
+		}
+	}
+}

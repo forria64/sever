@@ -336,7 +336,7 @@ func TestPagesAndPulse(t *testing.T) {
 		URL:            "https://example.com/old",
 		Classification: "dead",
 		StatusCode:     404,
-	}, now); err != nil {
+	}, now, 1); err != nil {
 		t.Fatalf("UpsertPulseResult: %v", err)
 	}
 	results, err := db.ListPulseResults(ctx, "example.com", 10)
@@ -345,6 +345,159 @@ func TestPagesAndPulse(t *testing.T) {
 	}
 	if len(results) != 1 || results[0].Classification != "dead" {
 		t.Fatalf("pulse rows wrong: %+v", results)
+	}
+}
+
+// TestPulseProvenanceStamps pins the run provenance contract: insert
+// stamps checked_run_id and first_checked_run_id together, the update
+// branch moves checked_run_id while first_checked_run_id survives, and
+// previous_classification carries the pre-overwrite value only after
+// an overwrite.
+func TestPulseProvenanceStamps(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	now := time.Now()
+
+	if err := db.UpsertPulseResult(ctx, PulseResult{
+		URL: "https://example.com/a", Classification: "alive",
+	}, now, 7); err != nil {
+		t.Fatalf("first upsert: %v", err)
+	}
+	if err := db.UpsertPulseResult(ctx, PulseResult{
+		URL: "https://example.com/a", Classification: "dead",
+	}, now, 9); err != nil {
+		t.Fatalf("second upsert: %v", err)
+	}
+	var checked, firstChecked int64
+	var previous string
+	if err := db.db.QueryRowContext(ctx,
+		`SELECT checked_run_id, first_checked_run_id, previous_classification
+		 FROM pulse_results WHERE url = ?`, "https://example.com/a").
+		Scan(&checked, &firstChecked, &previous); err != nil {
+		t.Fatal(err)
+	}
+	if checked != 9 || firstChecked != 7 || previous != "alive" {
+		t.Fatalf("provenance wrong: checked=%d first=%d previous=%q",
+			checked, firstChecked, previous)
+	}
+	// An unchanged re-upsert leaves previous_classification set (it
+	// still names the prior value; the delta kinds filter by mismatch).
+	if err := db.UpsertPulseResult(ctx, PulseResult{
+		URL: "https://example.com/a", Classification: "dead",
+	}, now, 11); err != nil {
+		t.Fatalf("third upsert: %v", err)
+	}
+	if err := db.db.QueryRowContext(ctx,
+		`SELECT checked_run_id, previous_classification
+		 FROM pulse_results WHERE url = ?`, "https://example.com/a").
+		Scan(&checked, &previous); err != nil {
+		t.Fatal(err)
+	}
+	if checked != 11 || previous != "dead" {
+		t.Fatalf("unchanged upsert wrong: checked=%d previous=%q", checked, previous)
+	}
+}
+
+// TestHostPageErrorState pins the resurrection-evidence reader: the
+// host's page rows counted against errored ones, zero rows read as
+// total 0, and other hosts' rows do not leak in.
+func TestHostPageErrorState(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	base := Page{Hostname: "hu.example.com", URL: "https://hu.example.com/"}
+	if err := db.UpsertPage(ctx, base, 1); err != nil {
+		t.Fatal(err)
+	}
+	broken := base
+	broken.URL = "https://hu.example.com/x"
+	broken.Error = "fetching https://hu.example.com/x: dial tcp: no such host"
+	if err := db.UpsertPage(ctx, broken, 1); err != nil {
+		t.Fatal(err)
+	}
+	other := Page{Hostname: "ok.example.com", URL: "https://ok.example.com/"}
+	if err := db.UpsertPage(ctx, other, 1); err != nil {
+		t.Fatal(err)
+	}
+
+	errored, total, err := db.HostPageErrorState(ctx, "hu.example.com")
+	if err != nil {
+		t.Fatalf("HostPageErrorState: %v", err)
+	}
+	if total != 2 || errored != 1 {
+		t.Fatalf("mixed host: errored=%d total=%d, want 1/2", errored, total)
+	}
+	errored, total, err = db.HostPageErrorState(ctx, "ok.example.com")
+	if err != nil {
+		t.Fatalf("HostPageErrorState: %v", err)
+	}
+	if total != 1 || errored != 0 {
+		t.Fatalf("healthy host: errored=%d total=%d, want 0/1", errored, total)
+	}
+	errored, total, err = db.HostPageErrorState(ctx, "absent.example.com")
+	if err != nil {
+		t.Fatalf("HostPageErrorState: %v", err)
+	}
+	if total != 0 || errored != 0 {
+		t.Fatalf("absent host: errored=%d total=%d, want 0/0", errored, total)
+	}
+}
+
+// TestDeltaPulseKinds pins the two pulse delta kinds: first classification
+// is pulse_new, a changed classification is pulse_changed, and an
+// unchanged re-check produces neither.
+func TestDeltaPulseKinds(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	now := time.Now()
+
+	if err := db.UpsertPulseResult(ctx, PulseResult{
+		URL: "https://example.com/n", Classification: "alive",
+	}, now, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpsertPulseResult(ctx, PulseResult{
+		URL: "https://example.com/c", Classification: "alive",
+	}, now, 1); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := db.ListDelta(ctx, 1, "pulse_new", "", 10)
+	if err != nil {
+		t.Fatalf("ListDelta pulse_new: %v", err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("pulse_new rows = %d, want 2: %+v", len(rows), rows)
+	}
+	if rows, err = db.ListDelta(ctx, 1, "pulse_changed", "", 10); err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 0 {
+		t.Fatalf("no change yet, pulse_changed rows = %d: %+v", len(rows), rows)
+	}
+
+	if err := db.UpsertPulseResult(ctx, PulseResult{
+		URL: "https://example.com/c", Classification: "dead",
+	}, now, 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpsertPulseResult(ctx, PulseResult{
+		URL: "https://example.com/n", Classification: "alive",
+	}, now, 2); err != nil {
+		t.Fatal(err)
+	}
+	rows, err = db.ListDelta(ctx, 2, "pulse_changed", "", 10)
+	if err != nil {
+		t.Fatalf("ListDelta pulse_changed: %v", err)
+	}
+	if len(rows) != 1 || rows[0].Key != "https://example.com/c" ||
+		rows[0].Detail != "dead" {
+		t.Fatalf("pulse_changed wrong: %+v", rows)
+	}
+	rows, err = db.ListDelta(ctx, 2, "pulse_new", "", 10)
+	if err != nil {
+		t.Fatalf("ListDelta pulse_new run2: %v", err)
+	}
+	if len(rows) != 0 {
+		t.Fatalf("no new URLs at run 2, rows = %d: %+v", len(rows), rows)
 	}
 }
 

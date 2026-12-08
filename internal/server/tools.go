@@ -210,7 +210,8 @@ type viewTargetInput struct {
 	Section string `json:"section" jsonschema:"section slice to read"`
 	// Kind is delta-only: one delta kind (subdomain, live, page_new,
 	// page_changed, bundle_new, bundle_changed, secret, endpoint,
-	// takeover_new, takeover_changed); empty means all.
+	// takeover_new, takeover_changed, pulse_new, pulse_changed); empty
+	// means all.
 	Kind  string `json:"kind" jsonschema:"delta section only: optional kind filter"`
 	Query string `json:"query" jsonschema:"optional substring filter"`
 	Limit int    `json:"limit" jsonschema:"row cap, defaults to fetch.default_view_limit"`

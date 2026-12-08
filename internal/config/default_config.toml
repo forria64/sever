@@ -155,6 +155,16 @@ burst = 5
 pulse_requests_per_second = 5.0
 pulse_max_workers = 16
 
+# Liveness GETs for unknown-class hosts (dangling platform CNAMEs).
+# One attempt per host, https first with one http fallback on
+# transport-shaped failures. Set false to keep pulse URL-only.
+pulse_unknown_hosts = true
+
+# Per-queue ceiling over pulse host targets (unknown-class and
+# crawl-failed resurrection combined count separately). Bounds a
+# wildcard-bloated decision set; truncation is logged.
+pulse_host_cap = 500
+
 [fetch]
 
 timeout_seconds = 15.0

@@ -75,6 +75,16 @@ func (d *DB) ListDelta(ctx context.Context, runID int64, kind, query string, lim
 			                    ELSE 'unconfirmed' END) AS detail
 			 FROM takeover WHERE last_changed_run_id = ? AND first_run_id <> ?`,
 			"hostname", 2},
+		{"pulse_new",
+			`SELECT 'pulse_new' AS kind, url AS key, classification AS detail
+			 FROM pulse_results WHERE first_checked_run_id = ?`,
+			"url", 1},
+		{"pulse_changed",
+			`SELECT 'pulse_changed' AS kind, url AS key, classification AS detail
+			 FROM pulse_results WHERE checked_run_id = ? AND first_checked_run_id <> ?
+			                      AND previous_classification <> ''
+			                      AND previous_classification <> classification`,
+			"url", 2},
 	}
 
 	var parts []string

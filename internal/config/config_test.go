@@ -106,6 +106,12 @@ func TestDorkDefaultsLoad(t *testing.T) {
 	if cfg.Scout.DorkMaxPages != 5 || cfg.Scout.MaxDorkRequests != 30 {
 		t.Fatalf("cap defaults wrong: pages=%d requests=%d", cfg.Scout.DorkMaxPages, cfg.Scout.MaxDorkRequests)
 	}
+	if !cfg.Surface.PulseUnknownHosts {
+		t.Fatal("pulse_unknown_hosts default must be true")
+	}
+	if cfg.Surface.PulseHostCap != 500 {
+		t.Fatalf("pulse_host_cap = %d, want 500", cfg.Surface.PulseHostCap)
+	}
 }
 
 // writeConfigDir materializes a config tree with the given content as

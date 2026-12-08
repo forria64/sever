@@ -171,12 +171,15 @@ CREATE TABLE IF NOT EXISTS tech_versions (
 );
 
 CREATE TABLE IF NOT EXISTS pulse_results (
-	url            TEXT PRIMARY KEY,
-	classification TEXT NOT NULL,
-	status_code    INTEGER NOT NULL DEFAULT 0,
-	title          TEXT NOT NULL DEFAULT '',
-	final_url      TEXT NOT NULL DEFAULT '',
-	checked_at     TEXT NOT NULL
+	url                     TEXT PRIMARY KEY,
+	classification          TEXT NOT NULL,
+	status_code             INTEGER NOT NULL DEFAULT 0,
+	title                   TEXT NOT NULL DEFAULT '',
+	final_url               TEXT NOT NULL DEFAULT '',
+	checked_at              TEXT NOT NULL,
+	checked_run_id          INTEGER NOT NULL DEFAULT 0,
+	first_checked_run_id    INTEGER NOT NULL DEFAULT 0,
+	previous_classification TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS takeover (
@@ -312,6 +315,9 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		{"js_secrets", "first_run_id"},
 		{"takeover", "first_run_id"},
 		{"takeover", "last_changed_run_id"},
+		{"pulse_results", "checked_run_id"},
+		{"pulse_results", "first_checked_run_id"},
+		{"pulse_results", "previous_classification"},
 	} {
 		alter := fmt.Sprintf(`ALTER TABLE %s ADD COLUMN %s INTEGER NOT NULL DEFAULT 0`,
 			col.table, col.name)

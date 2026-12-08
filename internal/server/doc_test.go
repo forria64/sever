@@ -56,6 +56,16 @@ func TestDocResourceCarriesDoctrine(t *testing.T) {
 			t.Fatalf("doc missing %q", want)
 		}
 	}
+	// The stage list and delta kinds are contract content: a stage
+	// renamed or a kind removed breaks clients that filter on them.
+	for _, want := range []string{
+		"`pulse`, `takeover`", "pulse: urls and hosts", "pulse_new",
+		"pulse_changed",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("doc missing %q", want)
+		}
+	}
 }
 
 // TestRegisterAttachesDocResource pins the registration path: after

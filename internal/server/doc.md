@@ -33,19 +33,17 @@ config.
 2. `list_targets` to see which targets exist and which are running;
    `target_status` for one target's progress. `running` includes the
    current stage name (`scout`, `ip`, `gate`, `catchall`, `surface`,
-   `takeover`, `cve` - also the filter value for `logs`) and one
-   reusable counter: `done/total` whose meaning follows the stage
+   `pulse`, `takeover`, `cve` - also the filter value for `logs`) and
+   one reusable counter: `done/total` whose meaning follows the stage
    (scout: subdomains, ip: hostnames, gate: classifications,
-   catchall: zones, surface: crawl hosts then pulse urls, takeover:
-   fingerprint candidates, cve: products).
+   catchall: zones, surface: crawl hosts, pulse: urls and hosts
+   pulsed, takeover: fingerprint candidates, cve: products).
    Counters read zero before their work is reported, and a completed
-   run reads zero. During surface the pair repurposes from crawl
-   hosts to pulse urls mid-stage: a reset is a lane change, not data
-   loss. `interrupted` means the process died mid-run; probing again
-   resumes the run. `completed` means all stages finished. Stages
-   fail soft per host: an error is logged and the run continues; a
-   cancelled run keeps everything written so far, and resumption
-   never re-crawls dead hosts.
+   run reads zero. `interrupted` means the process died mid-run;
+   probing again resumes the run. `completed` means all stages
+   finished. Stages fail soft per host: an error is logged and the
+   run continues; a cancelled run keeps everything written so far,
+   and resumption never re-crawls dead hosts.
 3. `view_target` with no section returns the compact summary: row
    counts per section plus the latest run state. Start there; drill
    into sections only when the summary earns it.
@@ -75,7 +73,9 @@ changed during it: one row per finding with `kind`, `key`, and
 `page_new`, `page_changed` (body hash or status moved),
 `bundle_new`, `bundle_changed`, `secret` (first found; key is the
 bundle URL), `endpoint` (first mined), `takeover_new`,
-`takeover_changed` (viability or confirmation moved). The optional
+`takeover_changed` (viability or confirmation moved), `pulse_new`
+(first URL classified by the pulse stage), `pulse_changed`
+(classification moved since the previous run). The optional
 `kind` input narrows to one kind and is a plain filter: an unknown
 value returns empty rows, not an error. A host discovered and
 resolved in the same run may appear under both `subdomain` and

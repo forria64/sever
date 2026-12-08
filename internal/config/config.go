@@ -113,6 +113,8 @@ type SurfaceConfig struct {
 	Burst                     int     `toml:"burst"`
 	PulseRequestsPerSecond    float64 `toml:"pulse_requests_per_second"`
 	PulseMaxWorkers           int     `toml:"pulse_max_workers"`
+	PulseUnknownHosts         bool    `toml:"pulse_unknown_hosts"`
+	PulseHostCap              int     `toml:"pulse_host_cap"`
 }
 
 // FetchConfig bounds single HTTP requests.
@@ -395,6 +397,7 @@ func (c *Config) Validate() error {
 	}
 	positiveFloat("surface", "pulse_requests_per_second", c.Surface.PulseRequestsPerSecond)
 	positiveInt("surface", "pulse_max_workers", c.Surface.PulseMaxWorkers)
+	positiveInt("surface", "pulse_host_cap", c.Surface.PulseHostCap)
 
 	positiveFloat("fetch", "timeout_seconds", c.Fetch.TimeoutSeconds)
 	positiveInt("fetch", "max_redirect_hops", c.Fetch.MaxRedirectHops)
