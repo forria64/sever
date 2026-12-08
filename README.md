@@ -5,7 +5,7 @@
 * └╩═══╩┘ └╩═══╩┘ └─╚═╝─┘ └╩═══╩┘ └╩  ╚═┘ *
 * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ *
 *  Probe once, and let the sweep unfold,  *
-*  Five classes split all kin from mold;  *
+*  Six classes split each kin from mold;  *
 *  The bundle leaks are graded gold,      *
 *  Go ride the trail the data told.       *
 *******************************************
