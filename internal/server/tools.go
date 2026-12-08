@@ -206,7 +206,7 @@ type viewTargetInput struct {
 	// Section values: summary, subdomains, urls, dns, ips, pages,
 	// docs, bundles, endpoints, secrets, maps, routes, deps, forms,
 	// fields, versions, pulse, takeover, ports, mail, mail_records,
-	// cves, source_health, catch_all, delta.
+	// cves, source_health, crawl_health, catch_all, delta.
 	Section string `json:"section" jsonschema:"section slice to read"`
 	// Kind is delta-only: one delta kind (subdomain, live, page_new,
 	// page_changed, bundle_new, bundle_changed, secret, endpoint,
@@ -313,6 +313,17 @@ func (s *Server) viewTarget(
 			return failedResult(err, string(domain)), nil, nil
 		}
 		rows, err := db.ListSourceHealth(ctx, latest.ID, input.Query, limit)
+		return rowsOf(rows, err, string(domain))
+	case "crawl_health":
+		latest, err := db.LatestRun(ctx)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return refusedResult(ReasonNoRuns, string(domain),
+					fmt.Sprintf("no runs for %s", domain)), nil, nil
+			}
+			return failedResult(err, string(domain)), nil, nil
+		}
+		rows, err := db.ListCrawlHealth(ctx, latest.ID, input.Query, limit)
 		return rowsOf(rows, err, string(domain))
 	case "catch_all":
 		latest, err := db.LatestRun(ctx)

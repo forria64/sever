@@ -138,6 +138,26 @@ max_tech_labels_per_page = 40
 # Concurrent crawl lane width (hosts crawled in parallel).
 crawl_lanes = 4
 
+# Maximum crawl concurrency against one destination IP. Hosts sharing
+# an IP (shared hosting, wildcard vhosts) are grouped and paced
+# together: this cap, not crawl_lanes, decides how many connections
+# one server sees. Ceiling 8.
+max_concurrent_per_ip = 2
+
+# Consecutive timeout-shaped crawl fetch failures on one IP that trip
+# the tarpit verdict. DNS-absence failures never count (dormancy owns
+# that); a success clears the count.
+tarpit_threshold = 3
+
+# Seconds a tarpit-verdict IP stays parked before one host re-probes.
+# Success clears the verdict; failure re-parks for the same duration.
+tarpit_cooldown_seconds = 300.0
+
+# One re-crawl pass over crawl-failed hosts after the first pass
+# completes, so a transient provider clamp recovers within the run.
+# Set false to keep crawl-failed hosts pulse-resurrection-only.
+crawl_retry_pass = true
+
 # Jitter fraction over the token-bucket wait (0.5 = up to half).
 crawl_jitter = 0.5
 

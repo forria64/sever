@@ -106,6 +106,10 @@ type SurfaceConfig struct {
 	MaxMapFetchesPerRun       int     `toml:"max_map_fetches_per_run"`
 	MaxTechLabelsPerPage      int     `toml:"max_tech_labels_per_page"`
 	CrawlLanes                int     `toml:"crawl_lanes"`
+	MaxConcurrentPerIP        int     `toml:"max_concurrent_per_ip"`
+	TarpitThreshold           int     `toml:"tarpit_threshold"`
+	TarpitCooldownSeconds     float64 `toml:"tarpit_cooldown_seconds"`
+	CrawlRetryPass            bool    `toml:"crawl_retry_pass"`
 	CrawlJitter               float64 `toml:"crawl_jitter"`
 	PulseJitter               float64 `toml:"pulse_jitter"`
 	PulseURLsCap              int     `toml:"pulse_urls_cap"`
@@ -186,6 +190,9 @@ type CatchallConfig struct {
 const (
 	maxRateCeiling  = 50.0
 	maxBurstCeiling = 20
+	// maxConcurrentPerIPCeiling bounds the per-IP crawl concurrency:
+	// higher values defeat the shared-hosting pacing this key exists for.
+	maxConcurrentPerIPCeiling = 8
 )
 
 // Config is the full configuration. Treat it as read-only after Load
@@ -382,6 +389,13 @@ func (c *Config) Validate() error {
 	nonNegativeInt("surface", "max_map_fetches_per_run", c.Surface.MaxMapFetchesPerRun)
 	positiveInt("surface", "max_tech_labels_per_page", c.Surface.MaxTechLabelsPerPage)
 	positiveInt("surface", "crawl_lanes", c.Surface.CrawlLanes)
+	positiveInt("surface", "max_concurrent_per_ip", c.Surface.MaxConcurrentPerIP)
+	if c.Surface.MaxConcurrentPerIP > maxConcurrentPerIPCeiling {
+		errs = append(errs, fmt.Errorf(
+			"surface.max_concurrent_per_ip exceeds the ceiling of %d", maxConcurrentPerIPCeiling))
+	}
+	positiveInt("surface", "tarpit_threshold", c.Surface.TarpitThreshold)
+	nonNegativeFloat("surface", "tarpit_cooldown_seconds", c.Surface.TarpitCooldownSeconds)
 	nonNegativeFloat("surface", "crawl_jitter", c.Surface.CrawlJitter)
 	nonNegativeFloat("surface", "pulse_jitter", c.Surface.PulseJitter)
 	nonNegativeInt("surface", "pulse_urls_cap", c.Surface.PulseURLsCap)

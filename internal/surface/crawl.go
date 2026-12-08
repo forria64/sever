@@ -65,9 +65,21 @@ type Crawler struct {
 	// OnStats, when set, is called once per host crawl with the
 	// outcome summary.
 	OnStats func(ctx context.Context, stats CrawlStats)
+	// OnFetchError, when set, fires for every failed fetch attempt
+	// (page, doc-probe, bundle, and sitemap) with the crawl host and
+	// the error text: the tarpit ledger's per-fetch event source.
+	OnFetchError func(host, errorText string)
 	// mapFetchesRemaining is the run-wide source-map fetch budget.
 	// Shared by concurrent crawl lanes, so it is atomic.
 	mapFetchesRemaining atomic.Int64
+}
+
+// fetchFailed feeds one fetch error to the OnFetchError callback when
+// wired; nil-callback and nil-error are both no-ops.
+func (c *Crawler) fetchFailed(host, errorText string) {
+	if c.OnFetchError != nil && errorText != "" {
+		c.OnFetchError(host, errorText)
+	}
 }
 
 // NewCrawler builds the crawler with the run-wide map budget applied.
@@ -133,6 +145,7 @@ func (c *Crawler) Crawl(ctx context.Context, host, seed string) error {
 		}
 		result, err := c.Client.Get(ctx, current.url)
 		if err != nil {
+			c.fetchFailed(host, err.Error())
 			c.Miner.Page(ctx, store.Page{
 				Hostname: host, URL: current.url, Error: err.Error(),
 			}, Harvested{})
@@ -281,6 +294,7 @@ func (c *Crawler) probeDocPaths(ctx context.Context, throttle *Throttle, host st
 		docHost := URLHost(link)
 		result, err := c.Client.Get(ctx, link)
 		if err != nil {
+			c.fetchFailed(host, err.Error())
 			c.Miner.Doc(ctx, store.Doc{Hostname: docHost, URL: link, DocType: docType})
 			continue
 		}
@@ -328,6 +342,7 @@ func (c *Crawler) mineBundle(
 	}
 	result, err := c.Client.GetWithCap(ctx, bundleURL, bundleCap)
 	if err != nil {
+		c.fetchFailed(host, err.Error())
 		c.Miner.Bundle(ctx, bundleURL, bundleHost, nil, 0, err.Error())
 		return
 	}
@@ -530,7 +545,11 @@ func (c *Crawler) sitemapLocs(ctx context.Context, throttle *Throttle, host, sit
 		return nil
 	}
 	result, err := c.Client.Get(ctx, sitemapURL)
-	if err != nil || result.StatusCode != http.StatusOK {
+	if err != nil {
+		c.fetchFailed(host, err.Error())
+		return nil
+	}
+	if result.StatusCode != http.StatusOK {
 		return nil
 	}
 	doc, err := html.Parse(strings.NewReader(string(result.Body)))

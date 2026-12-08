@@ -442,6 +442,55 @@ func TestHostPageErrorState(t *testing.T) {
 	}
 }
 
+// TestCrawlHealthUpsertIdempotentAndFiltered pins the per-IP crawl
+// health row: rewrites under the same (run_id, ip) key replace, the
+// query filter narrows by IP substring, and another run's rows never
+// leak in.
+func TestCrawlHealthUpsertIdempotentAndFiltered(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	row := CrawlHealth{
+		RunID: 1, IP: "192.0.2.10", HostsTotal: 4, HostsFailed: 2,
+		HostsRecovered: 1, FetchTimeouts: 5, ParkEvents: 1,
+		CooldownRetries: 1, Outcome: CrawlOutcomeTarpitted,
+	}
+	if err := db.UpsertCrawlHealth(ctx, row); err != nil {
+		t.Fatalf("UpsertCrawlHealth: %v", err)
+	}
+	updated := row
+	updated.HostsRecovered = 2
+	updated.Outcome = CrawlOutcomeOK
+	if err := db.UpsertCrawlHealth(ctx, updated); err != nil {
+		t.Fatalf("UpsertCrawlHealth again: %v", err)
+	}
+	other := CrawlHealth{RunID: 2, IP: "192.0.2.10", HostsTotal: 1, Outcome: CrawlOutcomeOK}
+	if err := db.UpsertCrawlHealth(ctx, other); err != nil {
+		t.Fatalf("UpsertCrawlHealth other run: %v", err)
+	}
+
+	rows, err := db.ListCrawlHealth(ctx, 1, "", 10)
+	if err != nil {
+		t.Fatalf("ListCrawlHealth: %v", err)
+	}
+	if len(rows) != 1 || rows[0].HostsRecovered != 2 || rows[0].Outcome != CrawlOutcomeOK {
+		t.Fatalf("rewritten row wrong: %+v", rows)
+	}
+	rows, err = db.ListCrawlHealth(ctx, 1, "192.0.2.1", 10)
+	if err != nil {
+		t.Fatalf("ListCrawlHealth filtered: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("substring filter wrong: %+v", rows)
+	}
+	rows, err = db.ListCrawlHealth(ctx, 1, "no-match", 10)
+	if err != nil {
+		t.Fatalf("ListCrawlHealth no-match: %v", err)
+	}
+	if len(rows) != 0 {
+		t.Fatalf("no-match filter returned rows: %+v", rows)
+	}
+}
+
 // TestDeltaPulseKinds pins the two pulse delta kinds: first classification
 // is pulse_new, a changed classification is pulse_changed, and an
 // unchanged re-check produces neither.

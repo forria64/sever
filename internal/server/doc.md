@@ -98,6 +98,14 @@ the wildcard app still enters the page, tech, and CVE inventory.
 A zone with a baseline and zero matches is evidence the zone is
 wildcarded but nothing was suppressed.
 
+`crawl_health` reads the latest run only: one row per crawled IP.
+`outcome` distinguishes `ok`, `tarpitted` (the crawl parked the IP
+behind a cooldown after repeated timeout-shaped fetch failures), and
+`failed` (every host erroring); `hosts_recovered` counts hosts the
+second pass re-crawled successfully, and `fetch_timeouts`,
+`park_events`, and `cooldown_retries` carry the tarpit ledger's
+evidence.
+
 ## Destructive actions
 
 `clear_targets` is the only destructive tool. It refuses to run

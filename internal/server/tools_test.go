@@ -97,6 +97,7 @@ func TestSectionEnumeration(t *testing.T) {
 		"subdomains", "urls", "dns", "ips", "pages", "docs", "bundles",
 		"endpoints", "secrets", "maps", "routes", "deps", "forms",
 		"fields", "versions", "pulse", "takeover", "ports", "mail", "cves",
+		"crawl_health",
 	}
 	for _, section := range sections {
 		_, _, err := h.server.viewTarget(t.Context(), nil, viewTargetInput{

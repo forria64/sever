@@ -976,8 +976,6 @@ func (r *StageRunner) stageSurface(
 			stats.Pages, stats.Bundles, stats.Elapsed)
 	}
 
-	group, groupCtx := errgroup.WithContext(ctx)
-	group.SetLimit(deps.Config.Surface.CrawlLanes)
 	crawlHosts := splitGateHosts(decisions)
 	// Dormant hosts (typed DNS absence observed on a previous crawl or
 	// this run's attribution) never re-crawl: dead is not broken.
@@ -986,20 +984,37 @@ func (r *StageRunner) stageSurface(
 		return crawlFailed, err
 	}
 	crawlHosts = dropDormant(crawlHosts, dormant)
+	// Subdomain rows double as the host-to-IP map the per-IP dispatch
+	// groups on; the same read feeds lane C's eligibility weights below.
+	subdomains, err := db.ListSubdomains(ctx, "", 100000)
+	if err != nil {
+		return crawlFailed, err
+	}
+	ipsByHost := map[string][]string{}
+	for _, row := range subdomains {
+		ipsByHost[strings.ToLower(row.Hostname)] = row.IPs
+	}
+	groups := groupHostsByIP(crawlHosts, ipsByHost)
 	miner.hostsTotal = int64(len(crawlHosts))
 	crawlFailed = map[string]bool{}
 	progress.SetStage(ctx, "surface", 0, int(miner.hostsTotal))
-	var crawlFailedMu sync.Mutex
-	for _, host := range crawlHosts {
-		if err := groupCtx.Err(); err != nil {
-			break
-		}
-		group.Go(func() error {
-			if crawlErr := crawler.Crawl(groupCtx, host, "https://"+host+"/"); crawlErr != nil && groupCtx.Err() == nil {
-				crawlFailedMu.Lock()
-				crawlFailed[host] = true
-				crawlFailedMu.Unlock()
-				progress.Logf(groupCtx, "surface", "warn", host, "crawl failed", "%v", crawlErr)
+
+	// Per-IP dispatch: shared-hosting destinations crawl serially within
+	// one IP, distinct IPs proceed in parallel up to crawl_lanes. The
+	// ledger parks an IP whose crawl fetches keep timing out and retries
+	// one host after the cooldown.
+	ledger := surface.NewIPLedger(
+		deps.Config.Surface.TarpitThreshold,
+		secondsToDuration(deps.Config.Surface.TarpitCooldownSeconds))
+	coordinator := &surface.Coordinator{
+		Limits: surface.CoordLimits{
+			MaxGroups:          deps.Config.Surface.CrawlLanes,
+			MaxConcurrentPerIP: deps.Config.Surface.MaxConcurrentPerIP,
+		},
+		Ledger: ledger,
+		OnHostDone: func(ip, host string, crawlErr error, failed bool) {
+			if crawlErr != nil && ctx.Err() == nil {
+				progress.Logf(ctx, "surface", "warn", host, "crawl failed", "%v", crawlErr)
 			}
 			done := miner.hostsDone.Add(1)
 			progress.SetStage(ctx, "surface", int(done), int(miner.hostsTotal))
@@ -1007,21 +1022,64 @@ func (r *StageRunner) stageSurface(
 				progress.Logf(ctx, "surface", "info", host, "crawl progress",
 					"%d/%d hosts, %d pages", done, miner.hostsTotal, miner.pagesDone.Load())
 			}
-			return nil
-		})
+		},
 	}
-	_ = group.Wait()
+	crawler.OnFetchError = func(host, errorText string) {
+		ip, ok := firstIP(ipsByHost[strings.ToLower(host)])
+		if !ok || !surface.TimeoutShapedText(errorText) {
+			return
+		}
+		ledger.RecordTimeout(ip)
+	}
+
+	writeCrawlHealth(ctx, db, runID, progress, target,
+		crawlFirst(ctx, coordinator, groups, crawler))
 
 	// The all-error check runs only on a completed crawl: a context
 	// cancel leaves partial page data, and an all-error verdict against
 	// a truncated crawl would be wrong.
-	if groupCtx.Err() == nil {
+	if ctx.Err() == nil {
 		for _, host := range crawlHosts {
 			errored, total, err := db.HostPageErrorState(ctx, host)
 			if err != nil {
 				return crawlFailed, err
 			}
 			if total > 0 && errored == total {
+				crawlFailed[host] = true
+			}
+		}
+	}
+
+	// Second pass: crawl-failed hosts get one re-crawl through the same
+	// coordinator (ledger persists, so a still-parked IP fails fast) so
+	// a transient provider clamp recovers within the run. The recompute
+	// afterwards leaves crawlFailed carrying the final state the pulse
+	// stage's resurrection queue reads.
+	if ctx.Err() == nil && deps.Config.Surface.CrawlRetryPass && len(crawlFailed) > 0 {
+		retryHosts := make([]string, 0, len(crawlFailed))
+		for host := range crawlFailed {
+			retryHosts = append(retryHosts, host)
+		}
+		progress.Logf(ctx, "surface", "info", target, "second pass",
+			"%d crawl-failed hosts re-crawl", len(retryHosts))
+		retryGroups := groupHostsByIP(retryHosts, ipsByHost)
+		result := crawlFirst(ctx, coordinator, retryGroups, crawler)
+		for host := range crawlFailed {
+			if !result.Failed[host] {
+				delete(crawlFailed, host)
+				for _, stat := range result.GroupStats {
+					stat.HostsRecovered++
+				}
+			}
+		}
+		// The recompute mirrors the first pass: an all-error page state
+		// stays failed even when the crawl function returned nil.
+		for host := range crawlFailed {
+			errored, total, err := db.HostPageErrorState(ctx, host)
+			if err != nil {
+				return crawlFailed, err
+			}
+			if total == 0 || errored == total {
 				crawlFailed[host] = true
 			}
 		}
@@ -1684,6 +1742,78 @@ func splitGateHosts(decisions []gate.Decision) (full []string) {
 		}
 	}
 	return full
+}
+
+// groupHostsByIP buckets crawl hosts by their first resolved IP; a
+// host with no resolved address forms its own singleton group keyed
+// by the host itself. Grouping is a pacing heuristic, not a
+// correctness boundary: a round-robin host may land in one group
+// while its other IP gets no crawl.
+func groupHostsByIP(hosts []string, ipsByHost map[string][]string) map[string][]string {
+	groups := map[string][]string{}
+	for _, host := range hosts {
+		ip, ok := firstIP(ipsByHost[strings.ToLower(host)])
+		if !ok {
+			ip = host
+		}
+		groups[ip] = append(groups[ip], host)
+	}
+	return groups
+}
+
+// firstIP returns the first resolved address of a host.
+func firstIP(ips []string) (string, bool) {
+	for _, ip := range ips {
+		if ip != "" {
+			return ip, true
+		}
+	}
+	return "", false
+}
+
+// crawlFirst dispatches every group through the coordinator. The
+// caller's crawl wrapper runs the crawler for one host; fetch-level
+// timeout events reach the ledger through the crawler's OnFetchError
+// hook, so this call only passes the crawl function.
+func crawlFirst(
+	ctx context.Context, coordinator *surface.Coordinator,
+	groups map[string][]string, crawler *surface.Crawler,
+) surface.DispatchResult {
+	return coordinator.DispatchCrawl(ctx, groups, func(host string) error {
+		return crawler.Crawl(ctx, host, "https://"+host+"/")
+	})
+}
+
+// writeCrawlHealth persists one row per crawled IP from the dispatch
+// aggregates. Fail-soft: a health-row write error is logged and never
+// fails the stage - the evidence is observability, not inventory.
+// writeCrawlHealth persists one row per crawled IP from the dispatch
+// aggregates. Fail-soft: a health-row write error is logged and never
+// fails the stage - the evidence is observability, not inventory.
+func writeCrawlHealth(
+	ctx context.Context, db *store.DB, runID int64, progress Progress,
+	target string, result surface.DispatchResult,
+) {
+	for ip, stat := range result.GroupStats {
+		outcome := store.CrawlOutcomeOK
+		switch {
+		case stat.ParkEvents > 0:
+			outcome = store.CrawlOutcomeTarpitted
+		case stat.HostsFailed == stat.HostsTotal:
+			outcome = store.CrawlOutcomeFailed
+		}
+		row := store.CrawlHealth{
+			RunID: runID, IP: ip,
+			HostsTotal: stat.HostsTotal, HostsFailed: stat.HostsFailed,
+			HostsRecovered: stat.HostsRecovered, FetchTimeouts: stat.FetchTimeouts,
+			ParkEvents: stat.ParkEvents, CooldownRetries: stat.CooldownRetries,
+			Outcome: outcome,
+		}
+		if err := db.UpsertCrawlHealth(ctx, row); err != nil {
+			progress.Logf(ctx, "surface", "warn", target,
+				"crawl health write failed", "ip %s: %v", ip, err)
+		}
+	}
 }
 
 func classOfHost(host string, decisions []gate.Decision) gate.Class {

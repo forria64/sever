@@ -278,6 +278,19 @@ CREATE TABLE IF NOT EXISTS catch_all (
 	representative  TEXT NOT NULL DEFAULT '',
 	PRIMARY KEY (run_id, zone)
 );
+
+CREATE TABLE IF NOT EXISTS crawl_health (
+	run_id           INTEGER NOT NULL,
+	ip               TEXT NOT NULL,
+	hosts_total      INTEGER NOT NULL DEFAULT 0,
+	hosts_failed     INTEGER NOT NULL DEFAULT 0,
+	hosts_recovered  INTEGER NOT NULL DEFAULT 0,
+	fetch_timeouts   INTEGER NOT NULL DEFAULT 0,
+	park_events      INTEGER NOT NULL DEFAULT 0,
+	cooldown_retries INTEGER NOT NULL DEFAULT 0,
+	outcome          TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (run_id, ip)
+);
 `
 
 // migrate applies the schema idempotently. A database written by a newer

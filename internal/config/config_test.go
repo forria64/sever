@@ -295,6 +295,10 @@ func TestNewTunableKeysLoad(t *testing.T) {
 		cfg.Scout.DNSQueryTimeoutSeconds != 5.0 ||
 		cfg.IP.ResolveWorkers != 8 ||
 		cfg.Surface.CrawlLanes != 4 ||
+		cfg.Surface.MaxConcurrentPerIP != 2 ||
+		cfg.Surface.TarpitThreshold != 3 ||
+		cfg.Surface.TarpitCooldownSeconds != 300.0 ||
+		cfg.Surface.CrawlRetryPass != true ||
 		cfg.Surface.CrawlJitter != 0.5 ||
 		cfg.Surface.PulseJitter != 0.2 ||
 		cfg.Fetch.DefaultViewLimit != 50 ||
@@ -305,4 +309,22 @@ func TestNewTunableKeysLoad(t *testing.T) {
 	// loudly if the TOML still carried them.
 	// (PlatformMaxPages and MaxFileBytes no longer exist as fields,
 	// so their presence in the TOML would fail strict decode above.)
+}
+
+func TestValidateRejectsPerIPConcurrencyAboveCeiling(t *testing.T) {
+	dir := writeConfigDir(t, strings.Replace(defaultConfigTOML,
+		"max_concurrent_per_ip = 2", "max_concurrent_per_ip = 9", 1))
+	_, err := Load(dir)
+	if err == nil || !strings.Contains(err.Error(), "max_concurrent_per_ip") {
+		t.Fatalf("per-IP ceiling must fail: %v", err)
+	}
+}
+
+func TestValidateRejectsZeroTarpitThreshold(t *testing.T) {
+	dir := writeConfigDir(t, strings.Replace(defaultConfigTOML,
+		"tarpit_threshold = 3", "tarpit_threshold = 0", 1))
+	_, err := Load(dir)
+	if err == nil || !strings.Contains(err.Error(), "tarpit_threshold") {
+		t.Fatalf("zero tarpit threshold must fail: %v", err)
+	}
 }

@@ -92,3 +92,80 @@ func (d *DB) CountSourceHealth(ctx context.Context, runID int64) (int, error) {
 	}
 	return count, nil
 }
+
+// Crawl-health outcome values.
+const (
+	CrawlOutcomeOK        = "ok"
+	CrawlOutcomeTarpitted = "tarpitted"
+	CrawlOutcomeFailed    = "failed"
+)
+
+// CrawlHealth is one row of crawl_health: one IP's crawl dispatch
+// aggregates for one run.
+type CrawlHealth struct {
+	RunID           int64
+	IP              string
+	HostsTotal      int
+	HostsFailed     int
+	HostsRecovered  int
+	FetchTimeouts   int
+	ParkEvents      int
+	CooldownRetries int
+	Outcome         string
+}
+
+// UpsertCrawlHealth records one IP's per-run crawl aggregates. The
+// (run_id, ip) key makes rewrites idempotent: a resumed run replaces
+// its own rows instead of duplicating them.
+func (d *DB) UpsertCrawlHealth(ctx context.Context, row CrawlHealth) error {
+	_, err := d.db.ExecContext(ctx,
+		`INSERT INTO crawl_health (run_id, ip, hosts_total, hosts_failed,
+		                           hosts_recovered, fetch_timeouts, park_events,
+		                           cooldown_retries, outcome)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 ON CONFLICT(run_id, ip) DO UPDATE SET
+		   hosts_total      = excluded.hosts_total,
+		   hosts_failed     = excluded.hosts_failed,
+		   hosts_recovered  = excluded.hosts_recovered,
+		   fetch_timeouts   = excluded.fetch_timeouts,
+		   park_events      = excluded.park_events,
+		   cooldown_retries = excluded.cooldown_retries,
+		   outcome          = excluded.outcome`,
+		row.RunID, row.IP, row.HostsTotal, row.HostsFailed,
+		row.HostsRecovered, row.FetchTimeouts, row.ParkEvents,
+		row.CooldownRetries, row.Outcome)
+	return wrap("upsert crawl health", err)
+}
+
+// ListCrawlHealth returns one run's per-IP crawl rows, optionally
+// filtered by IP substring.
+func (d *DB) ListCrawlHealth(ctx context.Context, runID int64, query string, limit int) ([]CrawlHealth, error) {
+	sqlQuery := `SELECT run_id, ip, hosts_total, hosts_failed, hosts_recovered,
+	                 fetch_timeouts, park_events, cooldown_retries, outcome
+	         FROM crawl_health WHERE run_id = ?`
+	args := []any{runID}
+	if query != "" {
+		sqlQuery += ` AND ip LIKE ? ESCAPE '\'`
+		args = append(args, "%"+escapeLike(query)+"%")
+	}
+	sqlQuery += ` ORDER BY ip LIMIT ?`
+	args = append(args, limit)
+
+	rows, err := d.db.QueryContext(ctx, sqlQuery, args...)
+	if err != nil {
+		return nil, wrap("list crawl health", err)
+	}
+	defer rows.Close()
+
+	var out []CrawlHealth
+	for rows.Next() {
+		var row CrawlHealth
+		if err := rows.Scan(&row.RunID, &row.IP, &row.HostsTotal,
+			&row.HostsFailed, &row.HostsRecovered, &row.FetchTimeouts,
+			&row.ParkEvents, &row.CooldownRetries, &row.Outcome); err != nil {
+			return nil, wrap("scan crawl health", err)
+		}
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
