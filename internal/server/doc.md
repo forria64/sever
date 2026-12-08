@@ -57,7 +57,7 @@ config.
 `ips`, `pages`, `docs`, `bundles`, `endpoints`, `secrets`, `maps`,
 `routes`, `deps`, `forms`, `fields`, `versions`, `pulse`,
 `takeover`, `ports`, `mail`, `mail_records`, `cves`,
-`source_health`, `catch_all`, `delta`. The `query`
+`source_health`, `catch_all`, `crawl_health`, `delta`. The `query`
 parameter is a substring filter applied to the section's natural
 key; `limit` caps the rows. Column notes: `endpoints` rows carry an
 `in_scope` flag; `secrets` rows carry a `confidence` grade; `docs`

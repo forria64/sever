@@ -83,8 +83,8 @@ feature; the tools your agent can't remember are the tools it will not use.
   `dns`, `ips`, `pages`, `docs`, `bundles`, `endpoints`, `secrets`,
   `maps`, `routes`, `deps`, `forms`, `fields`, `versions`, `pulse`,
   `takeover`, `ports`, `mail`, `mail_records`, `cves`,
-  `source_health`, `catch_all`. Start with the summary; drill when it
-  earns it.
+  `source_health`, `catch_all`, `crawl_health`. Start with the
+  summary; drill when it earns it.
 
 - `logs(domain, run, stage, level, tail)`: run log events with
   filters. The gate decisions, the degradations, the stalls, all in
