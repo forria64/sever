@@ -518,6 +518,45 @@ func TestPrepareMojeekSolvesCaptcha(t *testing.T) {
 	}
 }
 
+func TestSolveAltchaHonorsChallengeMaxNumber(t *testing.T) {
+	// A challenge whose maxnumber sits below the hard cap bounds the
+	// grind at maxnumber: the loop runs [0, maxnumber), so the
+	// counter-3 answer needs maxnumber 4 to solve and stays hidden
+	// behind maxnumber 3.
+	const counter = 3
+	nonce := "aabbccdd"
+	salt := "11223344"
+	secret, _ := hex.DecodeString(nonce)
+	secret = append(secret, 0, 0, 0, counter)
+	saltBytes, _ := hex.DecodeString(salt)
+	key := pbkdf2Sha256(secret, saltBytes, 10, 32)
+	challenge := &altchaChallenge{
+		Algorithm: "PBKDF2/SHA-256",
+		Salt:      salt,
+		Nonce:     nonce,
+		Cost:      10,
+		KeyLength: 32,
+		KeyPrefix: hex.EncodeToString(key[:4]),
+		MaxNumber: 4,
+	}
+	if _, got, solved := solveAltcha(challenge); !solved || got != counter {
+		t.Fatalf("solver ignored the challenge maxnumber: solved=%v counter=%d", solved, got)
+	}
+	// The same prefix at maxnumber 3 must not solve: the bound cuts
+	// the grind before the answer.
+	challenge.MaxNumber = 3
+	if _, _, solved := solveAltcha(challenge); solved {
+		t.Fatal("solver ground past the challenge maxnumber")
+	}
+	// A maxnumber above the hard cap clamps to the cap: an
+	// unsolvable-within-the-cap prefix stays unsolved.
+	challenge.MaxNumber = altchaMaxCounter * 2
+	challenge.KeyPrefix = "ffffffffffff"
+	if _, _, solved := solveAltcha(challenge); solved {
+		t.Fatal("solver ground past the hard cap")
+	}
+}
+
 func TestWalkDorkMojeekRunsPrepareBeforeWalk(t *testing.T) {
 	// The full source-entry path: prepare (captcha) then walk. The
 	// stub answers challenge, verify, and the two search pages.

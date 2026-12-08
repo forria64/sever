@@ -274,9 +274,13 @@ const (
 	mojeekBaseURL = "https://www.mojeek.com"
 
 	// altchaMaxCounter bounds the proof-of-work grind: the SearXNG
-	// reference solver gives up at 1000 iterations, and a challenge
-	// needing more than that is not one we want to solve.
-	altchaMaxCounter = 1000
+	// reference solver gives up at 1000 iterations, but live Mojeek
+	// challenges exceeded that twice against the same keyPrefix
+	// length, so the bound follows the challenge's own maxnumber (the
+	// ALTCHA spec's ceiling) clamped to a hard cap. The hard cap keeps
+	// a pathological challenge from grinding a crawl worker for
+	// minutes.
+	altchaMaxCounter = 10000
 
 	// altchaMinTime and altchaMaxTime mimic the human solve time the
 	// ALTCHA widget reports alongside the proof.
@@ -295,7 +299,7 @@ func prepareMojeek(ctx context.Context, fetch pageFetch) error {
 	}
 	derivedKey, counter, ok := solveAltcha(challenge)
 	if !ok {
-		return fmt.Errorf("altcha proof-of-work exceeded %d iterations", altchaMaxCounter)
+		return fmt.Errorf("altcha proof-of-work exceeded the solver bound (maxnumber %d)", challenge.MaxNumber)
 	}
 	if err := verifyAltcha(ctx, fetch, challenge, derivedKey, counter); err != nil {
 		return err
@@ -338,8 +342,15 @@ func fetchAltchaChallenge(ctx context.Context, fetch pageFetch) (*altchaChalleng
 // solveAltcha grinds the PBKDF2 derivation until the derived key
 // starts with the challenge's keyPrefix, mirroring the ALTCHA spec
 // and the SearXNG solver. The counter encodes as big-endian uint32
-// appended to the nonce.
+// appended to the nonce. The bound is the challenge's own maxnumber
+// clamped to altchaMaxCounter: a challenge whose maxnumber is absent
+// or inflated gets the hard cap, and one whose prefix needs more than
+// the cap fails the solve.
 func solveAltcha(challenge *altchaChallenge) (derivedKey string, counter int, solved bool) {
+	limit := altchaMaxCounter
+	if challenge.MaxNumber > 0 && challenge.MaxNumber < limit {
+		limit = challenge.MaxNumber
+	}
 	nonce, err := hex.DecodeString(challenge.Nonce)
 	if err != nil {
 		return "", 0, false
@@ -360,7 +371,7 @@ func solveAltcha(challenge *altchaChallenge) (derivedKey string, counter int, so
 		// implemented; anything else fails the solve.
 		return "", 0, false
 	}
-	for counter := 0; counter < altchaMaxCounter; counter++ {
+	for counter := range limit {
 		secret := append(append([]byte{}, nonce...),
 			byte(counter>>24), byte(counter>>16), byte(counter>>8), byte(counter&0xff))
 		key := pbkdf2Sha256(secret, salt, challenge.Cost, challenge.KeyLength)

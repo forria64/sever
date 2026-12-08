@@ -89,7 +89,7 @@ func TestDorkDefaultsLoad(t *testing.T) {
 	if len(cfg.Scout.Dorks) != 1 || !strings.Contains(cfg.Scout.Dorks[0], "{domain}") {
 		t.Fatalf("default dork list missing: %v", cfg.Scout.Dorks)
 	}
-	wantEngines := []string{"duckduckgo", "bing", "mojeek", "yandex"}
+	wantEngines := []string{"bing", "mojeek", "yandex"}
 	if !slices.Equal(cfg.Scout.DorkEngines, wantEngines) {
 		t.Fatalf("default dork engines wrong: %v", cfg.Scout.DorkEngines)
 	}
