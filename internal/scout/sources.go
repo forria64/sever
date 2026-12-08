@@ -98,7 +98,7 @@ type sourceEntry struct {
 	run     func(ctx context.Context) ([]string, int, error)
 }
 
-// RunEnum fans out the 14 keyless sources concurrently, merges their
+// RunEnum fans out the keyless sources concurrently, merges their
 // hostnames scoped strictly to the target suffix, and deduplicates.
 // Per-source failure is isolated into Problems; the merged result is
 // partial-safe. Every source runs under its own child timeout from
@@ -112,9 +112,6 @@ func RunEnum(
 	fetchers := []sourceEntry{
 		{"crt.sh", legacyTimeout, func(ctx context.Context) ([]string, int, error) {
 			return fetchCrtSh(ctx, httpClient, target)
-		}},
-		{"otx", legacyTimeout, func(ctx context.Context) ([]string, int, error) {
-			return fetchOTX(ctx, httpClient, target)
 		}},
 		{"certspotter", legacyTimeout, func(ctx context.Context) ([]string, int, error) {
 			return fetchCertSpotter(ctx, httpClient, target)
@@ -145,6 +142,15 @@ func RunEnum(
 		}},
 		{"hudsonrock", legacyTimeout, func(ctx context.Context) ([]string, int, error) {
 			return fetchHudsonRock(ctx, httpClient, target)
+		}},
+		{"robtex", legacyTimeout, func(ctx context.Context) ([]string, int, error) {
+			return fetchRobtex(ctx, httpClient, target)
+		}},
+		{"hackertarget", legacyTimeout, func(ctx context.Context) ([]string, int, error) {
+			return fetchHackerTarget(ctx, httpClient, target)
+		}},
+		{"mnemonic", legacyTimeout, func(ctx context.Context) ([]string, int, error) {
+			return fetchMnemonic(ctx, httpClient, target)
 		}},
 	}
 	fetchers = append(fetchers, dorkFetchers(httpClient, target, opts.Dork)...)
@@ -334,6 +340,13 @@ func fetchCrtSh(ctx context.Context, httpClient *http.Client, target string) ([]
 	return hostnames, len(entries), nil
 }
 
+// fetchOTX is unreferenced: OTX's undocumented /subdomains section
+// returns 404 and the keyless url_list section returns 403 (the
+// /general section still answers), so the source was dropped from the
+// enum fan-out rather than warning on every run. The service may
+// re-open keyless indicator access; the code stays.
+//
+//nolint:unused // dormant service adapter, kept for re-enablement
 func fetchOTX(ctx context.Context, httpClient *http.Client, target string) ([]string, int, error) {
 	endpoint := fmt.Sprintf("https://otx.alienvault.com/api/v1/indicators/domain/%s/subdomains", url.PathEscape(target))
 	var payload struct {
@@ -675,4 +688,101 @@ func fetchHudsonRock(ctx context.Context, httpClient *http.Client, target string
 		}
 	}
 	return hostnames, 0, nil
+}
+
+// robtexRecord is one newline-delimited JSON row of the Robtex
+// forward passive-DNS response.
+type robtexRecord struct {
+	RRName string `json:"rrname"`
+	RRType string `json:"rrtype"`
+}
+
+func fetchRobtex(ctx context.Context, httpClient *http.Client, target string) ([]string, int, error) {
+	endpoint := fmt.Sprintf("https://freeapi.robtex.com/pdns/forward/%s", url.PathEscape(target))
+	body, err := fetchBody(ctx, httpClient, endpoint)
+	if err != nil {
+		return nil, 0, err
+	}
+	var count int
+	var hostnames []string
+	for line := range strings.SplitSeq(string(body), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		var record robtexRecord
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			continue
+		}
+		count++
+		if record.RRType != "A" && record.RRType != "AAAA" && record.RRType != "CNAME" {
+			continue
+		}
+		if validHostname(record.RRName) {
+			hostnames = append(hostnames, record.RRName)
+		}
+	}
+	return hostnames, count, nil
+}
+
+func fetchHackerTarget(ctx context.Context, httpClient *http.Client, target string) ([]string, int, error) {
+	endpoint := fmt.Sprintf(
+		"https://api.hackertarget.com/hostsearch/?q=%s", url.QueryEscape(target))
+	body, err := fetchBody(ctx, httpClient, endpoint)
+	if err != nil {
+		return nil, 0, err
+	}
+	var hostnames []string
+	for line := range strings.SplitSeq(string(body), "\n") {
+		hostname, _, found := strings.Cut(line, ",")
+		hostname = strings.TrimSpace(hostname)
+		if found && validHostname(hostname) {
+			hostnames = append(hostnames, hostname)
+		}
+	}
+	return hostnames, 0, nil
+}
+
+// mnemonicPageLimit and mnemonicPageSize are the pagination caps
+// (hardcoded law): the keyless tier serves 25 rows per call.
+const (
+	mnemonicPageLimit = 10
+	mnemonicPageSize  = 25
+)
+
+func fetchMnemonic(ctx context.Context, httpClient *http.Client, target string) ([]string, int, error) {
+	var hostnames []string
+	var count int
+	for offset := 0; offset < mnemonicPageLimit*mnemonicPageSize; offset += mnemonicPageSize {
+		endpoint := fmt.Sprintf(
+			"https://api.mnemonic.no/pdns/v3/%s?size=%d&offset=%d",
+			url.PathEscape(target), mnemonicPageSize, offset)
+		var payload struct {
+			ResponseCode int `json:"responseCode"`
+			Data         []struct {
+				Query  string `json:"query"`
+				RRType string `json:"rrtype"`
+			} `json:"data"`
+		}
+		if err := fetchJSON(ctx, httpClient, endpoint, &payload); err != nil {
+			// Partial results from a mid-walk failure are kept.
+			break
+		}
+		if payload.ResponseCode != http.StatusOK {
+			return nil, 0, fmt.Errorf("mnemonic response: status %d", payload.ResponseCode)
+		}
+		for _, entry := range payload.Data {
+			count++
+			if entry.RRType != "A" && entry.RRType != "AAAA" && entry.RRType != "CNAME" {
+				continue
+			}
+			if validHostname(entry.Query) {
+				hostnames = append(hostnames, entry.Query)
+			}
+		}
+		if len(payload.Data) < mnemonicPageSize {
+			break
+		}
+	}
+	return hostnames, count, nil
 }
