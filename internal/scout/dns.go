@@ -260,13 +260,9 @@ func isAbsence(err error) bool {
 	return resolveErr.Kind == ErrorNXDomain
 }
 
+// joinErrors folds a sweep's per-host errors into one value. errors.Join
+// keeps every error unwrappable: callers classifying multi-type failures
+// still reach each typed ResolveError.
 func joinErrors(errs []error) error {
-	if len(errs) == 1 {
-		return errs[0]
-	}
-	combined := errs[0]
-	for _, err := range errs[1:] {
-		combined = fmt.Errorf("%v; %w", combined, err)
-	}
-	return combined
+	return errors.Join(errs...)
 }

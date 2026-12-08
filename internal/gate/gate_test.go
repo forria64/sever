@@ -2,7 +2,6 @@ package gate
 
 import (
 	"net/netip"
-	"strings"
 	"testing"
 
 	"github.com/forria/sever/internal/config"
@@ -39,12 +38,15 @@ func classifier() *Classifier {
 	return NewClassifier(attribution())
 }
 
+// decisionOf asserts the discriminating full decision. The NX-dangling
+// and NX-without-fact shapes share a "cname" prefix, so only the exact
+// signal separates a regression between them.
 func decisionOf(t *testing.T, got, want Decision) {
 	t.Helper()
 	if got.Class != want.Class {
 		t.Fatalf("class: got %q want %q (signal %q)", got.Class, want.Class, got.Signal)
 	}
-	if !strings.Contains(got.Signal, want.Signal) {
+	if got.Signal != want.Signal {
 		t.Fatalf("signal: got %q want %q", got.Signal, want.Signal)
 	}
 }
@@ -54,7 +56,9 @@ func TestClassifyCNAMEPlatform(t *testing.T) {
 		Hostname:     "docs.example.com",
 		CNAMETargets: []string{"example.github.io"},
 	})
-	decisionOf(t, decision, Decision{Class: ClassPlatform, Signal: "cname"})
+	decisionOf(t, decision, Decision{
+		Class: ClassPlatform, Signal: "cname example.github.io -> GitHub Pages (platform)",
+	})
 }
 
 func TestClassifyNXdanglingCNAMEIsUnknown(t *testing.T) {
@@ -65,7 +69,9 @@ func TestClassifyNXdanglingCNAMEIsUnknown(t *testing.T) {
 		CNAMETargets:  []string{"dangling.azurewebsites.net"},
 		CNAMENXDomain: true,
 	})
-	decisionOf(t, decision, Decision{Class: ClassUnknown, Signal: "nxdomain"})
+	decisionOf(t, decision, Decision{
+		Class: ClassUnknown, Signal: "cname dangling.azurewebsites.net -> Azure (nxdomain)",
+	})
 }
 
 func TestClassifyNXFlagWithoutResolveFactKeepsPlatform(t *testing.T) {
@@ -75,9 +81,10 @@ func TestClassifyNXFlagWithoutResolveFactKeepsPlatform(t *testing.T) {
 		Hostname:     "app.example.com",
 		CNAMETargets: []string{"live.azurewebsites.net"},
 	})
-	decisionOf(t, decision, Decision{Class: ClassPlatform, Signal: "cname"})
+	decisionOf(t, decision, Decision{
+		Class: ClassPlatform, Signal: "cname live.azurewebsites.net -> Azure (platform)",
+	})
 }
-
 func TestClassifyNXdomainFalseEntryIgnoresResolveFact(t *testing.T) {
 	// An entry without the nxdomain flag never reacts to a resolve
 	// failure: GitHub Pages stays platform even when the target
@@ -87,7 +94,9 @@ func TestClassifyNXdomainFalseEntryIgnoresResolveFact(t *testing.T) {
 		CNAMETargets:  []string{"example.github.io"},
 		CNAMENXDomain: true,
 	})
-	decisionOf(t, decision, Decision{Class: ClassPlatform, Signal: "cname"})
+	decisionOf(t, decision, Decision{
+		Class: ClassPlatform, Signal: "cname example.github.io -> GitHub Pages (platform)",
+	})
 }
 
 func TestClassifyIPProxy(t *testing.T) {
@@ -96,7 +105,9 @@ func TestClassifyIPProxy(t *testing.T) {
 		Hostname: "example.com",
 		IPs:      []netip.Addr{ip},
 	})
-	decisionOf(t, decision, Decision{Class: ClassProxy, Signal: "ip"})
+	decisionOf(t, decision, Decision{
+		Class: ClassProxy, Signal: "ip 104.16.0.0/13 in Cloudflare (proxy)",
+	})
 }
 
 func TestAbsenceEqualsCustomer(t *testing.T) {
@@ -109,7 +120,7 @@ func TestAbsenceEqualsCustomer(t *testing.T) {
 		Hostname: "shop.example.com",
 		IPs:      []netip.Addr{netip.MustParseAddr("93.184.216.34")},
 	})
-	decisionOf(t, decision, Decision{Class: ClassCustomer, Signal: "no platform signature"})
+	decisionOf(t, decision, Decision{Class: ClassCustomer, Signal: "no platform signature on direct address"})
 }
 
 // TestWildcardPatternRecordedNeverProbed pins the live-target case: a
@@ -150,14 +161,15 @@ func TestPrivateRangeAlwaysPrivate(t *testing.T) {
 }
 
 func TestPolicyTable(t *testing.T) {
-	policy := NewPolicy(config.GateConfig{PlatformLightTier: true})
+	policy := NewPolicy(config.GateConfig{})
 	cases := []struct {
 		class Class
 		want  Action
 	}{
 		{ClassCustomer, ActionFull},
 		{ClassProxy, ActionFull},
-		{ClassPlatform, ActionLight},
+		{ClassPlatform, ActionFull},
+		{ClassCatchAll, ActionRecord},
 		{ClassUnknown, ActionNothing},
 		{ClassPrivate, ActionRecord},
 	}
@@ -169,19 +181,40 @@ func TestPolicyTable(t *testing.T) {
 	}
 }
 
-func TestPolicyLightTierSwitch(t *testing.T) {
-	policy := NewPolicy(config.GateConfig{PlatformLightTier: false})
-	got := policy.Apply(Decision{Hostname: "x.example.com", Class: ClassPlatform})
-	if got.Action != ActionFull {
-		t.Fatalf("light tier off must yield full: %q", got.Action)
+// TestCatchAllForceListOverride pins the probabilistic-evidence rule:
+// a content catch-all match defaults to record-only, but the operator
+// knows the target and force_active promotes it to a full crawl.
+func TestCatchAllForceListOverride(t *testing.T) {
+	policy := NewPolicy(config.GateConfig{
+		ForceActive: []string{"mirror.example.com"},
+	})
+	promoted := policy.Apply(Decision{
+		Hostname: "mirror.example.com", Class: ClassCatchAll,
+	})
+	if promoted.Action != ActionFull {
+		t.Fatalf("force_active must promote catchall: %q", promoted.Action)
+	}
+	unlisted := policy.Apply(Decision{
+		Hostname: "other.example.com", Class: ClassCatchAll,
+	})
+	if unlisted.Action != ActionRecord {
+		t.Fatalf("catchall default must be record-only: %q", unlisted.Action)
+	}
+	inactivePolicy := NewPolicy(config.GateConfig{
+		ForceInactive: []string{"mirror.example.com"},
+	})
+	suppressed := inactivePolicy.Apply(Decision{
+		Hostname: "mirror.example.com", Class: ClassCatchAll,
+	})
+	if suppressed.Action != ActionRecord {
+		t.Fatalf("force_inactive must keep catchall at record: %q", suppressed.Action)
 	}
 }
 
 func TestForceListsOverride(t *testing.T) {
 	policy := NewPolicy(config.GateConfig{
-		PlatformLightTier: true,
-		ForceActive:       []string{"platform.example.com"},
-		ForceInactive:     []string{"shop.example.com"},
+		ForceActive:   []string{"platform.example.com"},
+		ForceInactive: []string{"shop.example.com"},
 	})
 	active := policy.Apply(Decision{Hostname: "platform.example.com", Class: ClassPlatform})
 	if active.Action != ActionFull {
@@ -198,12 +231,39 @@ func TestForceListsOverride(t *testing.T) {
 	}
 }
 
+// TestDocumentationRangesArePrivate table-tests every documentation
+// /24 plus the CGNAT block: dropping one branch of documentationReserved
+// or the CGNAT row in isCGNAT must fail the suite.
 func TestDocumentationRangesArePrivate(t *testing.T) {
-	decision := classifier().Classify(Input{
-		Hostname: "t.example.com",
-		IPs:      []netip.Addr{netip.MustParseAddr("192.0.2.9")},
-	})
-	if decision.Class != ClassPrivate {
-		t.Fatalf("documentation range must be private: %q", decision.Class)
+	for _, ip := range []string{
+		"192.0.2.9", "198.51.100.7", "203.0.113.44", "100.64.0.9", "100.127.255.1",
+	} {
+		decision := classifier().Classify(Input{
+			Hostname: "t.example.com",
+			IPs:      []netip.Addr{netip.MustParseAddr(ip)},
+		})
+		if decision.Class != ClassPrivate {
+			t.Fatalf("%s must be private: %q", ip, decision.Class)
+		}
+	}
+}
+
+// TestClassifyNeverProducesCatchAll pins the classifier contract: the
+// catchall class belongs to the catchall stage alone, so a regression
+// making Classify return it must fail here.
+func TestClassifyNeverProducesCatchAll(t *testing.T) {
+	inputs := []Input{
+		{Hostname: "shop.example.com", IPs: []netip.Addr{netip.MustParseAddr("93.184.216.34")}},
+		{Hostname: "docs.example.com", CNAMETargets: []string{"example.github.io"}},
+		{Hostname: "app.example.com", CNAMETargets: []string{"dangling.azurewebsites.net"}, CNAMENXDomain: true},
+		{Hostname: "cf.example.com", IPs: []netip.Addr{netip.MustParseAddr("104.16.132.229")}},
+		{Hostname: "*.example.com"},
+		{Hostname: "int.example.com", IPs: []netip.Addr{netip.MustParseAddr("10.0.0.5")}},
+	}
+	for _, in := range inputs {
+		decision := classifier().Classify(in)
+		if decision.Class == ClassCatchAll {
+			t.Fatalf("classifier produced catchall for %s", in.Hostname)
+		}
 	}
 }

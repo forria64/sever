@@ -47,6 +47,14 @@ func DetectBundler(body []byte) string {
 	return ""
 }
 
+// endpointPatterns pull string literals that look like API endpoints
+// out of a bundle body; compiled once, the package convention for the
+// crawl's hottest loop.
+var endpointPatterns = []*regexp.Regexp{
+	regexp.MustCompile(`["'](/(?:api|v[0-9]|graphql|rest|service)/[a-zA-Z0-9_\-./]{2,120})["']`),
+	regexp.MustCompile(`["'](https?://[a-zA-Z0-9_.\-]+(?:\.[a-z]{2,})(?:/[a-zA-Z0-9_\-./]{0,120})?)["']`),
+}
+
 // ExtractEndpoints pulls string literals that look like API endpoints
 // out of a bundle body. max caps the output; scopeCheck flags in-scope.
 // The noise filter consults sets.NonEndpointHosts: documentation, CDN,
@@ -57,11 +65,7 @@ func ExtractEndpoints(body []byte, sets *signatures.Sets, max int, scopeCheck fu
 	var hits []EndpointHit
 	seen := map[string]bool{}
 
-	patterns := []*regexp.Regexp{
-		regexp.MustCompile(`["'](/(?:api|v[0-9]|graphql|rest|service)/[a-zA-Z0-9_\-./]{2,120})["']`),
-		regexp.MustCompile(`["'](https?://[a-zA-Z0-9_.\-]+(?:\.[a-z]{2,})(?:/[a-zA-Z0-9_\-./]{0,120})?)["']`),
-	}
-	for _, pattern := range patterns {
+	for _, pattern := range endpointPatterns {
 		for _, match := range pattern.FindAllStringSubmatch(text, max*2) {
 			endpoint := match[1]
 			if seen[endpoint] || len(hits) >= max {
@@ -201,14 +205,17 @@ func IsServiceWorkerName(path string) bool {
 	return false
 }
 
+// serviceWorkerCachePattern reads cache names out of a non-JSON
+// service worker body; compiled once, the package convention.
+var serviceWorkerCachePattern = regexp.MustCompile(`caches\.open\(\s*["']([^"']+)["']`)
+
 // ExtractServiceWorkerCaches pulls cache names from a service worker,
 // reported as resource-shaped leads.
 func ExtractServiceWorkerCaches(body []byte) []ResourceHit {
 	var caches []string
 	if err := json.Unmarshal(body, &caches); err != nil {
 		// Not JSON: scan for cache name strings.
-		pattern := regexp.MustCompile(`caches\.open\(\s*["']([^"']+)["']`)
-		for _, match := range pattern.FindAllStringSubmatch(string(body), 25) {
+		for _, match := range serviceWorkerCachePattern.FindAllStringSubmatch(string(body), 25) {
 			caches = append(caches, match[1])
 		}
 	}

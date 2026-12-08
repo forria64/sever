@@ -37,13 +37,12 @@ type Limits struct {
 	Jitter             float64
 }
 
-// CrawlStats is the per-host outcome of one crawl or light-tier pass.
+// CrawlStats is the per-host outcome of one crawl.
 type CrawlStats struct {
-	Host      string
-	Pages     int
-	Bundles   int
-	Elapsed   time.Duration
-	LightTier bool
+	Host    string
+	Pages   int
+	Bundles int
+	Elapsed time.Duration
 }
 
 // Miner is the callback set the crawl feeds: the jobs layer supplies
@@ -63,12 +62,25 @@ type Crawler struct {
 	Limits Limits
 	Miner  Miner
 	Logger *slog.Logger
-	// OnStats, when set, is called once per host crawl (full or
-	// light tier) with the outcome summary.
+	// OnStats, when set, is called once per host crawl with the
+	// outcome summary.
 	OnStats func(ctx context.Context, stats CrawlStats)
+	// OnFetchError, when set, fires for every failed fetch attempt
+	// (robots, page, doc-probe, bundle, and sitemap) with the crawl
+	// host and the error text: the tarpit ledger's per-fetch event
+	// source.
+	OnFetchError func(host, errorText string)
 	// mapFetchesRemaining is the run-wide source-map fetch budget.
 	// Shared by concurrent crawl lanes, so it is atomic.
 	mapFetchesRemaining atomic.Int64
+}
+
+// fetchFailed feeds one fetch error to the OnFetchError callback when
+// wired; nil-callback and nil-error are both no-ops.
+func (c *Crawler) fetchFailed(host, errorText string) {
+	if c.OnFetchError != nil && errorText != "" {
+		c.OnFetchError(host, errorText)
+	}
 }
 
 // NewCrawler builds the crawler with the run-wide map budget applied.
@@ -134,6 +146,7 @@ func (c *Crawler) Crawl(ctx context.Context, host, seed string) error {
 		}
 		result, err := c.Client.Get(ctx, current.url)
 		if err != nil {
+			c.fetchFailed(host, err.Error())
 			c.Miner.Page(ctx, store.Page{
 				Hostname: host, URL: current.url, Error: err.Error(),
 			}, Harvested{})
@@ -181,13 +194,18 @@ func (c *Crawler) Crawl(ctx context.Context, host, seed string) error {
 		c.harvestVersions(ctx, current.url, result.Body, techHits, fieldHits)
 		pages++
 
-		// Bundle mining for harvested script URLs.
+		// Bundle mining for harvested script URLs. Only a real mining
+		// pass counts: a host whose bundle budget ran out reports the
+		// URLs it saw, not bundles it never mined.
 		for _, bundleURL := range harvested.Bundles {
-			if !chunksSeen[bundleURL] {
-				chunksSeen[bundleURL] = true
-				minedBundles++
-				c.mineBundle(ctx, throttle, host, bundleURL, chunksSeen, &bundlesBudget)
+			if chunksSeen[bundleURL] {
+				continue
 			}
+			chunksSeen[bundleURL] = true
+			if bundlesBudget > 0 {
+				minedBundles++
+			}
+			c.mineBundle(ctx, throttle, host, bundleURL, chunksSeen, &bundlesBudget)
 		}
 
 		// Doc-path probing on extension-bearing links, capped per host.
@@ -252,63 +270,6 @@ func isDedupParam(name string) bool {
 	return dedupQueryParams[lower]
 }
 
-// CrawlSeed is the light tier: platform-classified hosts get the seed
-// page plus bundle mining only - no link following, no forms, no doc
-// paths.
-func (c *Crawler) CrawlSeed(ctx context.Context, host, seed string) error {
-	started := time.Now()
-	throttle := NewThrottle(c.Limits.RatePerSecond, c.Limits.Burst, c.Limits.Jitter)
-	if err := throttle.Wait(ctx); err != nil {
-		return err
-	}
-	result, err := c.Client.Get(ctx, seed)
-	if err != nil {
-		c.Miner.Page(ctx, store.Page{
-			Hostname: host, URL: seed, Error: err.Error(),
-		}, Harvested{})
-		return nil
-	}
-	page := store.Page{
-		Hostname:    host,
-		URL:         seed,
-		StatusCode:  result.StatusCode,
-		ContentType: result.ContentType,
-		BodyHash:    HashBody(result.Body),
-	}
-	harvested := Harvested{}
-	var techHits []TechHit
-	var fieldHits []CustomFieldHit
-	if fetch.IsHTML(result.ContentType) {
-		if doc, parseErr := html.Parse(strings.NewReader(string(result.Body))); parseErr == nil {
-			harvested = Harvest(doc, seed, 0, 0)
-			page.Title = harvested.Title
-			techHits = detectTech(result.Body, nil, c.Sigs, c.Limits.MaxTechLabels)
-			page.Tech = techLabels(techHits)
-			fieldHits = FindCustomFields(result.Body, c.Sigs, c.Limits.MaxCustomFields, c.Limits.MaxCustomFields*5)
-			page.CustomFields = customFieldLabels(fieldHits)
-		}
-	}
-	c.Miner.Page(ctx, page, harvested)
-	c.harvestVersions(ctx, seed, result.Body, techHits, fieldHits)
-	chunksSeen := map[string]bool{}
-	bundlesBudget := c.Limits.MaxBundles
-	minedBundles := 0
-	for _, bundleURL := range harvested.Bundles {
-		if !chunksSeen[bundleURL] {
-			chunksSeen[bundleURL] = true
-			minedBundles++
-			c.mineBundle(ctx, throttle, host, bundleURL, chunksSeen, &bundlesBudget)
-		}
-	}
-	if c.Logger != nil {
-		c.Logger.Info("light-tier crawl done", "host", host)
-	}
-	c.reportStats(ctx, CrawlStats{
-		Host: host, Pages: 1, Bundles: minedBundles, Elapsed: time.Since(started), LightTier: true,
-	})
-	return nil
-}
-
 // reportStats hands the host summary to the jobs layer when wired;
 // nil keeps the crawler usable in tests and tools that skip logging.
 func (c *Crawler) reportStats(ctx context.Context, stats CrawlStats) {
@@ -339,6 +300,7 @@ func (c *Crawler) probeDocPaths(ctx context.Context, throttle *Throttle, host st
 		docHost := URLHost(link)
 		result, err := c.Client.Get(ctx, link)
 		if err != nil {
+			c.fetchFailed(host, err.Error())
 			c.Miner.Doc(ctx, store.Doc{Hostname: docHost, URL: link, DocType: docType})
 			continue
 		}
@@ -349,10 +311,14 @@ func (c *Crawler) probeDocPaths(ctx context.Context, throttle *Throttle, host st
 			effectiveType = "spa-shell"
 		case contentType == "":
 			// Missing header: keep the path-derived type.
+		case DocTypeFromContentType(contentType) != "":
+			effectiveType = DocTypeFromContentType(contentType)
 		default:
-			if named := DocTypeFromContentType(contentType); named != "" {
-				effectiveType = named
-			}
+			// A present-but-unmapped Content-Type decides: the answer
+			// is not the path's extension, and the path guess would
+			// contradict the header. A non-path marker keeps the row
+			// honest without inventing a type.
+			effectiveType = docTypeNonPath
 		}
 		c.Miner.Doc(ctx, store.Doc{
 			Hostname: docHost, URL: link, DocType: effectiveType,
@@ -362,6 +328,15 @@ func (c *Crawler) probeDocPaths(ctx context.Context, throttle *Throttle, host st
 	}
 	return probed
 }
+
+// docTypeNonPath marks a doc whose Content-Type answered but mapped to
+// no known doc type: present evidence wins over the path guess.
+const docTypeNonPath = "other"
+
+// defaultBundleBodyBytes caps one bundle fetch when the config carries
+// no cap (hardcoded law: the page-body default is too small for
+// modern vendor chunks).
+const defaultBundleBodyBytes = 16 << 20
 
 // mineBundle fetches one bundle, mines it, enqueues discovered chunks
 // (depth bounded only by the bundle budget and the seen set), and
@@ -382,10 +357,11 @@ func (c *Crawler) mineBundle(
 	bundleHost := URLHost(bundleURL)
 	bundleCap := c.Limits.BundleBodyMaxBytes
 	if bundleCap <= 0 {
-		bundleCap = 16 << 20
+		bundleCap = defaultBundleBodyBytes
 	}
 	result, err := c.Client.GetWithCap(ctx, bundleURL, bundleCap)
 	if err != nil {
+		c.fetchFailed(host, err.Error())
 		c.Miner.Bundle(ctx, bundleURL, bundleHost, nil, 0, err.Error())
 		return
 	}
@@ -397,7 +373,8 @@ func (c *Crawler) mineBundle(
 		return
 	}
 
-	// Chunk graph: enqueue discovered chunk files one level deep.
+	// Chunk graph: enqueue discovered chunk files recursively, bounded
+	// by the per-host bundle budget and the chunk seen set.
 	for _, chunk := range ExtractChunks(result.Body, c.Limits.MaxChunksPerBundle, bundleURL, bundler) {
 		if chunksSeen[chunk.URL] || !SameHost(chunk.URL, host) {
 			continue
@@ -555,7 +532,13 @@ func (c *Crawler) robotsSeeds(ctx context.Context, throttle *Throttle, host, see
 		return nil
 	}
 	result, err := c.Client.Get(ctx, schemeOf(seed)+host+"/robots.txt")
-	if err != nil || result.StatusCode != http.StatusOK {
+	if err != nil {
+		// The robots fetch is the crawl's first request; a tarpitting IP
+		// times out here first, so the error feeds the ledger too.
+		c.fetchFailed(host, err.Error())
+		return nil
+	}
+	if result.StatusCode != http.StatusOK {
 		return nil
 	}
 	var seeds []string
@@ -588,7 +571,11 @@ func (c *Crawler) sitemapLocs(ctx context.Context, throttle *Throttle, host, sit
 		return nil
 	}
 	result, err := c.Client.Get(ctx, sitemapURL)
-	if err != nil || result.StatusCode != http.StatusOK {
+	if err != nil {
+		c.fetchFailed(host, err.Error())
+		return nil
+	}
+	if result.StatusCode != http.StatusOK {
 		return nil
 	}
 	doc, err := html.Parse(strings.NewReader(string(result.Body)))

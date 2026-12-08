@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/forria/sever/internal/fetch"
 	"github.com/forria/sever/internal/signatures"
@@ -32,17 +33,6 @@ func (m *fakeMiner) Doc(_ context.Context, record store.Doc) {
 // doc type classifies from the response Content-Type, not the crawl
 // context.
 func TestProbeDocPathsAttributesOffApexDoc(t *testing.T) {
-	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/page":
-			w.Header().Set("Content-Type", "text/html")
-			_, _ = w.Write([]byte(`<html><body><a href="other.example.com/report.pdf">x</a></body></html>`))
-		default:
-			http.Error(w, "not found", http.StatusNotFound)
-		}
-	}))
-	defer target.Close()
-
 	docServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/pdf")
 		_, _ = w.Write([]byte("%PDF-1.4 fake"))
@@ -61,7 +51,7 @@ func TestProbeDocPathsAttributesOffApexDoc(t *testing.T) {
 	}))
 	defer target2.Close()
 
-	client := fetch.New(fetch.Config{Timeout: 5_000_000_000, MaxBodyBytes: 1 << 20})
+	client := fetch.New(fetch.Config{Timeout: 5 * time.Second, MaxBodyBytes: 1 << 20})
 	miner := &fakeMiner{}
 	crawler := NewCrawler(client, &signatures.Sets{}, Limits{
 		MaxDepth: 1, MaxPagesPerHost: 2, MaxLinksPerPage: 10,

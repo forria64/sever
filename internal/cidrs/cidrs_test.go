@@ -231,5 +231,4 @@ func TestCacheTimestampHonored(t *testing.T) {
 	if got := restarted.Prefixes("test-plain"); len(got) != 1 {
 		t.Fatalf("disk cache must survive restart: %d prefixes", len(got))
 	}
-	_ = time.Now
 }

@@ -13,13 +13,11 @@ import (
 	"time"
 )
 
-// Archive caps (hardcoded law).
+// Archive caps (hardcoded law). Timeout and worker counts are config
+// keys; the row and page limits stay laws because they bound what one
+// source may contribute to the merged inventory.
 const (
-	archiveTimeoutSeconds  = 75
-	archiveWorkers         = 4
 	waybackRowLimit        = 50000
-	otxPageSize            = 100
-	otxPageLimit           = 100
 	commonCrawlResultLimit = 5000
 	urlscanPageSize        = 100
 	urlscanPageLimit       = 10
@@ -40,16 +38,17 @@ type URLRecord struct {
 
 // ArchivePull is the merged archive outcome: URLs plus one entry per
 // source that failed or degraded, so a silent zero is never
-// indistinguishable from a blocked pull.
+// indistinguishable from a blocked pull. Stats carries per-source
+// health for the run's source-health record.
 type ArchivePull struct {
 	Records  []URLRecord
 	Problems []string
+	Stats    []SourceStat
 }
 
-// RunArchives pulls Wayback, OTX URL lists, CommonCrawl, and urlscan
-// concurrently, merges their URLs scoped to the target suffix, and
-// dedupes. Cap semantics: merge stops adding at the cap.
-// ArchiveOptions carries the stage timeout and fan-out width.
+// RunArchives pulls Wayback, CommonCrawl, and urlscan concurrently,
+// merges their URLs scoped to the target suffix, and dedupes.
+// Cap semantics: merge stops adding at the cap.
 type ArchiveOptions struct {
 	TimeoutSeconds int
 	Workers        int
@@ -65,9 +64,6 @@ func RunArchives(
 	fetchers := []fetcher{
 		{"wayback", func(ctx context.Context) ([]string, error) {
 			return fetchWayback(ctx, httpClient, target, waybackRowLimit)
-		}},
-		{"otx", func(ctx context.Context) ([]string, error) {
-			return fetchOTXURLs(ctx, httpClient, target, otxPageSize*otxPageLimit)
 		}},
 		{"commoncrawl", func(ctx context.Context) ([]string, error) {
 			return fetchCommonCrawl(ctx, httpClient, target, commonCrawlResultLimit)
@@ -98,13 +94,33 @@ func RunArchives(
 	}
 	wg.Wait()
 
-	pull := ArchivePull{Records: mergeArchiveResults(results, target, cap)}
+	records := mergeArchiveResults(results, target, cap)
+	pull := ArchivePull{Records: records, Stats: archiveStats(results, records)}
 	for _, result := range results {
 		if result.Error != "" {
 			pull.Problems = append(pull.Problems, fmt.Sprintf("%s: %s", result.Source, result.Error))
 		}
 	}
 	return pull, nil
+}
+
+// archiveStats scores each archive source by its contribution to the
+// merged URL records.
+func archiveStats(results []ArchiveResult, records []URLRecord) []SourceStat {
+	stats := make([]SourceStat, 0, len(results))
+	for _, result := range results {
+		stat := SourceStat{Source: result.Source, Error: result.Error}
+		for _, record := range records {
+			for _, source := range record.Sources {
+				if source == result.Source {
+					stat.Count++
+					break
+				}
+			}
+		}
+		stats = append(stats, stat)
+	}
+	return stats
 }
 
 func mergeArchiveResults(results []ArchiveResult, target string, cap int) []URLRecord {
@@ -158,7 +174,6 @@ func mergeArchiveResults(results []ArchiveResult, target string, cap int) []URLR
 // httptest servers.
 var (
 	waybackEndpoint = "https://web.archive.org/cdx/search/cdx"
-	otxEndpoint     = "https://otx.alienvault.com/api/v1/indicators/domain"
 	ccEndpoint      = "https://index.commoncrawl.org"
 	urlscanEndpoint = "https://urlscan.io/api/v1/search/"
 )
@@ -181,37 +196,12 @@ func fetchWayback(ctx context.Context, httpClient *http.Client, target string, l
 	return urls, nil
 }
 
-func fetchOTXURLs(ctx context.Context, httpClient *http.Client, target string, limit int) ([]string, error) {
-	var urls []string
-	for page := 1; page <= otxPageLimit && len(urls) < limit; page++ {
-		endpoint := fmt.Sprintf(
-			"%s/%s/url_list?limit=%d&page_num=%d",
-			otxEndpoint, url.PathEscape(target), otxPageSize, page)
-		var payload struct {
-			URLList []struct {
-				URL string `json:"url"`
-			} `json:"url_list"`
-			HasNext bool `json:"has_next"`
-		}
-		err := fetchJSON(ctx, httpClient, endpoint, &payload)
-		if err != nil {
-			if page == 1 {
-				return nil, err
-			}
-			break
-		}
-		for _, entry := range payload.URLList {
-			urls = append(urls, entry.URL)
-		}
-		if !payload.HasNext {
-			break
-		}
-	}
-	if len(urls) > limit {
-		urls = urls[:limit]
-	}
-	return urls, nil
-}
+// fetchOTXURLs is unreferenced: OTX began returning 403 for keyless
+// url_list calls (the /general section still answers), so the source
+// was dropped from the archive pull rather than warning on every run.
+// The service may re-open keyless indicator access; the code stays.
+//
+//nolint:unused // dormant service adapter, kept for re-enablement
 
 // commonCrawlLinePattern extracts the JSON object from each response
 // line (the index prefixes lines with metadata).
@@ -239,13 +229,13 @@ func fetchCommonCrawl(ctx context.Context, httpClient *http.Client, target strin
 		return nil, err
 	}
 	defer func() { _ = res.Body.Close() }()
-	if res.StatusCode == http.StatusForbidden {
-		return nil, nil
-	}
+	// A 403 is a blocked pull, not an empty result: the ArchivePull
+	// contract says a silent zero is never indistinguishable from a
+	// blocked pull, so the status surfaces like any other non-200.
 	if res.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("status %d", res.StatusCode)
 	}
-	body, err := io.ReadAll(io.LimitReader(res.Body, 64<<20))
+	body, err := io.ReadAll(io.LimitReader(res.Body, maxEnumBodyBytes))
 	if err != nil {
 		return nil, err
 	}
@@ -293,7 +283,9 @@ func fetchURLScan(ctx context.Context, httpClient *http.Client, target string, l
 		}
 		if err := fetchJSON(ctx, httpClient, endpoint, &payload); err != nil {
 			if len(urls) > 0 {
-				break
+				// Partial failure rides along as an error: the caller
+				// records a degraded source, never a healthy one.
+				return urls, fmt.Errorf("urlscan page %d: %w", page+1, err)
 			}
 			return nil, err
 		}

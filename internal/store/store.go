@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
 
 	_ "modernc.org/sqlite"
 )
@@ -31,13 +32,20 @@ func New(targetsDir string) (*Store, error) {
 
 // sanitizeDomain makes a domain safe as a filename: the server layer
 // validates domains before they get here, so anything unsafe is a bug
-// and fails loudly rather than silently mangling the path.
+// and fails loudly rather than silently mangling the path. The check
+// set mirrors jobs.NormalizeDomain's forbidden characters, including
+// the Unicode replacement rune that IDNA failures can leave behind.
 func sanitizeDomain(domain string) (string, error) {
 	cleaned := strings.ToLower(strings.TrimSuffix(domain, "."))
 	if cleaned == "" {
 		return "", fmt.Errorf("empty domain")
 	}
-	if strings.ContainsAny(cleaned, `/\:*?"<>|`) {
+	if strings.ContainsAny(cleaned, ` /\:*?"<>|@#%`) {
+		return "", fmt.Errorf("unsafe domain %q", domain)
+	}
+	if strings.ContainsFunc(cleaned, func(r rune) bool {
+		return r < 0x20 || r == 0x7f || r == unicode.ReplacementChar
+	}) {
 		return "", fmt.Errorf("unsafe domain %q", domain)
 	}
 	if strings.Contains(cleaned, "..") {
@@ -55,7 +63,7 @@ func (s *Store) Open(ctx context.Context, domain string) (*DB, error) {
 	}
 	path := filepath.Join(s.targetsDir, cleaned+".db")
 	dsn := "file:" + path +
-		"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)" +
+		"?_txlock=immediate&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)" +
 		"&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {

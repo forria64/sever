@@ -139,7 +139,10 @@ func (r *DNSResolver) LookupCNAME(ctx context.Context, name string) (string, err
 	return "", nil
 }
 
-// LookupTXT returns the TXT strings for the name.
+// LookupTXT returns the TXT strings for the name, one value per RR.
+// The per-255-byte character-strings inside one TXT RR join into that
+// RR's value: a DKIM key or long SPF record split across
+// character-strings is a single record, never N fragments.
 func (r *DNSResolver) LookupTXT(ctx context.Context, name string) ([]string, error) {
 	response, err := r.query(ctx, name, "TXT")
 	if err != nil {
@@ -148,7 +151,7 @@ func (r *DNSResolver) LookupTXT(ctx context.Context, name string) ([]string, err
 	var values []string
 	for _, rr := range response.Answer {
 		if txt, ok := rr.(*dns.TXT); ok {
-			values = append(values, txt.Txt...)
+			values = append(values, strings.Join(txt.Txt, ""))
 		}
 	}
 	return values, nil

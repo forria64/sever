@@ -8,9 +8,11 @@ package cve
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
+	"sync"
 	"time"
 )
 
@@ -46,9 +48,18 @@ type Passer struct {
 	NpmsBase      string
 	NVDPace       time.Duration
 	EPSSBatchSize int
+	// UserAgent is the identity header every enrichment and advisory
+	// GET sends; empty means Go's default UA.
+	UserAgent string
 	// Synonyms carries the product_synonym signature table, normalized
 	// token to normalized CPE segments; nil means no equivalence data.
 	Synonyms cpeSynonyms
+
+	// kevOnce memoizes the CISA KEV catalog for the pass's lifetime:
+	// the feed is multi-MB, and evaluate fires once per product, so an
+	// unmemoized fetch downloads it up to the product cap.
+	kevOnce sync.Once
+	kevSet  map[string]bool
 }
 
 // advisory is the normalized advisory record.
@@ -110,6 +121,10 @@ func (p *Passer) Run(
 	}
 
 	var findings []Finding
+	// failedProducts counts the per-product evaluations that errored:
+	// an all-sources-down pass must log as degraded, not as a clean
+	// "0 findings" run.
+	failedProducts := 0
 	for i, product := range products {
 		select {
 		case <-ctx.Done():
@@ -120,6 +135,7 @@ func (p *Passer) Run(
 		if err != nil {
 			// Per-product fail-soft: one broken source never aborts
 			// the pass.
+			failedProducts++
 			continue
 		}
 		findings = append(findings, productFindings...)
@@ -130,6 +146,9 @@ func (p *Passer) Run(
 			findings = findings[:resultCap]
 			break
 		}
+	}
+	if failedProducts > 0 && progressFn != nil {
+		progressFn(fmt.Sprintf("%d products failed evaluation", failedProducts), -1, -1)
 	}
 	SortFindings(findings)
 	return findings, nil
@@ -257,5 +276,8 @@ func (p *Passer) fetchAdvisories(ctx context.Context, product ProductInput) ([]a
 			}
 		}
 	}
-	return nil, fmt.Errorf("nvd: %v; circl: %w", err, circlErr)
+	return nil, errors.Join(
+		fmt.Errorf("nvd: %w", err),
+		fmt.Errorf("circl: %w", circlErr),
+	)
 }

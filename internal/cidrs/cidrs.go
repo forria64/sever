@@ -20,6 +20,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -163,12 +164,13 @@ func (f *Fetcher) refreshOne(ctx context.Context, source signatures.CidrSource) 
 	return ""
 }
 
-// Prefixes returns the parsed prefixes for one source; empty when the
-// source has never loaded.
+// Prefixes returns a copy of the parsed prefixes for one source; empty
+// when the source has never loaded. The copy keeps callers from
+// mutating the cached slice in place.
 func (f *Fetcher) Prefixes(sourceName string) []netip.Prefix {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.loaded[sourceName]
+	return slices.Clone(f.loaded[sourceName])
 }
 
 func (f *Fetcher) cachePath(name string) string {
@@ -217,12 +219,18 @@ func (f *Fetcher) writeCache(name string, prefixes []netip.Prefix) error {
 		return err
 	}
 	// Atomic write: temp file plus rename, so a crash never leaves a
-	// half-written cache that readCache would have to distrust.
+	// half-written cache that readCache would have to distrust. A
+	// failed rename cleans the temp file up - a stale .tmp left in the
+	// cache dir is debris, not data.
 	tmp := f.cachePath(name) + ".tmp"
 	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, f.cachePath(name))
+	if err := os.Rename(tmp, f.cachePath(name)); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 // parse decodes one feed body per its format. Count-capped and

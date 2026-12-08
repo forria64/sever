@@ -102,7 +102,7 @@ func (d *DB) ListIPRecords(ctx context.Context, query string, limit int) ([]IPRe
 		row.InternetDBTags = splitPack(tags)
 		out = append(out, row)
 	}
-	return out, rows.Err()
+	return out, wrap("iterate ip records", rows.Err())
 }
 
 // CountIPRecords returns the IP row count.
@@ -173,22 +173,28 @@ func (d *DB) ListPorts(ctx context.Context, query string, limit int) ([]Port, er
 		row.Hostnames = splitPack(hostnames)
 		out = append(out, row)
 	}
-	return out, rows.Err()
+	return out, wrap("iterate ports", rows.Err())
 }
 
-// UpsertTakeover writes one takeover candidacy row.
-func (d *DB) UpsertTakeover(ctx context.Context, record Takeover) error {
+// UpsertTakeover writes one takeover candidacy row. runID stamps
+// provenance: the inserting run owns first_run_id; a re-evaluation
+// stamps last_changed_run_id only when viability or confirmed flips.
+func (d *DB) UpsertTakeover(ctx context.Context, record Takeover, runID int64) error {
 	_, err := d.db.ExecContext(ctx,
-		`INSERT INTO takeover (hostname, cname_target, service, viability, confirmed, evidence)
-		 VALUES (?, ?, ?, ?, ?, ?)
+		`INSERT INTO takeover (hostname, cname_target, service, viability, confirmed,
+		                       evidence, first_run_id)
+		 VALUES (?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT (hostname) DO UPDATE SET
 		   cname_target = excluded.cname_target,
 		   service = excluded.service,
 		   viability = excluded.viability,
 		   confirmed = excluded.confirmed,
-		   evidence = excluded.evidence`,
+		   evidence = excluded.evidence,
+		   last_changed_run_id = CASE WHEN takeover.viability <> excluded.viability
+		                              OR takeover.confirmed <> excluded.confirmed
+		                             THEN ? ELSE takeover.last_changed_run_id END`,
 		record.Hostname, record.CNAMETarget, record.Service, record.Viability,
-		boolToInt(record.Confirmed), record.Evidence)
+		boolToInt(record.Confirmed), record.Evidence, runID, runID)
 	return wrap("upsert takeover", err)
 }
 
@@ -223,7 +229,7 @@ func (d *DB) ListTakeover(ctx context.Context, limit int) ([]Takeover, error) {
 		row.Confirmed = confirmed == 1
 		out = append(out, row)
 	}
-	return out, rows.Err()
+	return out, wrap("iterate takeover", rows.Err())
 }
 
 // AddMailFinding records one mail posture finding.
@@ -270,7 +276,7 @@ func (d *DB) ListMailFindings(ctx context.Context, limit int) ([]MailFinding, er
 		}
 		out = append(out, row)
 	}
-	return out, rows.Err()
+	return out, wrap("iterate mail findings", rows.Err())
 }
 
 // MailRecord is one row of mail_records.
@@ -307,7 +313,7 @@ func (d *DB) ListMailRecords(ctx context.Context, query string, limit int) ([]Ma
 		}
 		out = append(out, row)
 	}
-	return out, rows.Err()
+	return out, wrap("iterate mail records", rows.Err())
 }
 
 // UpsertCVE writes one CVE result row.
@@ -370,15 +376,19 @@ func (d *DB) ListCVEs(ctx context.Context, limit int) ([]CVE, error) {
 		row.KEV = kev == 1
 		out = append(out, row)
 	}
-	return out, rows.Err()
+	return out, wrap("iterate cves", rows.Err())
 }
 
-// GetCVEMemo reads one memo entry; isNoRows reports a miss.
-func (d *DB) GetCVEMemo(ctx context.Context, product, queryKey string) (string, error) {
+// GetCVEMemo reads one memo entry; isNoRows reports a miss. Entries
+// older than the TTL are treated as a miss so advisories published
+// after the first lookup still surface on a later pass.
+func (d *DB) GetCVEMemo(ctx context.Context, product, queryKey string, ttl time.Duration) (string, error) {
 	var result string
+	cutoff := time.Now().UTC().Add(-ttl).Format(time.RFC3339)
 	err := d.db.QueryRowContext(ctx,
-		`SELECT result_json FROM cve_memo WHERE product = ? AND query_key = ?`,
-		product, queryKey).Scan(&result)
+		`SELECT result_json FROM cve_memo
+		 WHERE product = ? AND query_key = ? AND fetched_at > ?`,
+		product, queryKey, cutoff).Scan(&result)
 	if err != nil {
 		return "", err
 	}
@@ -488,7 +498,15 @@ func (d *DB) TrimLogEvents(ctx context.Context, runID int64, maxEvents int) erro
 }
 
 // TrimRuns removes run rows beyond keepRuns, keeping the newest, and
-// deletes their log events.
+// deletes their log events plus the per-run tables that only ever read
+// the latest run (catch_all, source_health, crawl_health): without the
+// cascade those three accumulate one run's worth of rows forever.
+// trimRunsPerRunTables are the per-run tables TrimRuns cascades with
+// the run deletions. The names are schema constants, not user input;
+// the identifier is a fixed set, so the string-built statement is not
+// injectable (nolint: gosec).
+var trimRunsPerRunTables = []string{"log_events", "catch_all", "source_health", "crawl_health"}
+
 func (d *DB) TrimRuns(ctx context.Context, keepRuns int) error {
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -496,11 +514,14 @@ func (d *DB) TrimRuns(ctx context.Context, keepRuns int) error {
 	}
 	defer tx.Rollback()
 
-	if _, err := tx.ExecContext(ctx,
-		`DELETE FROM log_events WHERE run_id NOT IN (
-		   SELECT run_id FROM runs ORDER BY run_id DESC LIMIT ?
-		 )`, keepRuns); err != nil {
-		return wrap("trim runs", err)
+	for _, table := range trimRunsPerRunTables {
+		//nolint:gosec // table names are a fixed schema constant list.
+		if _, err := tx.ExecContext(ctx,
+			`DELETE FROM `+table+` WHERE run_id NOT IN (
+			   SELECT run_id FROM runs ORDER BY run_id DESC LIMIT ?
+			 )`, keepRuns); err != nil {
+			return wrap("trim runs", err)
+		}
 	}
 	if _, err := tx.ExecContext(ctx,
 		`DELETE FROM runs WHERE run_id NOT IN (

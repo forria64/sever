@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/forria/sever/internal/fetch"
 	"github.com/forria/sever/internal/signatures"
@@ -27,7 +28,7 @@ func (m *statsMiner) Doc(_ context.Context, _ store.Doc)                 {}
 
 // TestCrawlReportsPerHostStats pins the observability seam: a full
 // crawl ends with one OnStats call carrying the real page and bundle
-// counts, and a light-tier pass reports exactly one page.
+// counts.
 func TestCrawlReportsPerHostStats(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -46,7 +47,7 @@ func TestCrawlReportsPerHostStats(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := fetch.New(fetch.Config{Timeout: 5_000_000_000, MaxBodyBytes: 1 << 20})
+	client := fetch.New(fetch.Config{Timeout: 5 * time.Second, MaxBodyBytes: 1 << 20})
 	miner := &statsMiner{}
 	var stats []CrawlStats
 	crawler := NewCrawler(client, &signatures.Sets{}, Limits{
@@ -72,41 +73,7 @@ func TestCrawlReportsPerHostStats(t *testing.T) {
 	if got.Bundles != 1 {
 		t.Fatalf("stats bundles %d, want 1 (the script src)", got.Bundles)
 	}
-	if got.LightTier {
-		t.Fatal("full crawl misreported as light tier")
-	}
 	if got.Elapsed <= 0 {
 		t.Fatal("elapsed time not recorded")
-	}
-}
-
-// TestCrawlSeedReportsLightTierStats pins the light-tier stats line.
-func TestCrawlSeedReportsLightTierStats(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/html")
-		_, _ = w.Write([]byte(`<html><body><script src="/app.js"></script></body></html>`))
-	}))
-	defer server.Close()
-
-	client := fetch.New(fetch.Config{Timeout: 5_000_000_000, MaxBodyBytes: 1 << 20})
-	miner := &statsMiner{}
-	var stats []CrawlStats
-	crawler := NewCrawler(client, &signatures.Sets{}, Limits{
-		MaxBundles: 5, RatePerSecond: 100, Burst: 10,
-	}, miner, nil, 0)
-	crawler.OnStats = func(_ context.Context, got CrawlStats) { stats = append(stats, got) }
-
-	host := URLHost(server.URL)
-	if err := crawler.CrawlSeed(context.Background(), host, server.URL+"/"); err != nil {
-		t.Fatalf("crawl seed: %v", err)
-	}
-	if len(stats) != 1 {
-		t.Fatalf("OnStats fired %d times, want exactly one", len(stats))
-	}
-	if !stats[0].LightTier {
-		t.Fatal("light-tier crawl not marked")
-	}
-	if stats[0].Pages != 1 {
-		t.Fatalf("light-tier pages %d, want 1 (seed only)", stats[0].Pages)
 	}
 }

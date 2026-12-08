@@ -8,7 +8,7 @@ import (
 )
 
 // schemaVersion is the current store schema version.
-const schemaVersion = 1
+const schemaVersion = 2
 
 const schemaSQL = `
 CREATE TABLE IF NOT EXISTS schema_version (
@@ -21,12 +21,8 @@ CREATE TABLE IF NOT EXISTS runs (
 	finished_at TEXT,
 	state       TEXT NOT NULL,
 	stage       TEXT NOT NULL,
-	hosts_done  INTEGER NOT NULL DEFAULT 0,
-	hosts_total INTEGER NOT NULL DEFAULT 0,
-	urls_done   INTEGER NOT NULL DEFAULT 0,
-	urls_total  INTEGER NOT NULL DEFAULT 0,
-	pages_done  INTEGER NOT NULL DEFAULT 0,
-	pages_total INTEGER NOT NULL DEFAULT 0
+	done        INTEGER NOT NULL DEFAULT 0,
+	total       INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS subdomains (
@@ -35,7 +31,9 @@ CREATE TABLE IF NOT EXISTS subdomains (
 	ips         TEXT NOT NULL DEFAULT '',
 	gate_class  TEXT NOT NULL DEFAULT '',
 	gate_signal TEXT NOT NULL DEFAULT '',
-	first_seen  TEXT NOT NULL
+	first_seen  TEXT NOT NULL,
+	first_run_id INTEGER NOT NULL DEFAULT 0,
+	live_run_id  INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS urls (
@@ -79,7 +77,9 @@ CREATE TABLE IF NOT EXISTS pages (
 	missing_security_headers TEXT NOT NULL DEFAULT '',
 	cookie_issues            TEXT NOT NULL DEFAULT '',
 	private_range            INTEGER NOT NULL DEFAULT 0,
-	error                    TEXT NOT NULL DEFAULT ''
+	error                    TEXT NOT NULL DEFAULT '',
+	first_run_id             INTEGER NOT NULL DEFAULT 0,
+	last_changed_run_id      INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_pages_hostname ON pages (hostname);
 
@@ -91,27 +91,31 @@ CREATE TABLE IF NOT EXISTS docs (
 	PRIMARY KEY (hostname, url)
 );
 
-CREATE TABLE IF NOT EXISTS js_bundles (
-	url         TEXT PRIMARY KEY,
-	bundle_host TEXT NOT NULL,
-	status_code INTEGER NOT NULL DEFAULT 0,
-	bundler     TEXT NOT NULL DEFAULT '',
-	body_hash   TEXT NOT NULL DEFAULT '',
-	error       TEXT NOT NULL DEFAULT ''
+	CREATE TABLE IF NOT EXISTS js_bundles (
+	url                TEXT PRIMARY KEY,
+	bundle_host        TEXT NOT NULL,
+	status_code        INTEGER NOT NULL DEFAULT 0,
+	bundler            TEXT NOT NULL DEFAULT '',
+	body_hash          TEXT NOT NULL DEFAULT '',
+	error              TEXT NOT NULL DEFAULT '',
+	first_run_id       INTEGER NOT NULL DEFAULT 0,
+	last_changed_run_id INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS js_endpoints (
-	endpoint   TEXT NOT NULL,
-	bundle_url TEXT NOT NULL,
-	in_scope   INTEGER NOT NULL DEFAULT 0,
+	endpoint     TEXT NOT NULL,
+	bundle_url   TEXT NOT NULL,
+	in_scope     INTEGER NOT NULL DEFAULT 0,
+	first_run_id INTEGER NOT NULL DEFAULT 0,
 	PRIMARY KEY (endpoint, bundle_url)
 );
 
 CREATE TABLE IF NOT EXISTS js_secrets (
-	label      TEXT NOT NULL,
-	preview    TEXT NOT NULL,
-	bundle_url TEXT NOT NULL,
-	confidence TEXT NOT NULL DEFAULT '',
+	label       TEXT NOT NULL,
+	preview     TEXT NOT NULL,
+	bundle_url  TEXT NOT NULL,
+	confidence  TEXT NOT NULL DEFAULT '',
+	first_run_id INTEGER NOT NULL DEFAULT 0,
 	PRIMARY KEY (label, preview, bundle_url)
 );
 
@@ -167,21 +171,26 @@ CREATE TABLE IF NOT EXISTS tech_versions (
 );
 
 CREATE TABLE IF NOT EXISTS pulse_results (
-	url            TEXT PRIMARY KEY,
-	classification TEXT NOT NULL,
-	status_code    INTEGER NOT NULL DEFAULT 0,
-	title          TEXT NOT NULL DEFAULT '',
-	final_url      TEXT NOT NULL DEFAULT '',
-	checked_at     TEXT NOT NULL
+	url                     TEXT PRIMARY KEY,
+	classification          TEXT NOT NULL,
+	status_code             INTEGER NOT NULL DEFAULT 0,
+	title                   TEXT NOT NULL DEFAULT '',
+	final_url               TEXT NOT NULL DEFAULT '',
+	checked_at              TEXT NOT NULL,
+	checked_run_id          INTEGER NOT NULL DEFAULT 0,
+	first_checked_run_id    INTEGER NOT NULL DEFAULT 0,
+	previous_classification TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS takeover (
-	hostname     TEXT PRIMARY KEY,
-	cname_target TEXT NOT NULL DEFAULT '',
-	service      TEXT NOT NULL DEFAULT '',
-	viability    TEXT NOT NULL DEFAULT '',
-	confirmed    INTEGER NOT NULL DEFAULT 0,
-	evidence     TEXT NOT NULL DEFAULT ''
+	hostname            TEXT PRIMARY KEY,
+	cname_target        TEXT NOT NULL DEFAULT '',
+	service             TEXT NOT NULL DEFAULT '',
+	viability           TEXT NOT NULL DEFAULT '',
+	confirmed           INTEGER NOT NULL DEFAULT 0,
+	evidence            TEXT NOT NULL DEFAULT '',
+	first_run_id        INTEGER NOT NULL DEFAULT 0,
+	last_changed_run_id INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS ports (
@@ -242,10 +251,68 @@ CREATE TABLE IF NOT EXISTS log_events (
 	detail   TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_log_events_run ON log_events (run_id, ts);
+
+CREATE TABLE IF NOT EXISTS source_health (
+	run_id   INTEGER NOT NULL,
+	kind     TEXT NOT NULL,
+	source   TEXT NOT NULL,
+	reported INTEGER NOT NULL DEFAULT 0,
+	status   TEXT NOT NULL,
+	error    TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (run_id, kind, source)
+);
+
+CREATE TABLE IF NOT EXISTS catch_all (
+	run_id          INTEGER NOT NULL,
+	zone            TEXT NOT NULL,
+	has_baseline    INTEGER NOT NULL DEFAULT 0,
+	baseline_status INTEGER NOT NULL DEFAULT 0,
+	baseline_length INTEGER NOT NULL DEFAULT 0,
+	baseline_words  INTEGER NOT NULL DEFAULT 0,
+	baseline_lines  INTEGER NOT NULL DEFAULT 0,
+	baseline_norm   INTEGER NOT NULL DEFAULT 0,
+	probes_total    INTEGER NOT NULL DEFAULT 0,
+	probes_wall     INTEGER NOT NULL DEFAULT 0,
+	probes_matched  INTEGER NOT NULL DEFAULT 0,
+	matched_hosts   INTEGER NOT NULL DEFAULT 0,
+	representative  TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (run_id, zone)
+);
+
+CREATE TABLE IF NOT EXISTS crawl_health (
+	run_id           INTEGER NOT NULL,
+	ip               TEXT NOT NULL,
+	hosts_total      INTEGER NOT NULL DEFAULT 0,
+	hosts_failed     INTEGER NOT NULL DEFAULT 0,
+	hosts_recovered  INTEGER NOT NULL DEFAULT 0,
+	fetch_timeouts   INTEGER NOT NULL DEFAULT 0,
+	park_events      INTEGER NOT NULL DEFAULT 0,
+	cooldown_retries INTEGER NOT NULL DEFAULT 0,
+	outcome          TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (run_id, ip)
+);
 `
 
 // migrate applies the schema idempotently. A database written by a newer
 // schema fails loudly instead of half-working.
+// provenanceStamps is the table/name pairs of the integer run-stamp
+// columns: one list drives both the ensureColumn migration and the
+// partial provenance indexes.
+var provenanceStamps = []struct{ table, column string }{
+	{"subdomains", "first_run_id"},
+	{"subdomains", "live_run_id"},
+	{"pages", "first_run_id"},
+	{"pages", "last_changed_run_id"},
+	{"js_bundles", "first_run_id"},
+	{"js_bundles", "last_changed_run_id"},
+	{"js_endpoints", "first_run_id"},
+	{"js_secrets", "first_run_id"},
+	{"takeover", "first_run_id"},
+	{"takeover", "last_changed_run_id"},
+	{"pulse_results", "checked_run_id"},
+	{"pulse_results", "first_checked_run_id"},
+}
+
 func migrate(ctx context.Context, db *sql.DB) error {
 	if _, err := db.ExecContext(ctx, schemaSQL); err != nil {
 		return fmt.Errorf("applying schema: %w", err)
@@ -260,13 +327,41 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		`ALTER TABLE js_secrets ADD COLUMN confidence TEXT NOT NULL DEFAULT ''`); err != nil {
 		return err
 	}
-	if err := ensureColumn(ctx, db, "runs", "pages_done",
-		`ALTER TABLE runs ADD COLUMN pages_done INTEGER NOT NULL DEFAULT 0`); err != nil {
+	if err := ensureColumn(ctx, db, "runs", "done",
+		`ALTER TABLE runs ADD COLUMN done INTEGER NOT NULL DEFAULT 0`); err != nil {
 		return err
 	}
-	if err := ensureColumn(ctx, db, "runs", "pages_total",
-		`ALTER TABLE runs ADD COLUMN pages_total INTEGER NOT NULL DEFAULT 0`); err != nil {
+	if err := ensureColumn(ctx, db, "runs", "total",
+		`ALTER TABLE runs ADD COLUMN total INTEGER NOT NULL DEFAULT 0`); err != nil {
 		return err
+	}
+	// Post-release columns: integer stamp columns and their provenance
+	// indexes both derive from one list, so adding a pair cannot
+	// produce an unstamped or unindexed column.
+	for _, col := range provenanceStamps {
+		alter := fmt.Sprintf(
+			`ALTER TABLE %s ADD COLUMN %s INTEGER NOT NULL DEFAULT 0`,
+			col.table, col.column)
+		if err := ensureColumn(ctx, db, col.table, col.column, alter); err != nil {
+			return err
+		}
+	}
+	if err := ensureColumn(ctx, db, "pulse_results", "previous_classification",
+		`ALTER TABLE pulse_results ADD COLUMN previous_classification TEXT NOT NULL DEFAULT ''`); err != nil {
+		return err
+	}
+
+	// Provenance-stamp indexes: they live here, not in the embedded
+	// schema, because a v1 database gains the stamp columns only
+	// through ensureColumn above - the index DDL would fail against
+	// the un-migrated table.
+	for _, idx := range provenanceStamps {
+		ddl := fmt.Sprintf(
+			`CREATE INDEX IF NOT EXISTS idx_%s_%s ON %s (%s) WHERE %s <> 0`,
+			idx.table, idx.column, idx.table, idx.column, idx.column)
+		if _, err := db.ExecContext(ctx, ddl); err != nil {
+			return fmt.Errorf("creating provenance index: %w", err)
+		}
 	}
 
 	var current int
@@ -282,6 +377,11 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	case current > schemaVersion:
 		return fmt.Errorf("database schema version %d is newer than this build's %d",
 			current, schemaVersion)
+	case current < schemaVersion:
+		if _, err := db.ExecContext(ctx,
+			`UPDATE schema_version SET version = ?`, schemaVersion); err != nil {
+			return fmt.Errorf("stamping schema version: %w", err)
+		}
 	}
 	return nil
 }
@@ -317,23 +417,50 @@ func ensureColumn(ctx context.Context, db *sql.DB, table, column, alter string) 
 }
 
 // joinPack serializes a string slice into the pipe-joined form the
-// TEXT columns use. Values containing a pipe are escaped as \p.
+// TEXT columns use. A literal backslash doubles first, then a pipe
+// escapes as \p, so every packed value round-trips.
 func joinPack(values []string) string {
 	escaped := make([]string, len(values))
 	for i, value := range values {
+		value = strings.ReplaceAll(value, `\`, `\\`)
 		escaped[i] = strings.ReplaceAll(value, "|", `\p`)
 	}
 	return strings.Join(escaped, "|")
 }
 
-// splitPack reverses joinPack.
+// splitPack reverses joinPack. The escape scan walks the string so
+// \\ decodes as a backslash before \p can misread it.
 func splitPack(packed string) []string {
 	if packed == "" {
 		return nil
 	}
 	parts := strings.Split(packed, "|")
 	for i, part := range parts {
-		parts[i] = strings.ReplaceAll(part, `\p`, "|")
+		parts[i] = unescapePack(part)
 	}
 	return parts
+}
+
+func unescapePack(s string) string {
+	if !strings.ContainsRune(s, '\\') {
+		return s
+	}
+	var builder strings.Builder
+	builder.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+1 < len(s) {
+			switch s[i+1] {
+			case 'p':
+				builder.WriteByte('|')
+				i++
+				continue
+			case '\\':
+				builder.WriteByte('\\')
+				i++
+				continue
+			}
+		}
+		builder.WriteByte(s[i])
+	}
+	return builder.String()
 }

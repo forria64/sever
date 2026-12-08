@@ -51,3 +51,9 @@ cpe = ["vue.js"]
 [[product_synonym]]
 product = "d3"
 cpe = ["d3.js"]
+
+# allyant rebranded accessible360; the asset paths keep the old
+# vendor segment, so the CVE inventory folds the spellings.
+[[product_synonym]]
+product = "allyant"
+cpe = ["accessible360"]

@@ -7,15 +7,18 @@ credentials, stores no keys, and performs no exploitation. Port
 scanning is optional and off unless nmap is present and enabled in
 config.
 
-## The five tools
+## The six tools
 
 - `probe` - start a background recon run for one target domain.
   Returns the run id immediately; results accumulate in the target
   database. A duplicate call on an active run returns the existing
   run id.
 - `list_targets` - list stored target databases with the latest run's
-  status (running with stage progress, interrupted, completed) and
-  freshness.
+  state (running, interrupted, completed) and freshness. The glance
+  that says which targets exist and which are running.
+- `target_status` - read one target's latest run status: state, stage,
+  and the stage's `done/total` counter. One domain per call; poll this
+  rather than `list_targets` for progress.
 - `view_target` - read one target database. `section` picks the
   slice, `query` is a substring filter, `limit` caps the rows.
 - `logs` - read run log events for one target: filter by run, stage,
@@ -27,18 +30,20 @@ config.
 ## The reading loop
 
 1. `probe` once for the domain, then move on to other work.
-2. `list_targets` to check state. `running` includes the current
-   stage name (`scout`, `ip`, `gate`, `surface`, `takeover`, `cve` -
-   also the filter value for `logs`) and live counters:
-   `hosts_done/hosts_total` for host work, `pages_done/pages_total`
-   for crawl pages (the total stays 0 during crawl - a page total is
-   unknowable in advance), `urls_done/urls_total` for URL work. The
-   cve stage carries the previous stage's final counters forward.
-   `interrupted` means the process died mid-run; probing again
-   resumes the run. `completed` means all stages finished. Stages
-   fail soft per host: an error is logged and the run continues; a
-   cancelled run keeps everything written so far, and resumption
-   never re-crawls dead hosts.
+2. `list_targets` to see which targets exist and which are running;
+   `target_status` for one target's progress. `running` includes the
+   current stage name (`scout`, `ip`, `gate`, `catchall`, `surface`,
+   `pulse`, `takeover`, `cve` - also the filter value for `logs`) and
+   one reusable counter: `done/total` whose meaning follows the stage
+   (scout: subdomains, ip: hostnames, gate: classifications,
+   catchall: zones, surface: crawl hosts, pulse: urls and hosts
+   pulsed, takeover: fingerprint candidates, cve: products).
+   Counters read zero before their work is reported, and a completed
+   run reads zero. `interrupted` means the process died mid-run;
+   probing again resumes the run. `completed` means all stages
+   finished. Stages fail soft per host: an error is logged and the
+   run continues; a cancelled run keeps everything written so far,
+   and resumption never re-crawls dead hosts.
 3. `view_target` with no section returns the compact summary: row
    counts per section plus the latest run state. Start there; drill
    into sections only when the summary earns it.
@@ -51,7 +56,8 @@ config.
 `section` takes one of: `summary`, `subdomains`, `urls`, `dns`,
 `ips`, `pages`, `docs`, `bundles`, `endpoints`, `secrets`, `maps`,
 `routes`, `deps`, `forms`, `fields`, `versions`, `pulse`,
-`takeover`, `ports`, `mail`, `mail_records`, `cves`. The `query`
+`takeover`, `ports`, `mail`, `mail_records`, `cves`,
+`source_health`, `catch_all`, `crawl_health`, `delta`. The `query`
 parameter is a substring filter applied to the section's natural
 key; `limit` caps the rows. Column notes: `endpoints` rows carry an
 `in_scope` flag; `secrets` rows carry a `confidence` grade; `docs`
@@ -61,6 +67,43 @@ rtype `redirect` rows carrying cross-host redirect targets. Counters
 read zero before their stage has run: that means not reported yet,
 not a verified absence.
 
+`delta` reads the latest run only and reports what appeared or
+changed during it: one row per finding with `kind`, `key`, and
+`detail`. Kinds: `subdomain` (first seen), `live` (first resolved),
+`page_new`, `page_changed` (body hash or status moved),
+`bundle_new`, `bundle_changed`, `secret` (first found; key is the
+bundle URL), `endpoint` (first mined), `takeover_new`,
+`takeover_changed` (viability or confirmation moved), `pulse_new`
+(first URL classified by the pulse stage), `pulse_changed`
+(classification moved since the previous run). The optional
+`kind` input narrows to one kind and is a plain filter: an unknown
+value returns empty rows, not an error. A host discovered and
+resolved in the same run may appear under both `subdomain` and
+`live`. Rows written before this tracking existed are never
+reported; a target's first tracked run reports its own finds.
+
+`source_health` reads the latest run only: one row per discovery
+source, `kind` separating enum from archive sources, `reported` the
+in-scope contribution, `status` one of `ok`, `empty`, `error`.
+A source that errors still shows its partial count; a quiet source
+without an error is genuinely empty, not broken.
+
+`catch_all` reads the latest run only: one row per wildcarded zone
+where the content catch-all baseline ran. `has_baseline` separates a
+tested fingerprint from a no-baseline verdict (probe disagreement,
+bot walls, DNS absence); `matched_hosts` is the count of
+hall-of-mirror hosts recorded as class `catchall`, and
+`representative` names the one host per zone kept fully crawlable so
+the wildcard app still enters the page, tech, and CVE inventory.
+
+`crawl_health` reads the latest run only: one row per crawled IP.
+`outcome` distinguishes `ok`, `tarpitted` (the crawl parked the IP
+behind a cooldown after repeated timeout-shaped fetch failures), and
+`failed` (every host erroring); `hosts_recovered` counts hosts the
+second pass re-crawled successfully, and `fetch_timeouts`,
+`park_events`, and `cooldown_retries` carry the tarpit ledger's
+evidence.
+
 ## Destructive actions
 
 `clear_targets` is the only destructive tool. It refuses to run
@@ -69,11 +112,20 @@ cleared is cancelled first; the deletion happens only after the run
 has exited. Cancel means stop-and-keep: everything written before
 the cancel survives.
 
+## Refusals and failures
+
+A refused or failed call returns one shape: `status` (`refused` when
+the server understood the call and declined it, `failed` when it
+tried and something broke), `reason` (`invalid_domain`,
+`unknown_section`, `confirm_required`, `no_runs`, `transport`), and
+a human-readable `message`. Branch on the fields; never parse the
+message.
+
 ## Boundaries
 
 - The server never takes API keys and has no exploit behavior.
 - Config and signature edits require a server restart.
 - The crawler never fetches an attacker-chosen URL.
 - Port scanning only runs when nmap is present and enabled.
-- A multi-hour run is normal: poll with `list_targets` rather than
+- A multi-hour run is normal: poll `target_status` rather than
   re-probing or spin-waiting.

@@ -35,7 +35,8 @@ func TestDocResourceCarriesDoctrine(t *testing.T) {
 		t.Fatal("embedded doc is empty")
 	}
 	for _, tool := range []string{
-		"probe", "list_targets", "view_target", "logs", "clear_targets",
+		"probe", "list_targets", "target_status", "view_target", "logs",
+		"clear_targets",
 	} {
 		if !strings.Contains(text, "`"+tool+"`") {
 			t.Fatalf("doc missing tool %q", tool)
@@ -43,13 +44,26 @@ func TestDocResourceCarriesDoctrine(t *testing.T) {
 	}
 	for _, section := range []string{
 		"summary", "subdomains", "endpoints", "secrets", "versions",
-		"pulse", "takeover", "mail_records", "cves",
+		"pulse", "takeover", "mail_records", "cves", "source_health",
+		"crawl_health", "catch_all", "delta",
 	} {
 		if !strings.Contains(text, "`"+section+"`") {
 			t.Fatalf("doc missing section %q", section)
 		}
 	}
 	for _, want := range []string{"RECON TARGET ONLY", "confirm=true"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("doc missing %q", want)
+		}
+	}
+	// The stage list, delta kinds, and refusal vocabulary are contract
+	// content: a stage renamed, a kind removed, or a reason value
+	// dropped breaks clients that branch on them.
+	for _, want := range []string{
+		"`pulse`, `takeover`", "pulse: urls and hosts", "pulse_new",
+		"pulse_changed", "`status`", "`reason`", "`invalid_domain`",
+		"`no_runs`",
+	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("doc missing %q", want)
 		}

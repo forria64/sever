@@ -41,6 +41,21 @@ func isNXDomainErrorText(errorText string) bool {
 	return strings.Contains(lower, "no such host") || strings.Contains(lower, "nxdomain")
 }
 
+// isSchemeFallbackErrorText classifies a host pulse failure as worth
+// one http:// retry: a refused port, the TLS-against-plaintext shapes
+// (https spoken to an http-only endpoint), or the stdlib's
+// plaintext-over-https response shape. DNS absence never matches -
+// the dormancy branch consumes that error from the first attempt, and
+// a dead name earns no second request. A clean 4xx/5xx never matches
+// either - an answered server is not a scheme problem.
+func isSchemeFallbackErrorText(errorText string) bool {
+	lower := strings.ToLower(errorText)
+	return strings.Contains(lower, "connection refused") ||
+		strings.Contains(lower, "first record does not look like a tls handshake") ||
+		strings.Contains(lower, "tls: handshake failure") ||
+		strings.Contains(lower, "server gave http response to https client")
+}
+
 // hostingLabel returns the ASN org name when it contains any operator
 // overlay substring (case-insensitive), empty otherwise. Label only:
 // callers must never let it influence the gate class or action.

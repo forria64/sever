@@ -22,16 +22,18 @@ func (noopRunner) Run(_ context.Context, _ *store.DB, _ jobs.Domain, _ int64, _ 
 // harness wires a full server against a temp store and remembers each
 // op's output for the want-key assertions.
 type harness struct {
-	t         *testing.T
-	manager   *jobs.Manager
-	st        *store.Store
-	cfg       *config.Config
-	server    *Server
-	lastProbe *probeOutput
-	lastList  []targetStatus
-	lastView  map[string]any
-	lastLogs  map[string]any
-	lastClear map[string]any
+	t           *testing.T
+	manager     *jobs.Manager
+	st          *store.Store
+	cfg         *config.Config
+	server      *Server
+	lastProbe   *probeOutput
+	lastList    []targetRow
+	lastStatus  targetStatusOutput
+	lastView    map[string]any
+	lastLogs    map[string]any
+	lastClear   map[string]any
+	lastOutcome *ToolOutcome
 }
 
 func newHarness(t *testing.T) *harness {

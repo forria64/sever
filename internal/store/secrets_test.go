@@ -12,10 +12,10 @@ func TestSecretConfidencePersistence(t *testing.T) {
 	db := openTestDB(t)
 	ctx := context.Background()
 
-	if err := db.UpsertSecret(ctx, "github_token", "ghp_ABCDEFGH", "https://h.example.com/a.js", "fixed"); err != nil {
+	if err := db.UpsertSecret(ctx, "github_token", "ghp_ABCDEFGH", "https://h.example.com/a.js", "fixed", 1); err != nil {
 		t.Fatalf("UpsertSecret: %v", err)
 	}
-	if err := db.UpsertSecret(ctx, "jwt", "eyJhbGciOiJI", "https://h.example.com/b.js", "speculative"); err != nil {
+	if err := db.UpsertSecret(ctx, "jwt", "eyJhbGciOiJI", "https://h.example.com/b.js", "speculative", 1); err != nil {
 		t.Fatalf("UpsertSecret: %v", err)
 	}
 	rows, err := db.ListSecrets(ctx, 10)

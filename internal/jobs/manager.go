@@ -7,6 +7,8 @@ package jobs
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -62,19 +64,16 @@ func idnaASCII(domain string) (string, error) {
 	return ascii, nil
 }
 
-// Status is one run's observable state.
+// Status is one run's observable state: the state, the current stage,
+// and that stage's single reusable counter.
 type Status struct {
-	Domain     string
-	RunID      int64
-	State      string
-	Stage      string
-	HostsDone  int
-	HostsTotal int
-	URLsDone   int
-	URLsTotal  int
-	PagesDone  int
-	PagesTotal int
-	StartedAt  string
+	Domain    string
+	RunID     int64
+	State     string
+	Stage     string
+	Done      int
+	Total     int
+	StartedAt string
 }
 
 // Manager owns the registry and the store.
@@ -148,6 +147,7 @@ func (m *Manager) Spawn(ctx context.Context, runner Runner, input string) (Domai
 	m.mu.Unlock()
 
 	go func() {
+		defer cancel()
 		defer close(done)
 		// Detached from cancellation: the mark and close steps must
 		// run even when the run context was cancelled.
@@ -249,6 +249,14 @@ func (m *Manager) DeleteTarget(input string) error {
 		return err
 	}
 	m.Cancel(domain)
+	// The registry check happens under the same lock Spawn takes when
+	// opening and starting a run, so a spawn landing between Cancel
+	// and the delete cannot put a live writer behind a vanished file.
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, active := m.running[domain]; active {
+		return fmt.Errorf("run still active for %s", domain)
+	}
 	return m.store.Delete(string(domain))
 }
 
@@ -282,29 +290,35 @@ func (m *Manager) Recover() error {
 	return nil
 }
 
-// StatusOf reads the latest run row for the domain.
+// ErrNoRuns marks a target whose database opened cleanly but carries
+// no run rows: a clean refusal, distinct from a transport failure on
+// a missing or corrupt database.
+var ErrNoRuns = errors.New("no runs")
+
+// StatusOf reads the latest run row for the domain. The error wraps
+// ErrNoRuns when the target simply has no runs; anything else is a
+// transport failure the caller reports as failed, not refused.
 func (m *Manager) StatusOf(domain Domain) (Status, error) {
 	db, err := m.store.Open(context.Background(), string(domain))
 	if err != nil {
-		return Status{}, err
+		return Status{}, fmt.Errorf("opening %s: %w", domain, err)
 	}
 	defer func() { _ = db.Close() }()
 	run, err := db.LatestRun(context.Background())
 	if err != nil {
-		return Status{}, fmt.Errorf("no runs for %s", domain)
+		if errors.Is(err, sql.ErrNoRows) {
+			return Status{}, fmt.Errorf("no runs for %s: %w", domain, ErrNoRuns)
+		}
+		return Status{}, fmt.Errorf("reading %s runs: %w", domain, err)
 	}
 	status := Status{
-		Domain:     string(domain),
-		RunID:      run.ID,
-		State:      run.State,
-		Stage:      run.Stage,
-		HostsDone:  run.HostsDone,
-		HostsTotal: run.HostsTotal,
-		URLsDone:   run.URLsDone,
-		URLsTotal:  run.URLsTotal,
-		PagesDone:  run.PagesDone,
-		PagesTotal: run.PagesTotal,
-		StartedAt:  run.StartedAt,
+		Domain:    string(domain),
+		RunID:     run.ID,
+		State:     run.State,
+		Stage:     run.Stage,
+		Done:      run.Done,
+		Total:     run.Total,
+		StartedAt: run.StartedAt,
 	}
 	if m.IsActive(domain) {
 		status.State = "running"

@@ -27,7 +27,7 @@ max_resolution_queries = 1000
 # Per-source timeout for the keyless enum fetches.
 enum_timeout_seconds = 35
 
-# Whole-stage timeout for the four archive pulls.
+# Whole-stage timeout for the three archive pulls.
 archive_timeout_seconds = 75
 
 # Archive fetch fan-out width.
@@ -44,6 +44,46 @@ archive_url_cap = 100000
 
 takeover_max_subdomains = 500
 takeover_max_candidates = 50
+
+# Search-engine dork templates for the search-engine enum sources.
+# The {domain} token is replaced with the target. An empty list
+# disables every dork source entirely.
+dorks = ["site:{domain} -site:www.{domain}"]
+
+# Dork engines. Four of them, wired and hungry: duckduckgo, bing,
+# mojeek, yandex. An empty list runs the whole freak show. DuckDuckGo
+# is the bad voyage: its anomaly detector smells datacenter traffic
+# the way a customs dog smells goodies in a suitcase, and it answers
+# with a JavaScript challenge no plain HTTP client can talk its way
+# out of. Three runs on flagged IPs bought zero results, so pace it
+# wide and expect nothing on a flagged IP. Mojeek runs its own index,
+# a lonely honest machine, and we solve its proof-of-work captcha
+# before the walk, paying our computational debts like professionals.
+# Brave is gone.
+# It fingerprinted our TLS handshake, priced its keyless endpoint in
+# stablecoins, and left us nothing worth winning. We dropped it and
+# did not look back.
+
+dork_engines = ["duckduckgo", "bing", "mojeek", "yandex"]
+
+# Per-source timeout budget for each dork source. Pagination is slow
+# by design: the engines want seconds between pages.
+dork_timeout_seconds = 120
+
+# Seconds between requests to each search engine. DuckDuckGo's
+# anomaly detector is pacing-sensitive on flagged IPs; a wide gap
+# costs little because the dork walk is only a handful of requests.
+ddg_pace_seconds = 10.0
+bing_pace_seconds = 15.0
+mojeek_pace_seconds = 10.0
+yandex_pace_seconds = 15.0
+
+# Page cap per dork per engine. Deep pagination invites blocks.
+dork_max_pages = 5
+
+# Hard per-engine request ceiling per run (GET and POST both count).
+# Extra dorks beyond what the ceiling allows are not issued.
+max_dork_requests = 30
 
 [dns]
 
@@ -97,6 +137,26 @@ max_tech_labels_per_page = 40
 # Concurrent crawl lane width (hosts crawled in parallel).
 crawl_lanes = 4
 
+# Maximum crawl concurrency against one destination IP. Hosts sharing
+# an IP (shared hosting, wildcard vhosts) are grouped and paced
+# together: this cap, not crawl_lanes, decides how many connections
+# one server sees. Ceiling 8.
+max_concurrent_per_ip = 2
+
+# Consecutive timeout-shaped crawl fetch failures on one IP that trip
+# the tarpit verdict. DNS-absence failures never count (dormancy owns
+# that); a success clears the count.
+tarpit_threshold = 3
+
+# Seconds a tarpit-verdict IP stays parked before one host re-probes.
+# Success clears the verdict; failure re-parks for the same duration.
+tarpit_cooldown_seconds = 300.0
+
+# One re-crawl pass over crawl-failed hosts after the first pass
+# completes, so a transient provider clamp recovers within the run.
+# Set false to keep crawl-failed hosts pulse-resurrection-only.
+crawl_retry_pass = true
+
 # Jitter fraction over the token-bucket wait (0.5 = up to half).
 crawl_jitter = 0.5
 
@@ -114,6 +174,16 @@ burst = 5
 pulse_requests_per_second = 5.0
 pulse_max_workers = 16
 
+# Liveness GETs for unknown-class hosts (dangling platform CNAMEs).
+# One attempt per host, https first with one http fallback on
+# transport-shaped failures. Set false to keep pulse URL-only.
+pulse_unknown_hosts = true
+
+# Per-queue ceiling over pulse host targets (unknown-class and
+# crawl-failed resurrection combined count separately). Bounds a
+# wildcard-bloated decision set; truncation is logged.
+pulse_host_cap = 500
+
 [fetch]
 
 timeout_seconds = 15.0
@@ -126,8 +196,6 @@ default_view_limit = 50
 default_log_tail = 50
 
 [gate]
-
-platform_light_tier = true
 
 # Operator-confirmed customer class; these hosts always get the full crawl.
 force_active = []
@@ -152,6 +220,20 @@ dynamic_cidrs = true
 # Labels only: the gate class and action never change.
 hosting_asn_orgs = []
 
+[catchall]
+
+# Randomized apex-probe count per zone for the content catch-all
+# baseline. Six probes vote on the baseline fingerprint; a majority
+# among non-wall survivors sets it.
+probes = 6
+
+# Concurrent zone baselining workers.
+max_workers = 4
+
+# Request pacing for probe and match fetches.
+max_requests_per_second = 10.0
+burst = 20
+
 [cve]
 
 nvd_pace_seconds = 6.5
@@ -161,6 +243,11 @@ nvd_pace_seconds = 6.5
 max_products_per_pass = 150
 result_cap = 50
 epss_batch_size = 100
+
+# How long a memoized per-product CVE result is trusted. Older memo
+# entries re-query so advisories published after the first lookup are
+# still found.
+memo_ttl_hours = 168
 
 [logs]
 

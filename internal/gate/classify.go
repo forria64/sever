@@ -21,6 +21,10 @@ const (
 	ClassCustomer Class = "customer"
 	ClassUnknown  Class = "unknown"
 	ClassPrivate  Class = "private"
+	// ClassCatchAll is assigned after the gate by the catchall stage:
+	// a customer-classified host whose responses match the zone's
+	// catch-all baseline fingerprint. The classifier never produces it.
+	ClassCatchAll Class = "catchall"
 )
 
 // Action names what the policy layer allows for one class.
@@ -28,7 +32,6 @@ type Action string
 
 const (
 	ActionFull    Action = "full"
-	ActionLight   Action = "light"
 	ActionRecord  Action = "record"
 	ActionNothing Action = "nothing"
 )
@@ -66,9 +69,11 @@ func NewClassifier(attribution []signatures.AttributionEntry) *Classifier {
 }
 
 // Classify applies the fixed signal order: wildcard pattern, private
-// range, CNAME suffix lookup, IP CIDR membership. The ASN signal is
-// logged alongside but never decides (secondary signal). Absence of a
-// platform signature on a direct A record means customer.
+// range, CNAME suffix lookup, IP CIDR membership. The Cymru ASN
+// contributes only the hosting label, appended by the run layer
+// (jobs.Runner) after classification - the classifier never logs and
+// never decides on it. Absence of a platform signature on a direct A
+// record means customer.
 func (c *Classifier) Classify(in Input) Decision {
 	decision := Decision{Hostname: in.Hostname, Class: ClassCustomer}
 
@@ -154,7 +159,14 @@ func (c *Classifier) matchIPCIDR(ips []netip.Addr) (netip.Prefix, *signatures.At
 	return netip.Prefix{}, nil
 }
 
+// isPrivateIP screens the never-probe shapes. IPv4-in-IPv6 unmaps
+// first: the same private address evaluated in both encodings must
+// screen identically, or a ::ffff: form falls through to platform
+// classification.
 func isPrivateIP(ip netip.Addr) bool {
+	if ip.Is4In6() {
+		ip = ip.Unmap()
+	}
 	return ip.IsPrivate() ||
 		ip.IsLoopback() ||
 		ip.IsLinkLocalUnicast() ||

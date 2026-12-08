@@ -159,16 +159,12 @@ viability = "viable"
 [[attribution]]
 name = "Surge.sh"
 cname_suffix = "surge.sh"
-fingerprints = ["project not found"]
 classification = "platform"
-viability = "viable"
 
 [[attribution]]
 name = "UptimeRobot"
 cname_suffix = "uptimerobot.com"
-fingerprints = ["page not found"]
 classification = "platform"
-viability = "fuzzy"
 
 [[attribution]]
 name = "Intercom"
@@ -337,7 +333,6 @@ viability = "viable"
 name = "helprace"
 cname_suffix = "helprace.com"
 classification = "platform"
-viability = "fuzzy"
 
 [[attribution]]
 name = "jetbrains"
@@ -350,7 +345,6 @@ viability = "viable"
 name = "launchrock"
 cname_suffix = "launchrock.com"
 classification = "platform"
-viability = "fuzzy"
 
 [[attribution]]
 name = "microsoft-azure"

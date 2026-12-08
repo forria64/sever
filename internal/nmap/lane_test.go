@@ -41,8 +41,9 @@ func TestEligibleIPsFilterAndPrioritize(t *testing.T) {
 	if len(ips) != 3 {
 		t.Fatalf("eligible set wrong: %v", ips)
 	}
-	// Highest subdomain count first; ties break on IP.
-	if ips[0] != "192.0.2.20" && ips[0] != "192.0.2.30" {
+	// Highest subdomain count first; ties break deterministically on
+	// the lower IP, so the disjunction must stay exact.
+	if ips[0] != "192.0.2.20" {
 		t.Fatalf("prioritization wrong: %v", ips)
 	}
 	if contains(ips, "104.16.1.1") || contains(ips, "10.0.0.1") {

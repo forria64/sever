@@ -51,13 +51,13 @@ type Confirmer struct {
 // candidate whose CNAME target typed NXDOMAIN skips the GET - the
 // hostname cannot resolve, so DNS absence is the recorded evidence,
 // never treated as confirmation.
-func (c *Confirmer) ConfirmOne(ctx context.Context, candidate Candidate) (Result, error) {
+func (c *Confirmer) ConfirmOne(ctx context.Context, candidate Candidate) Result {
 	entry := c.matchFingerprintTable(candidate.CNAMETarget)
 	if entry == nil {
 		return Result{
 			Hostname:    candidate.Hostname,
 			CNAMETarget: candidate.CNAMETarget,
-		}, nil
+		}
 	}
 	result := Result{
 		Hostname:    candidate.Hostname,
@@ -70,10 +70,10 @@ func (c *Confirmer) ConfirmOne(ctx context.Context, candidate Candidate) (Result
 		// no GET. Confirmed stays false - the operator judges whether
 		// the dangling service name is claimable.
 		result.Evidence = "cname target NXDOMAIN"
-		return result, nil
+		return result
 	}
 	if entry.Viability != signatures.ViabilityViable {
-		return result, nil
+		return result
 	}
 
 	confirmCtx, cancel := context.WithTimeout(ctx, confirmTimeout)
@@ -82,21 +82,24 @@ func (c *Confirmer) ConfirmOne(ctx context.Context, candidate Candidate) (Result
 	if err != nil {
 		// The GET failing is not evidence either way.
 		result.Evidence = fmt.Sprintf("fetch failed: %v", err)
-		return result, nil
+		return result
 	}
 	body := fetched.Body
 	if len(body) > confirmBodyBytes {
 		body = body[:confirmBodyBytes]
 	}
+	// Fingerprint literals lowercase once per body; the table's own
+	// strings lowercase once per entry set, not per candidate body.
+	bodyLower := strings.ToLower(string(body))
 	for _, fingerprint := range entry.Fingerprints {
-		if strings.Contains(strings.ToLower(string(body)), strings.ToLower(fingerprint)) {
+		if strings.Contains(bodyLower, strings.ToLower(fingerprint)) {
 			result.Confirmed = true
 			result.Evidence = fingerprint
-			return result, nil
+			return result
 		}
 	}
 	result.Evidence = "no fingerprint in body"
-	return result, nil
+	return result
 }
 
 // matchFingerprintTable finds the attribution entry whose CNAME suffix
@@ -125,10 +128,9 @@ func (c *Confirmer) Run(ctx context.Context, candidates []Candidate) ([]Result, 
 			return results, ctx.Err()
 		default:
 		}
-		// ConfirmOne never fails (failures are evidence strings), so
-		// the error is discarded here.
-		result, _ := c.ConfirmOne(ctx, candidate)
-		results = append(results, result)
+		// ConfirmOne never fails (failures are evidence strings) - the
+		// signature carries one value, not a pretend error.
+		results = append(results, c.ConfirmOne(ctx, candidate))
 	}
 	return results, nil
 }

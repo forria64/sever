@@ -15,12 +15,19 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/BurntSushi/toml"
 )
+
+// dnsUpstreamNamePattern accepts the host part of a resolver address:
+// letters, digits, dots, and hyphens, at least one letter present so a
+// bare string of punctuation fails.
+var dnsUpstreamNamePattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$`)
 
 //go:embed default_config.toml
 var defaultConfigTOML string
@@ -50,6 +57,21 @@ type ScoutConfig struct {
 	ArchiveURLCap          int     `toml:"archive_url_cap"`
 	TakeoverMaxSubdomains  int     `toml:"takeover_max_subdomains"`
 	TakeoverMaxCandidates  int     `toml:"takeover_max_candidates"`
+	// Dorks holds the site: dork templates the search-engine sources
+	// run. The {domain} token is replaced with the target. An empty
+	// list disables every dork source.
+	Dorks []string `toml:"dorks"`
+	// DorkEngines names the dork engines that run; the registered set
+	// is duckduckgo, bing, mojeek, and yandex. An empty list runs all
+	// registered engines.
+	DorkEngines        []string `toml:"dork_engines"`
+	DorkTimeoutSeconds int      `toml:"dork_timeout_seconds"`
+	DDGPaceSeconds     float64  `toml:"ddg_pace_seconds"`
+	BingPaceSeconds    float64  `toml:"bing_pace_seconds"`
+	MojeekPaceSeconds  float64  `toml:"mojeek_pace_seconds"`
+	YandexPaceSeconds  float64  `toml:"yandex_pace_seconds"`
+	DorkMaxPages       int      `toml:"dork_max_pages"`
+	MaxDorkRequests    int      `toml:"max_dork_requests"`
 }
 
 // DNSConfig selects the resolver upstream.
@@ -91,6 +113,10 @@ type SurfaceConfig struct {
 	MaxMapFetchesPerRun       int     `toml:"max_map_fetches_per_run"`
 	MaxTechLabelsPerPage      int     `toml:"max_tech_labels_per_page"`
 	CrawlLanes                int     `toml:"crawl_lanes"`
+	MaxConcurrentPerIP        int     `toml:"max_concurrent_per_ip"`
+	TarpitThreshold           int     `toml:"tarpit_threshold"`
+	TarpitCooldownSeconds     float64 `toml:"tarpit_cooldown_seconds"`
+	CrawlRetryPass            bool    `toml:"crawl_retry_pass"`
 	CrawlJitter               float64 `toml:"crawl_jitter"`
 	PulseJitter               float64 `toml:"pulse_jitter"`
 	PulseURLsCap              int     `toml:"pulse_urls_cap"`
@@ -98,6 +124,8 @@ type SurfaceConfig struct {
 	Burst                     int     `toml:"burst"`
 	PulseRequestsPerSecond    float64 `toml:"pulse_requests_per_second"`
 	PulseMaxWorkers           int     `toml:"pulse_max_workers"`
+	PulseUnknownHosts         bool    `toml:"pulse_unknown_hosts"`
+	PulseHostCap              int     `toml:"pulse_host_cap"`
 }
 
 // FetchConfig bounds single HTTP requests.
@@ -112,7 +140,6 @@ type FetchConfig struct {
 
 // GateConfig holds the policy layer and attribution retry behavior.
 type GateConfig struct {
-	PlatformLightTier              bool     `toml:"platform_light_tier"`
 	ForceActive                    []string `toml:"force_active"`
 	ForceInactive                  []string `toml:"force_inactive"`
 	AttributionRetryCount          int      `toml:"attribution_retry_count"`
@@ -134,6 +161,10 @@ type CVEConfig struct {
 	MaxProductsPerPass int     `toml:"max_products_per_pass"`
 	ResultCap          int     `toml:"result_cap"`
 	EPSSBatchSize      int     `toml:"epss_batch_size"`
+	// MemoTTLHours bounds how long a memoized CVE pass result is
+	// trusted; older entries re-query so advisories published after
+	// the first lookup are not missed forever.
+	MemoTTLHours int `toml:"memo_ttl_hours"`
 }
 
 // LogsConfig bounds run retention.
@@ -157,10 +188,22 @@ type NmapConfig struct {
 	ScanType       ScanType `toml:"scan_type"`
 }
 
+// CatchallConfig paces and bounds the content catch-all baseline
+// stage.
+type CatchallConfig struct {
+	Probes               int     `toml:"probes"`
+	MaxWorkers           int     `toml:"max_workers"`
+	MaxRequestsPerSecond float64 `toml:"max_requests_per_second"`
+	Burst                int     `toml:"burst"`
+}
+
 // Rate ceilings (hardcoded law).
 const (
 	maxRateCeiling  = 50.0
 	maxBurstCeiling = 20
+	// maxConcurrentPerIPCeiling bounds the per-IP crawl concurrency:
+	// higher values defeat the shared-hosting pacing this key exists for.
+	maxConcurrentPerIPCeiling = 8
 )
 
 // Config is the full configuration. Treat it as read-only after Load
@@ -174,6 +217,7 @@ type Config struct {
 	Surface    SurfaceConfig    `toml:"surface"`
 	Fetch      FetchConfig      `toml:"fetch"`
 	Gate       GateConfig       `toml:"gate"`
+	Catchall   CatchallConfig   `toml:"catchall"`
 	CVE        CVEConfig        `toml:"cve"`
 	Logs       LogsConfig       `toml:"logs"`
 	Storage    StorageConfig    `toml:"storage"`
@@ -304,6 +348,32 @@ func (c *Config) Validate() error {
 	nonNegativeInt("scout", "archive_url_cap", c.Scout.ArchiveURLCap)
 	positiveInt("scout", "takeover_max_subdomains", c.Scout.TakeoverMaxSubdomains)
 	positiveInt("scout", "takeover_max_candidates", c.Scout.TakeoverMaxCandidates)
+	positiveInt("scout", "dork_timeout_seconds", c.Scout.DorkTimeoutSeconds)
+	positiveFloat("scout", "ddg_pace_seconds", c.Scout.DDGPaceSeconds)
+	positiveFloat("scout", "bing_pace_seconds", c.Scout.BingPaceSeconds)
+	positiveFloat("scout", "mojeek_pace_seconds", c.Scout.MojeekPaceSeconds)
+	positiveFloat("scout", "yandex_pace_seconds", c.Scout.YandexPaceSeconds)
+	positiveInt("scout", "dork_max_pages", c.Scout.DorkMaxPages)
+	positiveInt("scout", "max_dork_requests", c.Scout.MaxDorkRequests)
+	for i, dork := range c.Scout.Dorks {
+		// The literal mirrors scout's dorkDomainToken; config imports
+		// nothing internal, so the token cannot be shared.
+		if !strings.Contains(dork, "{domain}") {
+			errs = append(errs, fmt.Errorf(
+				"scout.dorks[%d] must contain the {domain} token, got %q", i, dork))
+		}
+	}
+	for i, engine := range c.Scout.DorkEngines {
+		// The set mirrors scout's registered engines; config imports
+		// nothing internal, so the names cannot be shared.
+		switch engine {
+		case "duckduckgo", "bing", "mojeek", "yandex":
+		default:
+			errs = append(errs, fmt.Errorf(
+				"scout.dork_engines[%d] is not a registered dork engine (duckduckgo, bing, mojeek, yandex), got %q",
+				i, engine))
+		}
+	}
 
 	positiveFloat("internetdb", "requests_per_second", c.InternetDB.RequestsPerSecond)
 	nonNegativeFloat("internetdb", "backoff_seconds", c.InternetDB.BackoffSeconds)
@@ -330,6 +400,13 @@ func (c *Config) Validate() error {
 	nonNegativeInt("surface", "max_map_fetches_per_run", c.Surface.MaxMapFetchesPerRun)
 	positiveInt("surface", "max_tech_labels_per_page", c.Surface.MaxTechLabelsPerPage)
 	positiveInt("surface", "crawl_lanes", c.Surface.CrawlLanes)
+	positiveInt("surface", "max_concurrent_per_ip", c.Surface.MaxConcurrentPerIP)
+	if c.Surface.MaxConcurrentPerIP > maxConcurrentPerIPCeiling {
+		errs = append(errs, fmt.Errorf(
+			"surface.max_concurrent_per_ip exceeds the ceiling of %d", maxConcurrentPerIPCeiling))
+	}
+	positiveInt("surface", "tarpit_threshold", c.Surface.TarpitThreshold)
+	nonNegativeFloat("surface", "tarpit_cooldown_seconds", c.Surface.TarpitCooldownSeconds)
 	nonNegativeFloat("surface", "crawl_jitter", c.Surface.CrawlJitter)
 	nonNegativeFloat("surface", "pulse_jitter", c.Surface.PulseJitter)
 	nonNegativeInt("surface", "pulse_urls_cap", c.Surface.PulseURLsCap)
@@ -345,6 +422,7 @@ func (c *Config) Validate() error {
 	}
 	positiveFloat("surface", "pulse_requests_per_second", c.Surface.PulseRequestsPerSecond)
 	positiveInt("surface", "pulse_max_workers", c.Surface.PulseMaxWorkers)
+	positiveInt("surface", "pulse_host_cap", c.Surface.PulseHostCap)
 
 	positiveFloat("fetch", "timeout_seconds", c.Fetch.TimeoutSeconds)
 	positiveInt("fetch", "max_redirect_hops", c.Fetch.MaxRedirectHops)
@@ -376,10 +454,24 @@ func (c *Config) Validate() error {
 		}
 	}
 
+	positiveInt("catchall", "probes", c.Catchall.Probes)
+	positiveInt("catchall", "max_workers", c.Catchall.MaxWorkers)
+	positiveFloat("catchall", "max_requests_per_second", c.Catchall.MaxRequestsPerSecond)
+	if c.Catchall.MaxRequestsPerSecond > maxRateCeiling {
+		errs = append(errs, fmt.Errorf(
+			"catchall.max_requests_per_second exceeds the ceiling of %v", maxRateCeiling))
+	}
+	positiveInt("catchall", "burst", c.Catchall.Burst)
+	if c.Catchall.Burst > maxBurstCeiling {
+		errs = append(errs, fmt.Errorf(
+			"catchall.burst exceeds the ceiling of %d", maxBurstCeiling))
+	}
+
 	positiveFloat("cve", "nvd_pace_seconds", c.CVE.NVDPaceSeconds)
 	positiveInt("cve", "max_products_per_pass", c.CVE.MaxProductsPerPass)
 	positiveInt("cve", "result_cap", c.CVE.ResultCap)
 	positiveInt("cve", "epss_batch_size", c.CVE.EPSSBatchSize)
+	positiveInt("cve", "memo_ttl_hours", c.CVE.MemoTTLHours)
 
 	positiveInt("logs", "keep_runs", c.Logs.KeepRuns)
 	positiveInt("logs", "max_events_per_run", c.Logs.MaxEventsPerRun)
@@ -399,10 +491,36 @@ func (c *Config) Validate() error {
 		}
 	}
 
+	// dns.upstream: empty means the system resolver; anything set must
+	// be a host or host:port, so a malformed value fails startup
+	// instead of failing every lookup mid-run.
+	if u := c.DNS.Upstream; u != "" && !dnsUpstreamShaped(u) {
+		errs = append(errs, fmt.Errorf("dns.upstream %q is not a host or host:port", u))
+	}
+
 	if len(errs) > 0 {
 		return errors.Join(errs...)
 	}
 	return nil
+}
+
+// dnsUpstreamShaped reports whether the value reads as a resolver
+// address: a hostname or IP, optionally with a port. SplitHostPort
+// splits "https://dns.example.com" into a bare "https", so the check
+// looks for a scheme marker first and the name pattern rejects the
+// punctuation-only remainder.
+func dnsUpstreamShaped(value string) bool {
+	if strings.Contains(value, "://") {
+		return false
+	}
+	host := value
+	if hostPort, _, err := net.SplitHostPort(value); err == nil {
+		host = hostPort
+	}
+	if strings.ContainsAny(host, "/:?#") {
+		return false
+	}
+	return net.ParseIP(host) != nil || dnsUpstreamNamePattern.MatchString(strings.ToLower(host))
 }
 
 func validateHostnames(section string, hostnames []string) error {

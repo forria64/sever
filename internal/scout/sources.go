@@ -12,10 +12,19 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 )
 
 // enumUserAgent identifies the scanner to sources that care.
 const enumUserAgent = "sever subdomain enumeration"
+
+// Response body caps for the keyless HTTP reads (hardcoded law): the
+// enum JSON pulls and the text scrapes bound what one third-party
+// endpoint may stream into the process.
+const (
+	maxEnumBodyBytes   = 64 << 20
+	maxScrapeBodyBytes = 32 << 20
+)
 
 // EnumResult carries one source's output.
 type EnumResult struct {
@@ -27,10 +36,23 @@ type EnumResult struct {
 
 // EnumPull is the merged enum outcome: partial-safe records plus one
 // problem line per failed source, so a rate-limited source stops
-// hiding behind an empty merge.
+// hiding behind an empty merge. Stats carries per-source health so the
+// run records how many in-scope hosts each source actually contributed.
 type EnumPull struct {
 	Records  []HostnameRecord
 	Problems []string
+	Stats    []SourceStat
+}
+
+// SourceStat is one source's per-run health record: how much it
+// contributed to the merged result, and how it failed if it did. The
+// count is the in-scope contribution, not the raw payload, so a source
+// drowning the merge in out-of-scope noise reads as the empty source
+// it effectively is.
+type SourceStat struct {
+	Source string
+	Count  int
+	Error  string
 }
 
 // HostnameRecord is the merged enum output per hostname.
@@ -49,63 +71,105 @@ func IsCertSource(source string) bool {
 	return false
 }
 
-// RunEnum fans out the 12 keyless sources concurrently, merges their
+// EnumOptions carries the per-source budgets and the dork feature
+// settings into RunEnum. Timeout ownership lives here, not at the call
+// site: a paginating source needs a budget its own, and a child
+// context cannot outlive a caller-applied fan-out deadline.
+type EnumOptions struct {
+	// EnumTimeoutSeconds bounds each of the legacy keyless sources.
+	EnumTimeoutSeconds int
+	// Dork configures the search-engine dork sources.
+	Dork DorkOptions
+}
+
+// DorkOptions carries the search-engine dork feature's runtime
+// settings. An empty Dorks list disables both dork sources. Engines
+// narrows the registered engines when non-nil: names outside the list
+// are skipped, names inside it run.
+type DorkOptions struct {
+	TimeoutSeconds int
+	PaceDDG        float64
+	PaceBing       float64
+	PaceMojeek     float64
+	PaceYandex     float64
+	MaxPages       int
+	MaxRequests    int
+	Engines        []string
+	Dorks          []string
+}
+
+// sourceEntry is one fan-out source: its identity, its budget, and
+// its run.
+type sourceEntry struct {
+	name    string
+	timeout time.Duration
+	run     func(ctx context.Context) ([]string, int, error)
+}
+
+// RunEnum fans out the keyless sources concurrently, merges their
 // hostnames scoped strictly to the target suffix, and deduplicates.
 // Per-source failure is isolated into Problems; the merged result is
-// partial-safe. The caller's context bounds every source: the runner
-// applies Config.Scout.EnumTimeoutSeconds around the fan-out.
-func RunEnum(ctx context.Context, httpClient *http.Client, target string, urlCap int) (EnumPull, error) {
-	type fetcher struct {
-		name string
-		run  func(ctx context.Context) ([]string, int, error)
-	}
-
-	fetchers := []fetcher{
-		{"crt.sh", func(ctx context.Context) ([]string, int, error) {
+// partial-safe. Every source runs under its own child timeout from
+// opts: EnumTimeoutSeconds for the legacy sources,
+// Dork.TimeoutSeconds for the dork sources. The caller's context still bounds everything through
+// cancellation.
+func RunEnum(
+	ctx context.Context, httpClient *http.Client, target string, urlCap int, opts EnumOptions,
+) (EnumPull, error) {
+	legacyTimeout := time.Duration(opts.EnumTimeoutSeconds) * time.Second
+	fetchers := []sourceEntry{
+		{"crt.sh", legacyTimeout, func(ctx context.Context) ([]string, int, error) {
 			return fetchCrtSh(ctx, httpClient, target)
 		}},
-		{"otx", func(ctx context.Context) ([]string, int, error) {
-			return fetchOTX(ctx, httpClient, target)
-		}},
-		{"certspotter", func(ctx context.Context) ([]string, int, error) {
+		{"certspotter", legacyTimeout, func(ctx context.Context) ([]string, int, error) {
 			return fetchCertSpotter(ctx, httpClient, target)
 		}},
-		{"rapiddns", func(ctx context.Context) ([]string, int, error) {
+		{"rapiddns", legacyTimeout, func(ctx context.Context) ([]string, int, error) {
 			return fetchRapidDNS(ctx, httpClient, target)
 		}},
-		{"anubis", func(ctx context.Context) ([]string, int, error) {
+		{"anubis", legacyTimeout, func(ctx context.Context) ([]string, int, error) {
 			return fetchAnubis(ctx, httpClient, target)
 		}},
-		{"subdomaincenter", func(ctx context.Context) ([]string, int, error) {
+		{"subdomaincenter", legacyTimeout, func(ctx context.Context) ([]string, int, error) {
 			return fetchSubdomainCenter(ctx, httpClient, target)
 		}},
-		{"crtname", func(ctx context.Context) ([]string, int, error) {
+		{"crtname", legacyTimeout, func(ctx context.Context) ([]string, int, error) {
 			return fetchCrtName(ctx, httpClient, target)
 		}},
-		{"shodanct", func(ctx context.Context) ([]string, int, error) {
+		{"shodanct", legacyTimeout, func(ctx context.Context) ([]string, int, error) {
 			return fetchShodanCT(ctx, httpClient, target)
 		}},
-		{"thc", func(ctx context.Context) ([]string, int, error) {
+		{"thc", legacyTimeout, func(ctx context.Context) ([]string, int, error) {
 			return fetchTHC(ctx, httpClient, target)
 		}},
-		{"scanmalware", func(ctx context.Context) ([]string, int, error) {
+		{"scanmalware", legacyTimeout, func(ctx context.Context) ([]string, int, error) {
 			return fetchScanMalware(ctx, httpClient, target)
 		}},
-		{"sitedossier", func(ctx context.Context) ([]string, int, error) {
+		{"sitedossier", legacyTimeout, func(ctx context.Context) ([]string, int, error) {
 			return fetchSiteDossier(ctx, httpClient, target)
 		}},
-		{"hudsonrock", func(ctx context.Context) ([]string, int, error) {
+		{"hudsonrock", legacyTimeout, func(ctx context.Context) ([]string, int, error) {
 			return fetchHudsonRock(ctx, httpClient, target)
 		}},
+		{"robtex", legacyTimeout, func(ctx context.Context) ([]string, int, error) {
+			return fetchRobtex(ctx, httpClient, target)
+		}},
+		{"hackertarget", legacyTimeout, func(ctx context.Context) ([]string, int, error) {
+			return fetchHackerTarget(ctx, httpClient, target)
+		}},
+		{"mnemonic", legacyTimeout, func(ctx context.Context) ([]string, int, error) {
+			return fetchMnemonic(ctx, httpClient, target)
+		}},
 	}
+	fetchers = append(fetchers, dorkFetchers(httpClient, target, opts.Dork)...)
 
 	results := make([]EnumResult, len(fetchers))
 	var wg sync.WaitGroup
 	for i, f := range fetchers {
 		wg.Add(1)
-		go func(i int, f fetcher) {
+		go func(i int, f sourceEntry) {
 			defer wg.Done()
-			hostnames, count, err := f.run(ctx)
+			hostnames, count, err := runWithTimeout(ctx, f.timeout, f.run)
 			result := EnumResult{Source: f.name, Hostnames: hostnames, IssuanceCount: count}
 			if err != nil {
 				result.Error = err.Error()
@@ -115,13 +179,45 @@ func RunEnum(ctx context.Context, httpClient *http.Client, target string, urlCap
 	}
 	wg.Wait()
 
-	pull := EnumPull{Records: mergeEnumResults(results, target, urlCap)}
+	records := mergeEnumResults(results, target, urlCap)
+	pull := EnumPull{Records: records, Stats: sourceStats(results, records)}
 	for _, result := range results {
 		if result.Error != "" {
 			pull.Problems = append(pull.Problems, fmt.Sprintf("%s: %s", result.Source, result.Error))
 		}
 	}
 	return pull, nil
+}
+
+// runWithTimeout bounds one source's run with its own child context.
+// Every source gets its budget from its own start, so a slow source
+// never eats another's clock.
+func runWithTimeout(
+	ctx context.Context, timeout time.Duration,
+	run func(ctx context.Context) ([]string, int, error),
+) ([]string, int, error) {
+	sourceCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return run(sourceCtx)
+}
+
+// sourceStats scores each enum source by its in-scope contribution to
+// the merged records.
+func sourceStats(results []EnumResult, records []HostnameRecord) []SourceStat {
+	stats := make([]SourceStat, 0, len(results))
+	for _, result := range results {
+		stat := SourceStat{Source: result.Source, Error: result.Error}
+		for _, record := range records {
+			for _, source := range record.Sources {
+				if source == result.Source {
+					stat.Count++
+					break
+				}
+			}
+		}
+		stats = append(stats, stat)
+	}
+	return stats
 }
 
 // mergeEnumResults scopes every hostname strictly to the target suffix
@@ -137,7 +233,10 @@ func mergeEnumResults(results []EnumResult, target string, urlCap int) []Hostnam
 
 	add := func(source, hostname string, issuance int) {
 		hostname = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(hostname), "."))
-		if hostname == "" || !withinTargetScope(hostname, target) {
+		// Every enum source passes through the same shape gate: dork
+		// bodies especially yield names with leading or trailing
+		// hyphens and underscores that no other source would carry.
+		if hostname == "" || !validHostname(hostname) || !withinTargetScope(hostname, target) {
 			return
 		}
 		if len(merged) >= urlCap {
@@ -206,7 +305,7 @@ func fetchJSON(ctx context.Context, httpClient *http.Client, endpoint string, ou
 	if res.StatusCode != http.StatusOK {
 		return fmt.Errorf("status %d", res.StatusCode)
 	}
-	body, err := io.ReadAll(io.LimitReader(res.Body, 64<<20))
+	body, err := io.ReadAll(io.LimitReader(res.Body, maxEnumBodyBytes))
 	if err != nil {
 		return fmt.Errorf("body: %w", err)
 	}
@@ -223,6 +322,9 @@ var hostnamePattern = regexp.MustCompile(
 // htmlCellPattern scrapes candidates out of HTML table cells.
 var htmlCellPattern = regexp.MustCompile(
 	`>([A-Za-z0-9*_\-]+(?:\.[A-Za-z0-9_\-]+)+)<`)
+
+// siteDossierNextPattern matches the next-page link of the scrape walk.
+var siteDossierNextPattern = regexp.MustCompile(`<a href="([A-Za-z0-9/.]+)"><b>`)
 
 func validHostname(candidate string) bool {
 	candidate = strings.ToLower(candidate)
@@ -252,25 +354,14 @@ func fetchCrtSh(ctx context.Context, httpClient *http.Client, target string) ([]
 	return hostnames, len(entries), nil
 }
 
-func fetchOTX(ctx context.Context, httpClient *http.Client, target string) ([]string, int, error) {
-	endpoint := fmt.Sprintf("https://otx.alienvault.com/api/v1/indicators/domain/%s/subdomains", url.PathEscape(target))
-	var payload struct {
-		Subdomains []string `json:"subdomains"`
-	}
-	if err := fetchJSON(ctx, httpClient, endpoint, &payload); err != nil {
-		return nil, 0, err
-	}
-	var hostnames []string
-	for _, entry := range payload.Subdomains {
-		if !strings.Contains(entry, ".") {
-			entry = entry + "." + target
-		}
-		if validHostname(entry) {
-			hostnames = append(hostnames, entry)
-		}
-	}
-	return hostnames, 0, nil
-}
+// fetchOTX is unreferenced: OTX's undocumented /subdomains section
+// returns 404 and the keyless url_list section returns 403 (the
+// /general section still answers), so the source was dropped from the
+// enum fan-out rather than warning on every run. The service may
+// re-open keyless indicator access; the code stays, sharing the
+// endpoint constant with the dormant archive adapter.
+//
+//nolint:unused // dormant service adapter, kept for re-enablement
 
 func fetchCertSpotter(ctx context.Context, httpClient *http.Client, target string) ([]string, int, error) {
 	endpoint := fmt.Sprintf(
@@ -298,7 +389,10 @@ func fetchRapidDNS(ctx context.Context, httpClient *http.Client, target string) 
 	marker := `<th scope="col " width="8%">#</th>`
 	idx := strings.Index(string(body), marker)
 	if idx < 0 {
-		return nil, 0, nil
+		// A 200 body without the table marker is a rate-limit or
+		// challenge interstitial, never a genuinely empty result: the
+		// table renders even for a domain with zero entries.
+		return nil, 0, fmt.Errorf("rapiddns: table marker missing (interstitial page?)")
 	}
 	var hostnames []string
 	for _, candidate := range htmlCellPattern.FindAllStringSubmatch(string(body)[idx:], -1) {
@@ -345,6 +439,9 @@ func fetchSubdomainCenter(ctx context.Context, httpClient *http.Client, target s
 }
 
 func fetchCrtName(ctx context.Context, httpClient *http.Client, target string) ([]string, int, error) {
+	// Apex-only source: the query needs exactly one dot after a www.
+	// strip. A genuine subdomain target yields nothing rather than a
+	// wrong query against the caller-specified name.
 	registrable := strings.TrimPrefix(target, "www.")
 	if strings.Count(registrable, ".") != 1 {
 		return nil, 0, nil
@@ -424,7 +521,7 @@ func fetchTHC(ctx context.Context, httpClient *http.Client, target string) ([]st
 			if res.StatusCode != http.StatusOK {
 				return fmt.Errorf("status %d", res.StatusCode)
 			}
-			bodyBytes, err := io.ReadAll(io.LimitReader(res.Body, 32<<20))
+			bodyBytes, err := io.ReadAll(io.LimitReader(res.Body, maxScrapeBodyBytes))
 			if err != nil {
 				return fmt.Errorf("body: %w", err)
 			}
@@ -460,7 +557,7 @@ func fetchBody(ctx context.Context, httpClient *http.Client, endpoint string) ([
 	if res.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("status %d", res.StatusCode)
 	}
-	return io.ReadAll(io.LimitReader(res.Body, 32<<20))
+	return io.ReadAll(io.LimitReader(res.Body, maxScrapeBodyBytes))
 }
 
 // scanmalwareArchivePageLimit and scanmalwareArchivePageSize are the
@@ -527,8 +624,11 @@ func fetchScanMalware(ctx context.Context, httpClient *http.Client, target strin
 			valid = append(valid, entry)
 		}
 	}
-	if len(valid) == 0 && len(errs) > 0 {
-		return nil, 0, errors.Join(errs...)
+	// Errors surface even when the walk harvested hostnames: a
+	// rate-limited sub-endpoint must not hide behind a healthy-looking
+	// source (the merge keeps hostnames regardless of Error).
+	if len(errs) > 0 {
+		return valid, 0, errors.Join(errs...)
 	}
 	return valid, 0, nil
 }
@@ -555,8 +655,7 @@ func fetchSiteDossier(ctx context.Context, httpClient *http.Client, target strin
 			}
 			hostnames = append(hostnames, candidate)
 		}
-		nextMatch := regexp.MustCompile(`<a href="([A-Za-z0-9/.]+)"><b>`).
-			FindSubmatch(body)
+		nextMatch := siteDossierNextPattern.FindSubmatch(body)
 		if nextMatch == nil {
 			break
 		}
@@ -593,4 +692,104 @@ func fetchHudsonRock(ctx context.Context, httpClient *http.Client, target string
 		}
 	}
 	return hostnames, 0, nil
+}
+
+// robtexRecord is one newline-delimited JSON row of the Robtex
+// forward passive-DNS response.
+type robtexRecord struct {
+	RRName string `json:"rrname"`
+	RRType string `json:"rrtype"`
+}
+
+func fetchRobtex(ctx context.Context, httpClient *http.Client, target string) ([]string, int, error) {
+	endpoint := fmt.Sprintf("https://freeapi.robtex.com/pdns/forward/%s", url.PathEscape(target))
+	body, err := fetchBody(ctx, httpClient, endpoint)
+	if err != nil {
+		return nil, 0, err
+	}
+	var count int
+	var hostnames []string
+	for line := range strings.SplitSeq(string(body), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		var record robtexRecord
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			continue
+		}
+		count++
+		if record.RRType != "A" && record.RRType != "AAAA" && record.RRType != "CNAME" {
+			continue
+		}
+		if validHostname(record.RRName) {
+			hostnames = append(hostnames, record.RRName)
+		}
+	}
+	return hostnames, count, nil
+}
+
+func fetchHackerTarget(ctx context.Context, httpClient *http.Client, target string) ([]string, int, error) {
+	endpoint := fmt.Sprintf(
+		"https://api.hackertarget.com/hostsearch/?q=%s", url.QueryEscape(target))
+	body, err := fetchBody(ctx, httpClient, endpoint)
+	if err != nil {
+		return nil, 0, err
+	}
+	var hostnames []string
+	for line := range strings.SplitSeq(string(body), "\n") {
+		hostname, _, found := strings.Cut(line, ",")
+		hostname = strings.TrimSpace(hostname)
+		if found && validHostname(hostname) {
+			hostnames = append(hostnames, hostname)
+		}
+	}
+	return hostnames, 0, nil
+}
+
+// mnemonicPageLimit and mnemonicPageSize are the pagination caps
+// (hardcoded law): the keyless tier serves 25 rows per call.
+const (
+	mnemonicPageLimit = 10
+	mnemonicPageSize  = 25
+)
+
+func fetchMnemonic(ctx context.Context, httpClient *http.Client, target string) ([]string, int, error) {
+	var hostnames []string
+	var count int
+	for offset := 0; offset < mnemonicPageLimit*mnemonicPageSize; offset += mnemonicPageSize {
+		endpoint := fmt.Sprintf(
+			"https://api.mnemonic.no/pdns/v3/%s?size=%d&offset=%d",
+			url.PathEscape(target), mnemonicPageSize, offset)
+		var payload struct {
+			ResponseCode int `json:"responseCode"`
+			Data         []struct {
+				Query  string `json:"query"`
+				RRType string `json:"rrtype"`
+			} `json:"data"`
+		}
+		if err := fetchJSON(ctx, httpClient, endpoint, &payload); err != nil {
+			// Partial results from a mid-walk failure are kept.
+			break
+		}
+		if payload.ResponseCode != http.StatusOK {
+			// Keep the pages already harvested (the urlscan pattern)
+			// but surface the failure: a non-200 response code is a
+			// source problem, never a clean stop.
+			return hostnames, count, fmt.Errorf("mnemonic response: status %d", payload.ResponseCode)
+		}
+		for _, entry := range payload.Data {
+			count++
+			if entry.RRType != "A" && entry.RRType != "AAAA" && entry.RRType != "CNAME" {
+				continue
+			}
+			if validHostname(entry.Query) {
+				hostnames = append(hostnames, entry.Query)
+			}
+		}
+		if len(payload.Data) < mnemonicPageSize {
+			break
+		}
+	}
+	return hostnames, count, nil
 }

@@ -5,7 +5,7 @@
 * └╩═══╩┘ └╩═══╩┘ └─╚═╝─┘ └╩═══╩┘ └╩  ╚═┘ *
 * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ *
 *  Probe once, and let the sweep unfold,  *
-*  Five classes split all kin from mold;  *
+*  Six classes split each kin from mold;  *
 *  The bundle leaks are graded gold,      *
 *  Go ride the trail the data told.       *
 *******************************************
@@ -37,7 +37,7 @@ headache, and the actual finding was in line 38,113.
 
 *SEVER* exists because that workflow is *insane*.
 
-It is a recon MCP server: five tools over stdio, one call starts a
+It is a recon MCP server: six tools over stdio, one call starts a
 multi-stage background run per target, and the machine does the
 bleeding and sweating while the agent sleeps. Then it hands it a database of
 organized evidence.
@@ -58,9 +58,9 @@ This is a scout with binoculars, not a burglar with a crowbar,
 and the day it becomes the latter is the day you should
 build your own automation instead.
 
-## The five tools
+## The six tools
 
-Everything you will ever need. Nothing else exists. Five is a
+Everything you will ever need. Nothing else exists. Six is a
 feature; the tools your agent can't remember are the tools it will not use.
 
 - `probe(domain)`: starts a background run for the target and returns
@@ -70,16 +70,20 @@ feature; the tools your agent can't remember are the tools it will not use.
   never a second run.
 
 - `list_targets()`: every stored target with its latest run state
-  (`running` with live stage progress, `interrupted`, `completed`).
-  Zeroes on a counter pair mean not-reported-yet, not not-applicable:
-  a stage enters with 0/0 on every pair and fills them in as it works,
-  and a crawl page total stays 0 because it is unknowable in advance.
+  (`running`, `interrupted`, `completed`) and freshness. The glance
+  that says which targets exist and which need polling.
+
+- `target_status(domain)`: one target's latest run status: state,
+  stage, and the stage's `done/total` counter. One domain per call;
+  the polling surface for progress, at a fraction of the context cost
+  of listing everything.
 
 - `view_target(domain, section, query, limit)`: SQL-backed slices over
   the target database: `summary` (default), `subdomains`, `urls`,
   `dns`, `ips`, `pages`, `docs`, `bundles`, `endpoints`, `secrets`,
   `maps`, `routes`, `deps`, `forms`, `fields`, `versions`, `pulse`,
-  `takeover`, `ports`, `mail`, `mail_records`, `cves`. Start with the
+  `takeover`, `ports`, `mail`, `mail_records`, `cves`,
+  `source_health`, `catch_all`, `crawl_health`. Start with the
   summary; drill when it earns it.
 
 - `logs(domain, run, stage, level, tail)`: run log events with
@@ -138,8 +142,8 @@ Tell your agent something to this extent:
 `Ello there, love. Could you please use sever mcp to scout example.com for me?
 ```
 
-Let your agent poll `list_targets()` to watch the counters
-move whenever, `logs("example.com")` when you want the gory details, and
+Let your agent poll `target_status("example.com")` to watch the
+counter move, `logs("example.com")` when you want the gory details, and
 `view_target("example.com")` for the summary when it's done.
 
 First run rewrites the base config and signature tables under
@@ -193,10 +197,6 @@ same way: somebody measured the cost of not having it.
 
 ## Development
 
-The five tools plus one embedded resource: `doc://sever/usage` carries
-the full usage doctrine (tools, pipeline stages, gate classes, sections)
-and is readable by any MCP client that supports resources.
-
 ```
 make check-full        # the quality gate
 ```
@@ -217,15 +217,16 @@ sever/
 │       ├── main.go      The ignition switch: paths, seeding, recovery, stdio.
 │       └── wiring.go    The composition root. Wired once, wired right.
 └── internal/
-    ├── server/          Five tools. FIVE. Handlers plus the lifecycle test and the embedded doc resource.
+    ├── server/          Six tools. SIX. Handlers plus the lifecycle test and the embedded doc resource.
     ├── jobs/            Lifecycle: one run per target, cancel/resume/recovery.
-    ├── scout/           Stage 1: subdomains, archives, DNS, mail, RDAP. Ears.
+    ├── scout/           Stage 1: subdomains, archives, DNS, mail, RDAP, search dorks. Ears.
     ├── ip/              Stage 2: PTR, ASN, fronting, InternetDB, RIPEstat.
-    ├── gate/            Stage 3: the classifier. Five classes, zero guessing.
-    ├── surface/         Stage 4: mine bundles, secrets, forms; pulse archives.
-    ├── takeover/        Stage 5: one GET per candidate; dangling CNAMEs skip.
+    ├── gate/            Stage 3: the classifier. Six classes, zero guessing.
+    ├── catchall/        Stage 4: per-zone catch-all baselines; hall of mirrors filtered.
+    ├── surface/         Stage 5: mine bundles, secrets, forms; pulse archives.
+    ├── takeover/        Stage 6: one GET per candidate; dangling CNAMEs skip.
     ├── nmap/            Optional lane C: 18 pinned ports, three NSE scripts.
-    ├── cve/             Stage 6: NVD, OSV, KEV-first. Where the bodies are.
+    ├── cve/             Stage 7: NVD, OSV, KEV-first. Where the bodies are.
     ├── fetch/           The one door for outbound HTTP. No side doors. Ever.
     ├── cidrs/           Proxy-edge CIDR feeds, cached, fail-soft to last-good.
     ├── signatures/      The data layer: patterns, secrets, attribution.
@@ -248,73 +249,11 @@ Design also draws on the ProjectDiscovery toolset
 since no verbatim upstream material is knowingly included from it.
 See LICENSE and NOTICE for the attribution details.
 
-## Roadmap to 2.0.0
+## Roadmap to 3.0.0
 
-Eight features. We are pushing on into new territory, 
-and I have a handful of things in the ol` trunk that should sell.
+Got a few tricks left up my sleeve. :b
 
-1. **Delta recon.** This is the big one, the one that separates the
-   professionals from the gibbering amateurs who think recon is
-   something you do once and then brag about. Right now every run is a
-   fresh full pass with no memory, a nightly trashing of the evidence
-   room, two thousand subdomains burned and nothing to show for the
-   last one. A run-pair diff, exposed as a `delta` section in
-   `view_target`, reports what is new or changed since the previous
-   run: new subdomains, newly live hosts, changed bundles (body-hash
-   comparison), new secrets, new takeover candidates. The difference
-   between a recon tool and a slot machine is whether you can see the
-   previous pull. Half the machinery exists already: run history is
-   retained and crawl bodies are hash-deduped. The rest is nerve.
-
-2. **HTTP catch-all baseline.** The wildcard problem is ugly and it is
-   getting worse. The DNS-level classifier does what it can, but a
-   wildcard record with a real application behind it (every name
-   answering with the same content, a hall of mirrors with a bouncer at
-   the door) is invisible to DNS. So the surface stage learns to probe
-   randomized nonsense names against the apex, take the majority
-   signature, and filter any host whose 4xx matches the catch-all's
-   fingerprint before the crawler burns a single page on it. With
-   bot-wall calibration, because the first thing the CDN will do is
-   challenge the probes themselves, and a tool that memorizes the wall
-   instead of the catch-all is worse than a tool that never tried:
-   every real host then looks "different from baseline" and walks
-   through as a phantom. We have seen it happen to other men's
-   tooling. It will not happen here.
-
-3. **Search-engine dork enumeration.** Two more keyless scout sources
-   (DuckDuckGo and Bing HTML dorks). The certificate logs and the
-   passive DNS crowd all talk to each other, and they all miss the
-   same hosts: `docs.` and `2a.` and the staging box some intern
-   pointed at a search engine in 2019 and forgot. The search indexes
-   remember. Everything a search engine remembers, it eventually tells
-   you, for free, keyless, on the scout fan-out's existing fail-soft
-   terms. The HTML parsers will break when the engines change their
-   markup (they always do, these arrangements never last) and that
-   is acceptable. Coverage is worth the turbulence.
-
-4. **Provenance per host.** Every subdomain records which discovery
-   sources reported it. A host that one source coughed up is a rumor;
-   a host the certificate logs, passive DNS, and the archive all agree
-   on is a fact. Corroboration across independent source types is the
-   cheapest quality ranking available, and triage runs on exactly one
-   fuel: knowing which rumors to believe first.
-
-5. **Source health accounting.** Scout fails soft per source, which is
-   correct, but the failure is currently silent, and silence in this
-   business is how a source rots for six weeks while you keep trusting
-   it. Per-source status becomes visible per run: how many hosts each
-   source reported, and whether a quiet source is genuinely empty or
-   quietly dying. Fail-soft stays. Rot becomes visible. When the crowd
-   stops telling you things, you will know it.
-
-6. **Structured refusal semantics.** Every refused or failed tool call
-   returns the same shape, with refusal (scope, disabled stage) and
-   failure (transport) as distinguishable fields rather than prose that
-   every client parses differently at 3 a.m. Machines degrade
-   gracefully when the contract is explicit. So do people. This one is
-   cheap, and cheap items that raise the floor get done first.
-
-7. **Route-probing content discovery.** There is no dirbusting lane in
+1. **Route-probing content discovery.** There is no dirbusting lane in
    sever today, and there will be no ffuf volume in sever tomorrow;
    that tool belongs to the operator's own kit. What sever will do,
    bounded and paced and on its own terms: the routes already mined
@@ -323,7 +262,7 @@ and I have a handful of things in the ol` trunk that should sell.
    not a guess; that is a tip-off, and the first version acts on it
    with the restraint of a professional.
 
-8. **Headless JS render lane.** The crawl parses static HTML, and a
+2. **Headless JS render lane.** The crawl parses static HTML, and a
    SPA that builds its navigation client-side is a locked door to it.
    Bundle mining compensates (routes, endpoints, form leads pulled
    out of the JavaScript) but nothing executes the page and watches

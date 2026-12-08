@@ -1,9 +1,69 @@
 package server
 
 import (
-	"strings"
+	"encoding/json"
 	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+// TestRefusalShapeOnWire drives one refusal through a real MCP client
+// session over the in-memory transport and asserts the client sees
+// the structured outcome as a JSON object with populated fields, not
+// the base64 string a plain []byte marshals into, and not a zero-value
+// shape after the wire round-trip. Handler-level decode tests cannot
+// catch the wire encoding, which is where it broke first.
+func TestRefusalShapeOnWire(t *testing.T) {
+	h := newHarness(t)
+	srv := mcp.NewServer(&mcp.Implementation{Name: "sever-test", Version: "0"}, nil)
+	h.server.Register(srv)
+
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	serverDone := make(chan error, 1)
+	go func() { serverDone <- srv.Run(t.Context(), serverTransport) }()
+
+	client := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "0"}, nil)
+	session, err := client.Connect(t.Context(), clientTransport, nil)
+	if err != nil {
+		t.Fatalf("client connect: %v", err)
+	}
+	defer func() {
+		_ = session.Close()
+		select {
+		case err := <-serverDone:
+			_ = err
+		case <-t.Context().Done():
+		}
+	}()
+
+	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "view_target",
+		Arguments: map[string]any{
+			"domain":  "example.com",
+			"section": "wallet",
+			"kind":    "",
+			"query":   "",
+			"limit":   5,
+		},
+	})
+	if err != nil {
+		t.Fatalf("call: %v", err)
+	}
+	if !res.IsError {
+		t.Fatalf("want error result: %+v", res)
+	}
+	wire, err := json.Marshal(res.StructuredContent)
+	if err != nil {
+		t.Fatalf("structured content marshal: %v", err)
+	}
+	var outcome ToolOutcome
+	if err := json.Unmarshal(wire, &outcome); err != nil {
+		t.Fatalf("structured content is not a JSON object: %v (%s)", err, wire)
+	}
+	if outcome.Status != StatusRefused || outcome.Reason != ReasonUnknownSection {
+		t.Fatalf("outcome = %+v, want refused/unknown_section", outcome)
+	}
+}
 
 func TestRenderSummaryShape(t *testing.T) {
 	h := newHarness(t)
@@ -33,28 +93,62 @@ func TestSectionEnumeration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("probe: %v", err)
 	}
+	// Every section the handler accepts; the list must track the
+	// viewTarget switch.
 	sections := []string{
-		"subdomains", "urls", "dns", "ips", "pages", "docs", "bundles",
-		"endpoints", "secrets", "maps", "routes", "deps", "forms",
-		"fields", "versions", "pulse", "takeover", "ports", "mail", "cves",
+		"summary", "subdomains", "urls", "dns", "ips", "pages", "docs",
+		"bundles", "endpoints", "secrets", "maps", "routes", "deps",
+		"forms", "fields", "versions", "pulse", "takeover", "ports",
+		"mail", "mail_records", "cves", "source_health", "crawl_health",
+		"catch_all", "delta",
 	}
 	for _, section := range sections {
-		_, _, err := h.server.viewTarget(t.Context(), nil, viewTargetInput{
+		res, _, err := h.server.viewTarget(t.Context(), nil, viewTargetInput{
 			Domain: "example.com", Section: section, Limit: 5,
 		})
 		if err != nil {
 			t.Fatalf("section %s: %v", section, err)
 		}
+		// A section that refuses instead of returning rows fails here:
+		// the result payload is the contract, not just the absence of
+		// a transport error.
+		if res != nil && res.IsError {
+			outcome := decodeOutcome(t, res)
+			t.Fatalf("section %s returned an error result: %s/%s",
+				section, outcome.Status, outcome.Reason)
+		}
 	}
 }
 
-func TestUnknownSectionFails(t *testing.T) {
+func TestUnknownSectionRefused(t *testing.T) {
 	h := newHarness(t)
-	_, _, err := h.server.viewTarget(t.Context(), nil, viewTargetInput{
+	res, _, err := h.server.viewTarget(t.Context(), nil, viewTargetInput{
 		Domain: "example.com", Section: "wallet",
 	})
-	if err == nil || !strings.Contains(err.Error(), "unknown section") {
-		t.Fatalf("wrong error: %v", err)
+	if err != nil {
+		t.Fatalf("unknown section must refuse, not fail: %v", err)
+	}
+	if res == nil || !res.IsError {
+		t.Fatalf("unknown section must return an error result: %+v", res)
+	}
+	outcome := decodeOutcome(t, res)
+	if outcome.Status != StatusRefused || outcome.Reason != ReasonUnknownSection {
+		t.Fatalf("outcome = %+v, want refused/unknown_section", outcome)
+	}
+	if outcome.Domain != "example.com" {
+		t.Fatalf("outcome domain %q, want example.com", outcome.Domain)
+	}
+}
+
+func TestLogsNoRunsRefused(t *testing.T) {
+	h := newHarness(t)
+	res, _, err := h.server.logs(t.Context(), nil, logsInput{Domain: "nosuch.example.org"})
+	if err != nil {
+		t.Fatalf("no runs must refuse, not fail: %v", err)
+	}
+	outcome := decodeOutcome(t, res)
+	if outcome.Status != StatusRefused || outcome.Reason != ReasonNoRuns {
+		t.Fatalf("outcome = %+v, want refused/no_runs", outcome)
 	}
 }
 

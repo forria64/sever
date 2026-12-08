@@ -1,10 +1,13 @@
-// Package server wires the five MCP tools onto the official Go SDK
-// over stdio: probe, list_targets, view_target, logs, clear_targets.
-// The model's role: one call to start, sliced reads, judgment.
+// Package server wires the six MCP tools onto the official Go SDK
+// over stdio: probe, list_targets, target_status, view_target, logs,
+// clear_targets. The model's role: one call to start, sliced reads,
+// judgment.
 package server
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sort"
@@ -27,11 +30,13 @@ type Server struct {
 	Manager *jobs.Manager
 	Store   *store.Store
 	Config  *config.Config
-	Logger  *slog.Logger
-	Runner  jobs.Runner
+	// Logger records the clear-all failure path; the tool layer's own
+	// operational events otherwise live in the run log, not stderr.
+	Logger *slog.Logger
+	Runner jobs.Runner
 }
 
-// Register attaches the five tools to the MCP server.
+// Register attaches the six tools to the MCP server.
 func (s *Server) Register(mcpServer *mcp.Server) {
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name: "probe",
@@ -44,9 +49,16 @@ func (s *Server) Register(mcpServer *mcp.Server) {
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name: "list_targets",
 		Description: Preamble + " List stored target databases with the " +
-			"latest run's status (running with stage progress, " +
-			"interrupted, completed) and freshness.",
+			"latest run's state (running, interrupted, completed) and " +
+			"freshness. Poll target_status for one target's progress.",
 	}, s.listTargets)
+
+	mcp.AddTool(mcpServer, &mcp.Tool{
+		Name: "target_status",
+		Description: Preamble + " Read one target's latest run status: " +
+			"state, stage, and the stage's done/total counter. One domain " +
+			"per call; poll this rather than list_targets for progress.",
+	}, s.targetStatus)
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name: "view_target",
@@ -54,7 +66,9 @@ func (s *Server) Register(mcpServer *mcp.Server) {
 			"the slice (summary, subdomains, urls, dns, ips, pages, " +
 			"docs, bundles, endpoints, secrets, maps, routes, deps, " +
 			"forms, fields, versions, pulse, takeover, ports, mail, " +
-			"mail_records, cves); query filters, limit caps the rows.",
+			"mail_records, cves, source_health, catch_all, crawl_health, delta); query filters, " +
+			"limit caps the rows. delta reports what is new or changed in the " +
+			"latest run; kind narrows it to one kind.",
 	}, s.viewTarget)
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
@@ -74,8 +88,8 @@ func (s *Server) Register(mcpServer *mcp.Server) {
 	mcpServer.AddResource(&mcp.Resource{
 		URI:  docResourceURI,
 		Name: "sever usage",
-		Description: Preamble + " The server's usage doctrine: the five " +
-			"tools, the six pipeline stages, the gate classes, the " +
+		Description: Preamble + " The server's usage doctrine: the six " +
+			"tools, the pipeline stages, the gate classes, the " +
 			"view_target sections, and the destructive-action discipline.",
 		MIMEType: "text/markdown",
 	}, s.readDoc)
@@ -96,9 +110,13 @@ type probeOutput struct {
 func (s *Server) probe(
 	ctx context.Context, _ *mcp.CallToolRequest, input probeInput,
 ) (*mcp.CallToolResult, probeOutput, error) {
-	domain, runID, err := s.Manager.Spawn(ctx, s.Runner, input.Domain)
+	normalized, err := jobs.NormalizeDomain(input.Domain)
 	if err != nil {
-		return nil, probeOutput{}, err
+		return refusedResult(ReasonInvalidDomain, input.Domain, err.Error()), probeOutput{}, nil
+	}
+	domain, runID, err := s.Manager.Spawn(ctx, s.Runner, string(normalized))
+	if err != nil {
+		return failedResult(err, string(domain)), probeOutput{}, nil
 	}
 	return nil, probeOutput{
 		Domain: string(domain),
@@ -110,50 +128,81 @@ func (s *Server) probe(
 // listTargetsInput takes no arguments.
 type listTargetsInput struct{}
 
-// targetStatus is one row of list_targets output.
-type targetStatus struct {
-	Domain     string `json:"domain"`
-	RunID      int64  `json:"run_id"`
-	State      string `json:"state"`
-	Stage      string `json:"stage"`
-	HostsDone  int    `json:"hosts_done"`
-	HostsTotal int    `json:"hosts_total"`
-	URLsDone   int    `json:"urls_done"`
-	URLsTotal  int    `json:"urls_total"`
-	PagesDone  int    `json:"pages_done"`
-	PagesTotal int    `json:"pages_total"`
-	StartedAt  string `json:"started_at"`
+// targetRow is one row of list_targets output: the glance that says
+// which targets exist and which are running. Stage and counter detail
+// live behind target_status.
+type targetRow struct {
+	Domain    string `json:"domain"`
+	RunID     int64  `json:"run_id"`
+	State     string `json:"state"`
+	StartedAt string `json:"started_at"`
 }
 
 func (s *Server) listTargets(
 	_ context.Context, _ *mcp.CallToolRequest, _ listTargetsInput,
-) (*mcp.CallToolResult, []targetStatus, error) {
+) (*mcp.CallToolResult, []targetRow, error) {
 	domains, err := s.Store.List()
 	if err != nil {
-		return nil, nil, err
+		return failedResult(err, ""), nil, nil
 	}
 	sort.Strings(domains)
-	out := make([]targetStatus, 0, len(domains))
+	out := make([]targetRow, 0, len(domains))
 	for _, domain := range domains {
 		status, err := s.Manager.StatusOf(jobs.Domain(domain))
 		if err != nil {
 			continue
 		}
-		out = append(out, targetStatus{
-			Domain:     status.Domain,
-			RunID:      status.RunID,
-			State:      status.State,
-			Stage:      status.Stage,
-			HostsDone:  status.HostsDone,
-			HostsTotal: status.HostsTotal,
-			URLsDone:   status.URLsDone,
-			URLsTotal:  status.URLsTotal,
-			PagesDone:  status.PagesDone,
-			PagesTotal: status.PagesTotal,
-			StartedAt:  status.StartedAt,
+		out = append(out, targetRow{
+			Domain:    status.Domain,
+			RunID:     status.RunID,
+			State:     status.State,
+			StartedAt: status.StartedAt,
 		})
 	}
 	return nil, out, nil
+}
+
+// targetStatusInput names one target.
+type targetStatusInput struct {
+	Domain string `json:"domain" jsonschema:"the target domain"`
+}
+
+// targetStatusOutput is the latest run's status for one target: the
+// polling surface for progress.
+type targetStatusOutput struct {
+	Domain    string `json:"domain"`
+	RunID     int64  `json:"run_id"`
+	State     string `json:"state"`
+	Stage     string `json:"stage"`
+	Done      int    `json:"done"`
+	Total     int    `json:"total"`
+	StartedAt string `json:"started_at"`
+}
+
+func (s *Server) targetStatus(
+	_ context.Context, _ *mcp.CallToolRequest, input targetStatusInput,
+) (*mcp.CallToolResult, targetStatusOutput, error) {
+	domain, err := jobs.NormalizeDomain(input.Domain)
+	if err != nil {
+		return refusedResult(ReasonInvalidDomain, input.Domain, err.Error()), targetStatusOutput{}, nil
+	}
+	status, err := s.Manager.StatusOf(jobs.Domain(domain))
+	if err != nil {
+		if errors.Is(err, jobs.ErrNoRuns) {
+			return refusedResult(ReasonNoRuns, string(domain),
+				fmt.Sprintf("no runs for %s", domain)), targetStatusOutput{}, nil
+		}
+		return failedResult(err, string(domain)), targetStatusOutput{}, nil
+	}
+	return nil, targetStatusOutput{
+		Domain:    status.Domain,
+		RunID:     status.RunID,
+		State:     status.State,
+		Stage:     status.Stage,
+		Done:      status.Done,
+		Total:     status.Total,
+		StartedAt: status.StartedAt,
+	}, nil
 }
 
 // viewTargetInput picks the section slice.
@@ -162,10 +211,15 @@ type viewTargetInput struct {
 	// Section values: summary, subdomains, urls, dns, ips, pages,
 	// docs, bundles, endpoints, secrets, maps, routes, deps, forms,
 	// fields, versions, pulse, takeover, ports, mail, mail_records,
-	// cves.
+	// cves, source_health, crawl_health, catch_all, delta.
 	Section string `json:"section" jsonschema:"section slice to read"`
-	Query   string `json:"query" jsonschema:"optional substring filter"`
-	Limit   int    `json:"limit" jsonschema:"row cap, defaults to fetch.default_view_limit"`
+	// Kind is delta-only: one delta kind (subdomain, live, page_new,
+	// page_changed, bundle_new, bundle_changed, secret, endpoint,
+	// takeover_new, takeover_changed, pulse_new, pulse_changed); empty
+	// means all.
+	Kind  string `json:"kind" jsonschema:"delta section only: optional kind filter"`
+	Query string `json:"query" jsonschema:"optional substring filter"`
+	Limit int    `json:"limit" jsonschema:"row cap, defaults to fetch.default_view_limit"`
 }
 
 func (s *Server) viewTarget(
@@ -173,11 +227,11 @@ func (s *Server) viewTarget(
 ) (*mcp.CallToolResult, map[string]any, error) {
 	domain, err := jobs.NormalizeDomain(input.Domain)
 	if err != nil {
-		return nil, nil, err
+		return refusedResult(ReasonInvalidDomain, input.Domain, err.Error()), nil, nil
 	}
 	db, err := s.Store.Open(ctx, string(domain))
 	if err != nil {
-		return nil, nil, err
+		return failedResult(err, string(domain)), nil, nil
 	}
 	defer func() { _ = db.Close() }()
 
@@ -193,70 +247,116 @@ func (s *Server) viewTarget(
 		return nil, renderSummary(ctx, db, string(domain)), nil
 	case "subdomains":
 		rows, err := db.ListSubdomains(ctx, input.Query, limit)
-		return rowsOf(rows, err)
+		return rowsOf(rows, err, string(domain))
 	case "urls":
 		rows, err := db.ListURLs(ctx, limit)
-		return rowsOf(rows, err)
+		return rowsOf(rows, err, string(domain))
 	case "dns":
 		rows, err := db.ListDNS(ctx, input.Query, limit)
-		return rowsOf(rows, err)
+		return rowsOf(rows, err, string(domain))
 	case "ips":
 		rows, err := db.ListIPRecords(ctx, input.Query, limit)
-		return rowsOf(rows, err)
+		return rowsOf(rows, err, string(domain))
 	case "pages":
 		rows, err := db.ListPages(ctx, input.Query, limit)
-		return rowsOf(rows, err)
+		return rowsOf(rows, err, string(domain))
 	case "docs":
 		rows, err := db.ListDocs(ctx, input.Query, limit)
-		return rowsOf(rows, err)
+		return rowsOf(rows, err, string(domain))
 	case "bundles":
 		rows, err := db.ListBundles(ctx, input.Query, limit)
-		return rowsOf(rows, err)
+		return rowsOf(rows, err, string(domain))
 	case "endpoints":
 		rows, err := db.ListEndpoints(ctx, input.Query, limit)
-		return rowsOf(rows, err)
+		return rowsOf(rows, err, string(domain))
 	case "secrets":
 		rows, err := db.ListSecrets(ctx, limit)
-		return rowsOf(rows, err)
+		return rowsOf(rows, err, string(domain))
 	case "maps":
 		rows, err := db.ListSourceMaps(ctx, limit)
-		return rowsOf(rows, err)
+		return rowsOf(rows, err, string(domain))
 	case "routes":
 		rows, err := db.ListRoutes(ctx, limit)
-		return rowsOf(rows, err)
+		return rowsOf(rows, err, string(domain))
 	case "deps":
 		rows, err := db.ListBundleDeps(ctx, limit)
-		return rowsOf(rows, err)
+		return rowsOf(rows, err, string(domain))
 	case "forms":
 		rows, err := db.ListForms(ctx, input.Query, limit)
-		return rowsOf(rows, err)
+		return rowsOf(rows, err, string(domain))
 	case "fields":
 		rows, err := db.ListCustomFields(ctx, limit)
-		return rowsOf(rows, err)
+		return rowsOf(rows, err, string(domain))
 	case "versions":
 		rows, err := db.ListTechVersions(ctx, input.Query, limit)
-		return rowsOf(rows, err)
+		return rowsOf(rows, err, string(domain))
 	case "pulse":
 		rows, err := db.ListPulseResults(ctx, input.Query, limit)
-		return rowsOf(rows, err)
+		return rowsOf(rows, err, string(domain))
 	case "takeover":
 		rows, err := db.ListTakeover(ctx, limit)
-		return rowsOf(rows, err)
+		return rowsOf(rows, err, string(domain))
 	case "ports":
 		rows, err := db.ListPorts(ctx, input.Query, limit)
-		return rowsOf(rows, err)
+		return rowsOf(rows, err, string(domain))
 	case "mail":
 		rows, err := db.ListMailFindings(ctx, limit)
-		return rowsOf(rows, err)
+		return rowsOf(rows, err, string(domain))
 	case "mail_records":
 		rows, err := db.ListMailRecords(ctx, input.Query, limit)
-		return rowsOf(rows, err)
+		return rowsOf(rows, err, string(domain))
 	case "cves":
 		rows, err := db.ListCVEs(ctx, limit)
-		return rowsOf(rows, err)
+		return rowsOf(rows, err, string(domain))
+	case "source_health":
+		runID, result := s.latestRunID(ctx, db, domain)
+		if result != nil {
+			return result, nil, nil
+		}
+		rows, err := db.ListSourceHealth(ctx, runID, input.Query, limit)
+		return rowsOf(rows, err, string(domain))
+	case "crawl_health":
+		runID, result := s.latestRunID(ctx, db, domain)
+		if result != nil {
+			return result, nil, nil
+		}
+		rows, err := db.ListCrawlHealth(ctx, runID, input.Query, limit)
+		return rowsOf(rows, err, string(domain))
+	case "catch_all":
+		runID, result := s.latestRunID(ctx, db, domain)
+		if result != nil {
+			return result, nil, nil
+		}
+		rows, err := db.ListCatchAll(ctx, runID, input.Query, limit)
+		return rowsOf(rows, err, string(domain))
+	case "delta":
+		runID, result := s.latestRunID(ctx, db, domain)
+		if result != nil {
+			return result, nil, nil
+		}
+		rows, err := db.ListDelta(ctx, runID, input.Kind, input.Query, limit)
+		return rowsOf(rows, err, string(domain))
 	default:
-		return nil, nil, fmt.Errorf("unknown section %q", input.Section)
+		return refusedResult(ReasonUnknownSection, string(domain),
+			fmt.Sprintf("unknown section %q", input.Section)), nil, nil
 	}
+}
+
+// latestRunID resolves the target's latest run id, or a refusal result
+// when the target has no runs or the read fails. The latest-run
+// boilerplate the run-scoped view_target sections share.
+func (s *Server) latestRunID(
+	ctx context.Context, db *store.DB, domain jobs.Domain,
+) (int64, *mcp.CallToolResult) {
+	latest, err := db.LatestRun(ctx)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, refusedResult(ReasonNoRuns, string(domain),
+				fmt.Sprintf("no runs for %s", domain))
+		}
+		return 0, failedResult(err, string(domain))
+	}
+	return latest.ID, nil
 }
 
 // logsInput filters run events.
@@ -273,11 +373,11 @@ func (s *Server) logs(
 ) (*mcp.CallToolResult, map[string]any, error) {
 	domain, err := jobs.NormalizeDomain(input.Domain)
 	if err != nil {
-		return nil, nil, err
+		return refusedResult(ReasonInvalidDomain, input.Domain, err.Error()), nil, nil
 	}
 	db, err := s.Store.Open(ctx, string(domain))
 	if err != nil {
-		return nil, nil, err
+		return failedResult(err, string(domain)), nil, nil
 	}
 	defer func() { _ = db.Close() }()
 
@@ -285,7 +385,11 @@ func (s *Server) logs(
 	if runID == 0 {
 		latest, err := db.LatestRun(ctx)
 		if err != nil {
-			return nil, nil, fmt.Errorf("no runs for %s", domain)
+			if errors.Is(err, sql.ErrNoRows) {
+				return refusedResult(ReasonNoRuns, string(domain),
+					fmt.Sprintf("no runs for %s", domain)), nil, nil
+			}
+			return failedResult(err, string(domain)), nil, nil
 		}
 		runID = latest.ID
 	}
@@ -300,7 +404,7 @@ func (s *Server) logs(
 		RunID: runID, Stage: input.Stage, Level: strings.ToLower(input.Level), Tail: tail,
 	})
 	if err != nil {
-		return nil, nil, err
+		return failedResult(err, string(domain)), nil, nil
 	}
 	return nil, map[string]any{"events": events}, nil
 }
@@ -315,23 +419,35 @@ func (s *Server) clearTargets(
 	_ context.Context, _ *mcp.CallToolRequest, input clearTargetsInput,
 ) (*mcp.CallToolResult, map[string]any, error) {
 	if !input.Confirm {
-		return nil, nil, fmt.Errorf("confirm=true is required to delete")
+		return refusedResult(ReasonConfirmRequired, input.Domain,
+			"confirm=true is required to delete"), nil, nil
 	}
 	if strings.EqualFold(input.Domain, "all") {
 		domains, err := s.Store.List()
 		if err != nil {
-			return nil, nil, err
+			return failedResult(err, ""), nil, nil
 		}
 		s.Manager.CancelAll()
 		for _, domain := range domains {
-			if err := s.Store.Delete(domain); err != nil {
-				return nil, nil, err
+			// Route through DeleteTarget, not Store.Delete: the manager
+			// re-checks the registry under its lock, so a probe racing
+			// this loop cannot start a run whose database is deleted
+			// under the live writer.
+			if err := s.Manager.DeleteTarget(domain); err != nil {
+				if s.Logger != nil {
+					s.Logger.Error("clear-all delete failed", "domain", domain, "error", err)
+				}
+				return failedResult(err, domain), nil, nil
 			}
 		}
 		return nil, map[string]any{"deleted": domains}, nil
 	}
-	if err := s.Manager.DeleteTarget(input.Domain); err != nil {
-		return nil, nil, err
+	domain, err := jobs.NormalizeDomain(input.Domain)
+	if err != nil {
+		return refusedResult(ReasonInvalidDomain, input.Domain, err.Error()), nil, nil
 	}
-	return nil, map[string]any{"deleted": input.Domain}, nil
+	if err := s.Manager.DeleteTarget(string(domain)); err != nil {
+		return failedResult(err, string(domain)), nil, nil
+	}
+	return nil, map[string]any{"deleted": string(domain)}, nil
 }

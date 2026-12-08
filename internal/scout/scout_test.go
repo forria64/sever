@@ -5,7 +5,26 @@ import (
 	"net"
 	"strings"
 	"testing"
+	"time"
 )
+
+// TestSourceTimeoutCancelsBlockedSource pins the per-source timeout
+// contract: a source blocked past its budget gets its context
+// cancelled without waiting on any other source's clock.
+func TestSourceTimeoutCancelsBlockedSource(t *testing.T) {
+	started := time.Now()
+	_, _, err := runWithTimeout(context.Background(), 20*time.Millisecond,
+		func(ctx context.Context) ([]string, int, error) {
+			<-ctx.Done()
+			return nil, 0, ctx.Err()
+		})
+	if err == nil {
+		t.Fatal("expected the source context to hit its deadline")
+	}
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Fatalf("blocked source ran %v, per-source timeout did not apply", elapsed)
+	}
+}
 
 // fakeResolver implements Resolver with scripted answers.
 type fakeResolver struct {
@@ -474,6 +493,34 @@ func TestMergeEnumResultsScopesToTarget(t *testing.T) {
 func TestIsCertSource(t *testing.T) {
 	if !IsCertSource("crt.sh") || IsCertSource("otx") {
 		t.Fatal("cert source set wrong")
+	}
+}
+
+func TestSourceStatsCountInScopeContributions(t *testing.T) {
+	results := []EnumResult{
+		{Source: "crt.sh", Hostnames: []string{
+			"www.example.com", "example.com.evil.io",
+		}},
+		{Source: "otx", Hostnames: nil},
+		{Source: "anubis", Hostnames: []string{"www.example.com"}, Error: "rate limited"},
+	}
+	merged := mergeEnumResults(results, "example.com", 100)
+	stats := sourceStats(results, merged)
+	if len(stats) != 3 {
+		t.Fatalf("stats count wrong: %+v", stats)
+	}
+	bySource := map[string]SourceStat{}
+	for _, stat := range stats {
+		bySource[stat.Source] = stat
+	}
+	if got := bySource["crt.sh"]; got.Count != 1 {
+		t.Fatalf("crt.sh count %d, want 1 (out-of-scope name excluded): %+v", got.Count, got)
+	}
+	if got := bySource["otx"]; got.Count != 0 || got.Error != "" {
+		t.Fatalf("otx stat wrong: %+v", got)
+	}
+	if got := bySource["anubis"]; got.Count != 1 || got.Error != "rate limited" {
+		t.Fatalf("anubis stat wrong: %+v", got)
 	}
 }
 

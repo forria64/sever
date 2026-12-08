@@ -172,13 +172,17 @@ func harvestForm(node *html.Node, base string) Form {
 	return form
 }
 
-// metaRefreshTarget extracts the URL from "0; url=/target".
+// metaRefreshTarget extracts the URL from "0; url=/target". The
+// case-folded search runs on its own lowered copy and slices from that
+// same copy: slicing the original by offsets found in the lowered form
+// misaligns when a multi-byte rune shrinks under lowercasing.
 func metaRefreshTarget(content, base string) string {
-	idx := strings.Index(strings.ToLower(content), "url=")
+	lowered := strings.ToLower(content)
+	idx := strings.Index(lowered, "url=")
 	if idx < 0 {
 		return ""
 	}
-	return NormalizeURL(strings.TrimSpace(content[idx+4:]), base)
+	return NormalizeURL(strings.TrimSpace(lowered[idx+4:]), base)
 }
 
 func srcsetCandidates(value string) []string {

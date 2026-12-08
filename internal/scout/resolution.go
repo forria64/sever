@@ -97,6 +97,10 @@ func GenerateCandidates(discovered []string, target string) []Candidate {
 	return candidates
 }
 
+// trimSuffixFold strips suffix from s case-insensitively. Folding is
+// byte-ASCII on purpose: the inputs are IDNA-ASCII hostnames, so
+// strings.EqualFold's Unicode folding would compare runes the DNS
+// namespace cannot contain.
 func trimSuffixFold(s, suffix string) string {
 	if len(s) >= len(suffix) && equalFold(s[len(s)-len(suffix):], suffix) {
 		return s[:len(s)-len(suffix)]

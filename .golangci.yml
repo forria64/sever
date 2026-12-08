@@ -40,11 +40,34 @@ linters:
         linters:
           - gosec
         text: 'G301'
+      # G202 in delta.go: the concatenated fragments are a fixed
+      # literal table; every value crosses as a bound parameter.
+      - path: internal/store/delta\.go
+        linters:
+          - gosec
+        text: 'G202'
+      # G201 in schema.go: the Sprintf builds index DDL from the
+      # package's own compile-time table/name pairs, never user input.
+      - path: internal/store/schema\.go
+        linters:
+          - gosec
+        text: 'G201'
       # G404: jitter and shuffle are pacing decisions, not security
       # randomness; crypto/rand would be wrong here.
       - linters:
           - gosec
         text: 'G404'
+      # SA1019 in fingerprint.go: the x/net http2.Transport deprecation
+      # points at http.Transport.Protocols, whose h2 dispatch reads the
+      # negotiated protocol only from concrete *tls.Conn connections;
+      # a utls connection cannot participate. The deprecated type is
+      # the maintained path for HTTP/2 over pre-established
+      # fingerprinted connections, and the file comment carries the
+      # full reasoning.
+      - path: internal/scout/fingerprint\.go
+        linters:
+          - staticcheck
+        text: 'SA1019'
 
 formatters:
   enable:

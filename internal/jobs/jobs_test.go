@@ -40,22 +40,18 @@ func TestNormalizeDomain(t *testing.T) {
 func TestSplitGateHosts(t *testing.T) {
 	decisions := []gate.Decision{
 		{Hostname: "shop.example.com", Class: gate.ClassCustomer, Action: gate.ActionFull},
-		{Hostname: "docs.example.com", Class: gate.ClassPlatform, Action: gate.ActionLight},
+		{Hostname: "docs.example.com", Class: gate.ClassPlatform, Action: gate.ActionFull},
 		{Hostname: "edge.example.com", Class: gate.ClassProxy, Action: gate.ActionFull},
 		{Hostname: "mystery.example.com", Class: gate.ClassUnknown, Action: gate.ActionNothing},
 		{Hostname: "internal.example.com", Class: gate.ClassPrivate, Action: gate.ActionRecord},
+		{Hostname: "wild.example.com", Class: gate.ClassCatchAll, Action: gate.ActionRecord},
 	}
-	full, light := splitGateHosts(decisions, true)
-	if len(full) != 2 || len(light) != 1 {
-		t.Fatalf("split wrong: full %v light %v", full, light)
+	full := splitGateHosts(decisions)
+	if len(full) != 3 {
+		t.Fatalf("split wrong: full %v", full)
 	}
-	if full[0] != "shop.example.com" || full[1] != "edge.example.com" {
+	if full[0] != "shop.example.com" || full[1] != "docs.example.com" || full[2] != "edge.example.com" {
 		t.Fatalf("full set wrong: %v", full)
-	}
-	// Light tier off: platform hosts join the nothing bucket.
-	full, light = splitGateHosts(decisions, false)
-	if len(full) != 2 || len(light) != 0 {
-		t.Fatalf("light-tier-off split wrong: full %v light %v", full, light)
 	}
 }
 
@@ -118,5 +114,35 @@ func TestClassOfHost(t *testing.T) {
 	}
 	if classOfHost("other.example.com", decisions) != gate.ClassUnknown {
 		t.Fatal("unknown host must classify unknown")
+	}
+}
+
+// TestPulseEligibleHost pins the host-pulse class matrix: unknown
+// always qualifies, customer/proxy qualify only as crawl-failed
+// resurrection, and the protected classes never qualify.
+func TestPulseEligibleHost(t *testing.T) {
+	cases := []struct {
+		class       gate.Class
+		crawlFailed bool
+		want        bool
+	}{
+		{gate.ClassUnknown, false, true},
+		{gate.ClassUnknown, true, true},
+		{gate.ClassCustomer, false, false},
+		{gate.ClassCustomer, true, true},
+		{gate.ClassProxy, false, false},
+		{gate.ClassProxy, true, true},
+		{gate.ClassPlatform, false, false},
+		{gate.ClassPlatform, true, false},
+		{gate.ClassCatchAll, false, false},
+		{gate.ClassCatchAll, true, false},
+		{gate.ClassPrivate, false, false},
+		{gate.ClassPrivate, true, false},
+	}
+	for _, tc := range cases {
+		if got := pulseEligibleHost(tc.class, tc.crawlFailed); got != tc.want {
+			t.Fatalf("pulseEligibleHost(%s, %v) = %v, want %v",
+				tc.class, tc.crawlFailed, got, tc.want)
+		}
 	}
 }

@@ -2,9 +2,13 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	_ "modernc.org/sqlite"
 )
 
 func openTestDB(t *testing.T) *DB {
@@ -102,7 +106,7 @@ func TestRunLifecycle(t *testing.T) {
 		t.Fatalf("unexpected run: %+v", run)
 	}
 
-	if err := db.SetRunStage(ctx, runID, "surface", 3, 10, 40, 400); err != nil {
+	if err := db.SetRunStage(ctx, runID, "surface", 3, 10); err != nil {
 		t.Fatalf("SetRunStage: %v", err)
 	}
 	if err := db.CompleteRun(ctx, runID, time.Now()); err != nil {
@@ -115,37 +119,34 @@ func TestRunLifecycle(t *testing.T) {
 	if run.State != RunStateCompleted || !run.FinishedAt.Valid {
 		t.Fatalf("completion not recorded: %+v", run)
 	}
-	if run.Stage != "" || run.HostsDone != 0 || run.HostsTotal != 0 ||
-		run.URLsDone != 0 || run.URLsTotal != 0 ||
-		run.PagesDone != 0 || run.PagesTotal != 0 {
+	if run.Stage != "" || run.Done != 0 || run.Total != 0 {
 		t.Fatalf("completed run must clear stage and counters: %+v", run)
 	}
 }
 
-// TestSetRunPages pins the counter separation: page counts live in
-// their own columns and never touch the stage or the host/url pairs.
-func TestSetRunPages(t *testing.T) {
+// TestSetRunStageOverwrites pins the counter wholesale-replace
+// contract: a stage that repurposes the single pair mid-run (surface
+// from crawl hosts to pulse urls) overwrites the previous stage's
+// values entirely - no counter survives the write.
+func TestSetRunStageOverwrites(t *testing.T) {
 	db := openTestDB(t)
 	ctx := context.Background()
 	runID, err := db.StartRun(ctx, time.Now())
 	if err != nil {
 		t.Fatalf("StartRun: %v", err)
 	}
-	if err := db.SetRunStage(ctx, runID, "surface", 3, 10, 5, 20); err != nil {
+	if err := db.SetRunStage(ctx, runID, "surface", 3, 10); err != nil {
 		t.Fatalf("SetRunStage: %v", err)
 	}
-	if err := db.SetRunPages(ctx, runID, 42, 0); err != nil {
-		t.Fatalf("SetRunPages: %v", err)
+	if err := db.SetRunStage(ctx, runID, "surface", 0, 5); err != nil {
+		t.Fatalf("SetRunStage: %v", err)
 	}
 	run, err := db.RunByID(ctx, runID)
 	if err != nil {
 		t.Fatalf("RunByID: %v", err)
 	}
-	if run.PagesDone != 42 || run.PagesTotal != 0 {
-		t.Fatalf("page counters wrong: %+v", run)
-	}
-	if run.Stage != "surface" || run.HostsDone != 3 || run.URLsDone != 5 {
-		t.Fatalf("SetRunPages disturbed the other pairs: %+v", run)
+	if run.Stage != "surface" || run.Done != 0 || run.Total != 5 {
+		t.Fatalf("SetRunStage must overwrite the pair wholesale: %+v", run)
 	}
 }
 
@@ -180,10 +181,10 @@ func TestSubdomainSourceAccumulation(t *testing.T) {
 	db := openTestDB(t)
 	ctx := context.Background()
 
-	if err := db.UpsertSubdomain(ctx, "a.example.com", []string{"crt.sh"}, time.Now()); err != nil {
+	if err := db.UpsertSubdomain(ctx, "a.example.com", []string{"crt.sh"}, time.Now(), 1); err != nil {
 		t.Fatalf("UpsertSubdomain: %v", err)
 	}
-	if err := db.UpsertSubdomain(ctx, "a.example.com", []string{"otx", "crt.sh"}, time.Now()); err != nil {
+	if err := db.UpsertSubdomain(ctx, "a.example.com", []string{"otx", "crt.sh"}, time.Now(), 1); err != nil {
 		t.Fatalf("UpsertSubdomain: %v", err)
 	}
 	rows, err := db.ListSubdomains(ctx, "", 100)
@@ -196,7 +197,7 @@ func TestSubdomainSourceAccumulation(t *testing.T) {
 	if got := strings.Join(rows[0].Sources, ","); got != "crt.sh,otx" {
 		t.Fatalf("sources not deduped: %q", got)
 	}
-	if err := db.SetSubdomainIPs(ctx, "a.example.com", []string{"192.0.2.1"}); err != nil {
+	if err := db.SetSubdomainIPs(ctx, "a.example.com", []string{"192.0.2.1"}, 1); err != nil {
 		t.Fatalf("SetSubdomainIPs: %v", err)
 	}
 	if err := db.SetSubdomainGate(ctx, "a.example.com", "customer", "direct-a"); err != nil {
@@ -218,7 +219,7 @@ func TestSubdomainSourceAccumulation(t *testing.T) {
 	if len(unresolved) != 0 {
 		t.Fatalf("resolved host leaked into unresolved: %v", unresolved)
 	}
-	if err := db.UpsertSubdomain(ctx, "b.example.com", []string{"anubis"}, time.Now()); err != nil {
+	if err := db.UpsertSubdomain(ctx, "b.example.com", []string{"anubis"}, time.Now(), 1); err != nil {
 		t.Fatalf("UpsertSubdomain: %v", err)
 	}
 	unresolved, _ = db.UnresolvedHostnames(ctx, 10)
@@ -234,7 +235,7 @@ func TestDormantMarking(t *testing.T) {
 	db := openTestDB(t)
 	ctx := context.Background()
 
-	if err := db.UpsertSubdomain(ctx, "hu.example.com", []string{"crt.sh"}, time.Now()); err != nil {
+	if err := db.UpsertSubdomain(ctx, "hu.example.com", []string{"crt.sh"}, time.Now(), 1); err != nil {
 		t.Fatalf("UpsertSubdomain: %v", err)
 	}
 	if err := db.SetSubdomainGate(ctx, "hu.example.com", "customer", "direct-a"); err != nil {
@@ -272,15 +273,70 @@ func TestDormantMarking(t *testing.T) {
 	}
 }
 
+// TestPackRoundTrip pins the escape round trip for every ambiguous
+// sequence: a lone pipe, a lone backslash, the literal \p pair, and
+// the backslash-then-pipe mix whose old encoding corrupted silently.
 func TestPackRoundTrip(t *testing.T) {
-	values := []string{"has|pipe", "plain"}
-	packed := joinPack(values)
-	got := splitPack(packed)
-	if len(got) != 2 || got[0] != "has|pipe" || got[1] != "plain" {
-		t.Fatalf("pack round trip broken: %q -> %v", packed, got)
+	tests := []struct {
+		name   string
+		values []string
+	}{
+		{"pipe", []string{"has|pipe", "plain"}},
+		{"backslash", []string{`has\slash`, "plain"}},
+		{"literal escape pair", []string{`has\pmark`}},
+		{"backslash before pipe", []string{`tail\`, "has|pipe"}},
+		{"all three", []string{`a\`, `b|c`, `d\pe`}},
+		{"windows-ish path", []string{`C:\Users\test`}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			packed := joinPack(test.values)
+			got := splitPack(packed)
+			if len(got) != len(test.values) {
+				t.Fatalf("pack %q -> %v: count mismatch", packed, got)
+			}
+			for i := range test.values {
+				if got[i] != test.values[i] {
+					t.Fatalf("pack round trip broken: %q -> %v", packed, got)
+				}
+			}
+		})
 	}
 	if splitPack("") != nil {
 		t.Fatal("empty pack must split to nil")
+	}
+}
+
+// TestSanitizeDomainRejectsUnsafe pins the filename-safety contract:
+// the check set mirrors jobs.NormalizeDomain, so #, %, spaces, and
+// control characters fail loudly instead of reaching a path.
+func TestSanitizeDomainRejectsUnsafe(t *testing.T) {
+	tests := []struct {
+		name    string
+		domain  string
+		wantErr bool
+	}{
+		{"clean domain", "example.com", false},
+		{"uppercase folds", "EXAMPLE.com", false},
+		{"hash rejected", "ex#ample.com", true},
+		{"percent rejected", "ex%ample.com", true},
+		{"space rejected", "ex ample.com", true},
+		{"slash rejected", "ex/ample.com", true},
+		{"control char rejected", "ex\tample.com", true},
+		{"replacement rune rejected", "ex\ufffdample.com", true},
+		{"traversal rejected", "example..com", true},
+		{"empty rejected", "", true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			cleaned, err := sanitizeDomain(test.domain)
+			if (err != nil) != test.wantErr {
+				t.Fatalf("sanitizeDomain(%q) err = %v, wantErr %v", test.domain, err, test.wantErr)
+			}
+			if err == nil && cleaned != strings.ToLower(strings.TrimSuffix(test.domain, ".")) {
+				t.Fatalf("cleaned = %q, want lowercased trimmed input", cleaned)
+			}
+		})
 	}
 }
 
@@ -319,11 +375,11 @@ func TestPagesAndPulse(t *testing.T) {
 		Tech:        []string{"nextjs"},
 		BodyHash:    "abc123",
 	}
-	if err := db.UpsertPage(ctx, page); err != nil {
+	if err := db.UpsertPage(ctx, page, 1); err != nil {
 		t.Fatalf("UpsertPage: %v", err)
 	}
 	page.Tech = append(page.Tech, "jquery")
-	if err := db.UpsertPage(ctx, page); err != nil {
+	if err := db.UpsertPage(ctx, page, 1); err != nil {
 		t.Fatalf("UpsertPage overwrite: %v", err)
 	}
 	pages, err := db.ListPages(ctx, "example.com", 10)
@@ -339,7 +395,7 @@ func TestPagesAndPulse(t *testing.T) {
 		URL:            "https://example.com/old",
 		Classification: "dead",
 		StatusCode:     404,
-	}, now); err != nil {
+	}, now, 1); err != nil {
 		t.Fatalf("UpsertPulseResult: %v", err)
 	}
 	results, err := db.ListPulseResults(ctx, "example.com", 10)
@@ -351,23 +407,236 @@ func TestPagesAndPulse(t *testing.T) {
 	}
 }
 
+// TestPulseProvenanceStamps pins the run provenance contract: insert
+// stamps checked_run_id and first_checked_run_id together, the update
+// branch moves checked_run_id while first_checked_run_id survives, and
+// previous_classification carries the pre-overwrite value only after
+// an overwrite.
+func TestPulseProvenanceStamps(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	now := time.Now()
+
+	if err := db.UpsertPulseResult(ctx, PulseResult{
+		URL: "https://example.com/a", Classification: "alive",
+	}, now, 7); err != nil {
+		t.Fatalf("first upsert: %v", err)
+	}
+	if err := db.UpsertPulseResult(ctx, PulseResult{
+		URL: "https://example.com/a", Classification: "dead",
+	}, now, 9); err != nil {
+		t.Fatalf("second upsert: %v", err)
+	}
+	var checked, firstChecked int64
+	var previous string
+	if err := db.db.QueryRowContext(ctx,
+		`SELECT checked_run_id, first_checked_run_id, previous_classification
+		 FROM pulse_results WHERE url = ?`, "https://example.com/a").
+		Scan(&checked, &firstChecked, &previous); err != nil {
+		t.Fatal(err)
+	}
+	if checked != 9 || firstChecked != 7 || previous != "alive" {
+		t.Fatalf("provenance wrong: checked=%d first=%d previous=%q",
+			checked, firstChecked, previous)
+	}
+	// An unchanged re-upsert leaves previous_classification set (it
+	// still names the prior value; the delta kinds filter by mismatch).
+	if err := db.UpsertPulseResult(ctx, PulseResult{
+		URL: "https://example.com/a", Classification: "dead",
+	}, now, 11); err != nil {
+		t.Fatalf("third upsert: %v", err)
+	}
+	if err := db.db.QueryRowContext(ctx,
+		`SELECT checked_run_id, previous_classification
+		 FROM pulse_results WHERE url = ?`, "https://example.com/a").
+		Scan(&checked, &previous); err != nil {
+		t.Fatal(err)
+	}
+	if checked != 11 || previous != "dead" {
+		t.Fatalf("unchanged upsert wrong: checked=%d previous=%q", checked, previous)
+	}
+}
+
+// TestHostPageErrorState pins the resurrection-evidence reader: the
+// host's page rows counted against errored ones, zero rows read as
+// total 0, and other hosts' rows do not leak in.
+func TestHostPageErrorState(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	base := Page{Hostname: "hu.example.com", URL: "https://hu.example.com/"}
+	if err := db.UpsertPage(ctx, base, 1); err != nil {
+		t.Fatal(err)
+	}
+	broken := base
+	broken.URL = "https://hu.example.com/x"
+	broken.Error = "fetching https://hu.example.com/x: dial tcp: no such host"
+	if err := db.UpsertPage(ctx, broken, 1); err != nil {
+		t.Fatal(err)
+	}
+	other := Page{Hostname: "ok.example.com", URL: "https://ok.example.com/"}
+	if err := db.UpsertPage(ctx, other, 1); err != nil {
+		t.Fatal(err)
+	}
+
+	errored, total, err := db.HostPageErrorState(ctx, "hu.example.com")
+	if err != nil {
+		t.Fatalf("HostPageErrorState: %v", err)
+	}
+	if total != 2 || errored != 1 {
+		t.Fatalf("mixed host: errored=%d total=%d, want 1/2", errored, total)
+	}
+	errored, total, err = db.HostPageErrorState(ctx, "ok.example.com")
+	if err != nil {
+		t.Fatalf("HostPageErrorState: %v", err)
+	}
+	if total != 1 || errored != 0 {
+		t.Fatalf("healthy host: errored=%d total=%d, want 0/1", errored, total)
+	}
+	errored, total, err = db.HostPageErrorState(ctx, "absent.example.com")
+	if err != nil {
+		t.Fatalf("HostPageErrorState: %v", err)
+	}
+	if total != 0 || errored != 0 {
+		t.Fatalf("absent host: errored=%d total=%d, want 0/0", errored, total)
+	}
+}
+
+// TestCrawlHealthUpsertIdempotentAndFiltered pins the per-IP crawl
+// health row: rewrites under the same (run_id, ip) key replace, the
+// query filter narrows by IP substring, and another run's rows never
+// leak in.
+func TestCrawlHealthUpsertIdempotentAndFiltered(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	row := CrawlHealth{
+		RunID: 1, IP: "192.0.2.10", HostsTotal: 4, HostsFailed: 2,
+		HostsRecovered: 1, FetchTimeouts: 5, ParkEvents: 1,
+		CooldownRetries: 1, Outcome: CrawlOutcomeTarpitted,
+	}
+	if err := db.UpsertCrawlHealth(ctx, row); err != nil {
+		t.Fatalf("UpsertCrawlHealth: %v", err)
+	}
+	updated := row
+	updated.HostsRecovered = 2
+	updated.Outcome = CrawlOutcomeOK
+	if err := db.UpsertCrawlHealth(ctx, updated); err != nil {
+		t.Fatalf("UpsertCrawlHealth again: %v", err)
+	}
+	other := CrawlHealth{RunID: 2, IP: "192.0.2.10", HostsTotal: 1, Outcome: CrawlOutcomeOK}
+	if err := db.UpsertCrawlHealth(ctx, other); err != nil {
+		t.Fatalf("UpsertCrawlHealth other run: %v", err)
+	}
+
+	rows, err := db.ListCrawlHealth(ctx, 1, "", 10)
+	if err != nil {
+		t.Fatalf("ListCrawlHealth: %v", err)
+	}
+	if len(rows) != 1 || rows[0].HostsRecovered != 2 || rows[0].Outcome != CrawlOutcomeOK {
+		t.Fatalf("rewritten row wrong: %+v", rows)
+	}
+	rows, err = db.ListCrawlHealth(ctx, 1, "192.0.2.1", 10)
+	if err != nil {
+		t.Fatalf("ListCrawlHealth filtered: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("substring filter wrong: %+v", rows)
+	}
+	rows, err = db.ListCrawlHealth(ctx, 1, "no-match", 10)
+	if err != nil {
+		t.Fatalf("ListCrawlHealth no-match: %v", err)
+	}
+	if len(rows) != 0 {
+		t.Fatalf("no-match filter returned rows: %+v", rows)
+	}
+}
+
+// TestDeltaPulseKinds pins the two pulse delta kinds: first classification
+// is pulse_new, a changed classification is pulse_changed, and an
+// unchanged re-check produces neither.
+func TestDeltaPulseKinds(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	now := time.Now()
+
+	if err := db.UpsertPulseResult(ctx, PulseResult{
+		URL: "https://example.com/n", Classification: "alive",
+	}, now, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpsertPulseResult(ctx, PulseResult{
+		URL: "https://example.com/c", Classification: "alive",
+	}, now, 1); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := db.ListDelta(ctx, 1, "pulse_new", "", 10)
+	if err != nil {
+		t.Fatalf("ListDelta pulse_new: %v", err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("pulse_new rows = %d, want 2: %+v", len(rows), rows)
+	}
+	if rows, err = db.ListDelta(ctx, 1, "pulse_changed", "", 10); err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 0 {
+		t.Fatalf("no change yet, pulse_changed rows = %d: %+v", len(rows), rows)
+	}
+
+	if err := db.UpsertPulseResult(ctx, PulseResult{
+		URL: "https://example.com/c", Classification: "dead",
+	}, now, 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpsertPulseResult(ctx, PulseResult{
+		URL: "https://example.com/n", Classification: "alive",
+	}, now, 2); err != nil {
+		t.Fatal(err)
+	}
+	rows, err = db.ListDelta(ctx, 2, "pulse_changed", "", 10)
+	if err != nil {
+		t.Fatalf("ListDelta pulse_changed: %v", err)
+	}
+	if len(rows) != 1 || rows[0].Key != "https://example.com/c" ||
+		rows[0].Detail != "dead" {
+		t.Fatalf("pulse_changed wrong: %+v", rows)
+	}
+	rows, err = db.ListDelta(ctx, 2, "pulse_new", "", 10)
+	if err != nil {
+		t.Fatalf("ListDelta pulse_new run2: %v", err)
+	}
+	if len(rows) != 0 {
+		t.Fatalf("no new URLs at run 2, rows = %d: %+v", len(rows), rows)
+	}
+}
+
 func TestCVEMemoRoundTrip(t *testing.T) {
 	db := openTestDB(t)
 	ctx := context.Background()
 
-	_, err := db.GetCVEMemo(ctx, "nginx", "k=nginx")
+	_, err := db.GetCVEMemo(ctx, "nginx", "k=nginx", time.Hour)
 	if err == nil {
 		t.Fatal("memo miss must error")
 	}
 	if err := db.PutCVEMemo(ctx, "nginx", "k=nginx", `[{"id":"CVE-1"}]`, time.Now()); err != nil {
 		t.Fatalf("PutCVEMemo: %v", err)
 	}
-	result, err := db.GetCVEMemo(ctx, "nginx", "k=nginx")
+	result, err := db.GetCVEMemo(ctx, "nginx", "k=nginx", time.Hour)
 	if err != nil {
 		t.Fatalf("GetCVEMemo: %v", err)
 	}
 	if result != `[{"id":"CVE-1"}]` {
 		t.Fatalf("memo value wrong: %q", result)
+	}
+	// An entry older than the TTL reads as a miss: expired entries
+	// re-query instead of pinning stale results. The fixture writes a
+	// genuinely stale timestamp directly - a fresh put is younger than
+	// any positive TTL by construction.
+	stale := time.Now().Add(-24 * time.Hour)
+	if err := db.PutCVEMemo(ctx, "nginx", "k=nginx", `[{"id":"CVE-2"}]`, stale); err != nil {
+		t.Fatalf("PutCVEMemo stale: %v", err)
+	}
+	if _, err := db.GetCVEMemo(ctx, "nginx", "k=nginx", time.Hour); err == nil {
+		t.Fatal("expired memo must read as a miss")
 	}
 }
 
@@ -495,23 +764,47 @@ func TestStoreDeleteAndList(t *testing.T) {
 }
 
 // TestListEndpointsEscapesLIKE pins the literal-match contract for the
-// endpoints query: a percent in the filter must not act as a wildcard.
+// endpoints query: both LIKE wildcards must match literally, so a
+// filter naming `_` matches only the underscore-bearing row and never
+// the letter-for-letter row a wildcard would also hit.
 func TestListEndpointsEscapesLIKE(t *testing.T) {
 	db := openTestDB(t)
 	ctx := context.Background()
-	if err := db.UpsertEndpoint(ctx, "/api/100%_ready", "https://example.com/b.js", true); err != nil {
+	if err := db.UpsertEndpoint(ctx, "/api/v1_users", "https://example.com/b.js", true, 1); err != nil {
 		t.Fatalf("UpsertEndpoint: %v", err)
 	}
-	if err := db.UpsertEndpoint(ctx, "/api/v1/users", "https://example.com/b.js", true); err != nil {
+	if err := db.UpsertEndpoint(ctx, "/api/v1Xusers", "https://example.com/b.js", true, 1); err != nil {
+		t.Fatalf("UpsertEndpoint: %v", err)
+	}
+	if err := db.UpsertEndpoint(ctx, "/api/v10/users", "https://example.com/b.js", true, 1); err != nil {
 		t.Fatalf("UpsertEndpoint: %v", err)
 	}
 
-	rows, err := db.ListEndpoints(ctx, "100%_ready", 10)
+	rows, err := db.ListEndpoints(ctx, "v1_users", 10)
 	if err != nil {
 		t.Fatalf("ListEndpoints: %v", err)
 	}
-	if len(rows) != 1 || rows[0].Endpoint != "/api/100%_ready" {
-		t.Fatalf("literal percent must match exactly, got %+v", rows)
+	// Unescaped, "v1_users" would match v1Xusers (underscore wildcard)
+	// and v10/users would leak through a percent wildcard anywhere.
+	if len(rows) != 1 || rows[0].Endpoint != "/api/v1_users" {
+		t.Fatalf("underscore must match literally, got %+v", rows)
+	}
+
+	rows, err = db.ListEndpoints(ctx, "10/users", 10)
+	if err != nil {
+		t.Fatalf("ListEndpoints: %v", err)
+	}
+	if len(rows) != 1 || rows[0].Endpoint != "/api/v10/users" {
+		t.Fatalf("slash-filter must match exactly one row, got %+v", rows)
+	}
+
+	// A bare wildcard filter matches nothing: % and _ are literals.
+	rows, err = db.ListEndpoints(ctx, "%", 10)
+	if err != nil {
+		t.Fatalf("ListEndpoints: %v", err)
+	}
+	if len(rows) != 0 {
+		t.Fatalf("bare percent must match nothing, got %+v", rows)
 	}
 }
 
@@ -541,5 +834,248 @@ func TestSchemaVersionDowngradeFails(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "newer") {
 		t.Fatalf("wrong error: %v", err)
+	}
+}
+
+// TestMigrationFromVersion1Shapes pins the v1-to-v2 upgrade path: a
+// database stamped version 1 with pre-stamp rows reopens cleanly, the
+// post-release columns exist with their declared types, and the
+// pre-upgrade rows carry stamp 0 so they never appear in the delta.
+func TestMigrationFromVersion1Shapes(t *testing.T) {
+	dir := t.TempDir()
+	// Shape a v1 database by hand: current tables minus the post-release
+	// columns, stamped version 1, carrying one subdomain row written
+	// before stamping existed.
+	dbPath := filepath.Join(dir, "example.com.db")
+	bootstrap, err := sql.Open("sqlite", "file:"+dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v1Schema := `
+CREATE TABLE schema_version (version INTEGER NOT NULL);
+INSERT INTO schema_version (version) VALUES (1);
+CREATE TABLE subdomains (
+	hostname TEXT PRIMARY KEY,
+	sources TEXT NOT NULL DEFAULT '',
+	gate_class TEXT NOT NULL DEFAULT '',
+	gate_signal TEXT NOT NULL DEFAULT '',
+	ips TEXT NOT NULL DEFAULT '',
+	dormant INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE pages (
+	hostname TEXT NOT NULL,
+	url TEXT PRIMARY KEY,
+	status_code INTEGER NOT NULL DEFAULT 0,
+	title TEXT NOT NULL DEFAULT '',
+	content_type TEXT NOT NULL DEFAULT '',
+	tech TEXT NOT NULL DEFAULT '',
+	body_hash TEXT NOT NULL DEFAULT '',
+	missing_security_headers TEXT NOT NULL DEFAULT '',
+	cookie_issues TEXT NOT NULL DEFAULT '',
+	private_range INTEGER NOT NULL DEFAULT 0,
+	error TEXT NOT NULL DEFAULT ''
+);
+INSERT INTO subdomains (hostname) VALUES ('legacy.example.com');
+INSERT INTO pages (hostname, url) VALUES ('legacy.example.com', 'https://legacy.example.com/');
+`
+	if _, err := bootstrap.Exec(v1Schema); err != nil {
+		t.Fatalf("shaping v1 database: %v", err)
+	}
+	if err := bootstrap.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := st.Open(context.Background(), "example.com")
+	if err != nil {
+		t.Fatalf("migrating v1 database: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	ctx := context.Background()
+
+	// The post-release columns exist with the embedded schema's
+	// declared types: INTEGER stamps and TEXT previous_classification.
+	var gotType string
+	if err := db.db.QueryRow(
+		`SELECT type FROM pragma_table_info('pulse_results') WHERE name = 'previous_classification'`,
+	).Scan(&gotType); err != nil {
+		t.Fatalf("previous_classification missing after migration: %v", err)
+	}
+	if gotType != "TEXT" {
+		t.Fatalf("previous_classification type %q, want TEXT", gotType)
+	}
+	if err := db.db.QueryRow(
+		`SELECT type FROM pragma_table_info('pages') WHERE name = 'first_run_id'`,
+	).Scan(&gotType); err != nil {
+		t.Fatalf("pages.first_run_id missing after migration: %v", err)
+	}
+	if gotType != "INTEGER" {
+		t.Fatalf("pages.first_run_id type %q, want INTEGER", gotType)
+	}
+
+	// The migrated rows never enter the delta: their stamps stayed 0.
+	runID, err := db.StartRun(ctx, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := db.ListDelta(ctx, runID, "", "", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		if row.Key == "legacy.example.com" || row.Key == "https://legacy.example.com/" {
+			t.Fatalf("pre-upgrade row leaked into delta: %+v", row)
+		}
+	}
+}
+
+func TestSourceHealthUpsertAndList(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+
+	if err := db.UpsertSourceHealth(ctx, SourceHealth{
+		RunID: 1, Kind: "enum", Source: "crt.sh", Reported: 12, Status: SourceStatusOK,
+	}); err != nil {
+		t.Fatalf("UpsertSourceHealth: %v", err)
+	}
+	if err := db.UpsertSourceHealth(ctx, SourceHealth{
+		RunID: 1, Kind: "enum", Source: "otx", Status: SourceStatusEmpty,
+	}); err != nil {
+		t.Fatalf("UpsertSourceHealth: %v", err)
+	}
+	if err := db.UpsertSourceHealth(ctx, SourceHealth{
+		RunID: 1, Kind: "enum", Source: "anubis", Reported: 3,
+		Status: SourceStatusError, Error: "timeout",
+	}); err != nil {
+		t.Fatalf("UpsertSourceHealth: %v", err)
+	}
+	if err := db.UpsertSourceHealth(ctx, SourceHealth{
+		RunID: 1, Kind: "archive", Source: "otx", Reported: 40, Status: SourceStatusOK,
+	}); err != nil {
+		t.Fatalf("UpsertSourceHealth archive kind: %v", err)
+	}
+	// Idempotent rewrite: the resumed run replaces its own rows.
+	if err := db.UpsertSourceHealth(ctx, SourceHealth{
+		RunID: 1, Kind: "enum", Source: "crt.sh", Reported: 15, Status: SourceStatusOK,
+	}); err != nil {
+		t.Fatalf("UpsertSourceHealth rewrite: %v", err)
+	}
+
+	rows, err := db.ListSourceHealth(ctx, 1, "", 100)
+	if err != nil {
+		t.Fatalf("ListSourceHealth: %v", err)
+	}
+	if len(rows) != 4 {
+		t.Fatalf("expected 4 rows, got %d: %+v", len(rows), rows)
+	}
+	if rows[0].Kind != "archive" {
+		t.Fatalf("kind ordering wrong: %+v", rows[0])
+	}
+	for _, row := range rows {
+		if row.Source == "crt.sh" && row.Reported != 15 {
+			t.Fatalf("rewrite did not replace reported: %+v", row)
+		}
+	}
+	filtered, err := db.ListSourceHealth(ctx, 1, "anubis", 100)
+	if err != nil {
+		t.Fatalf("ListSourceHealth query: %v", err)
+	}
+	if len(filtered) != 1 || filtered[0].Status != SourceStatusError {
+		t.Fatalf("filtered rows wrong: %+v", filtered)
+	}
+	other, _ := db.ListSourceHealth(ctx, 2, "", 100)
+	if len(other) != 0 {
+		t.Fatalf("run isolation broken: %+v", other)
+	}
+	if count, err := db.CountSourceHealth(ctx, 1); err != nil || count != 4 {
+		t.Fatalf("CountSourceHealth = %d, %v", count, err)
+	}
+}
+
+func TestCatchAllUpsertAndList(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+
+	if err := db.UpsertCatchAll(ctx, CatchAll{
+		RunID: 1, Zone: "example.com", HasBaseline: true,
+		Status: 404, Length: 1204, Words: 45, Lines: 12, NormLength: 1180,
+		ProbesTotal: 6, ProbesWall: 1, ProbesMatch: 5,
+		MatchedHosts: 3, Representative: "app.example.com",
+	}); err != nil {
+		t.Fatalf("UpsertCatchAll: %v", err)
+	}
+	if err := db.UpsertCatchAll(ctx, CatchAll{
+		RunID: 1, Zone: "staging.example.com", ProbesTotal: 6,
+	}); err != nil {
+		t.Fatalf("UpsertCatchAll no-baseline row: %v", err)
+	}
+	// Idempotent rewrite: the resumed run replaces its own rows.
+	if err := db.UpsertCatchAll(ctx, CatchAll{
+		RunID: 1, Zone: "example.com", HasBaseline: true,
+		Status: 404, Length: 1210, Words: 45, Lines: 12, NormLength: 1186,
+		ProbesTotal: 6, ProbesMatch: 6, MatchedHosts: 4,
+		Representative: "app.example.com",
+	}); err != nil {
+		t.Fatalf("UpsertCatchAll rewrite: %v", err)
+	}
+
+	rows, err := db.ListCatchAll(ctx, 1, "", 100)
+	if err != nil {
+		t.Fatalf("ListCatchAll: %v", err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("expected 2 rows, got %d: %+v", len(rows), rows)
+	}
+	if rows[0].Zone != "example.com" || !rows[0].HasBaseline {
+		t.Fatalf("zone ordering or baseline flag wrong: %+v", rows[0])
+	}
+	if rows[0].Length != 1210 || rows[0].MatchedHosts != 4 {
+		t.Fatalf("rewrite did not replace: %+v", rows[0])
+	}
+	if rows[1].HasBaseline {
+		t.Fatalf("no-baseline row misread: %+v", rows[1])
+	}
+	if rows[1].Representative != "" {
+		t.Fatalf("no-baseline row must carry no representative: %+v", rows[1])
+	}
+	filtered, err := db.ListCatchAll(ctx, 1, "staging", 100)
+	if err != nil {
+		t.Fatalf("ListCatchAll query: %v", err)
+	}
+	if len(filtered) != 1 || filtered[0].Zone != "staging.example.com" {
+		t.Fatalf("filtered rows wrong: %+v", filtered)
+	}
+	// A percent in the filter must match literally, not as a wildcard.
+	percent, err := db.ListCatchAll(ctx, 1, "%", 100)
+	if err != nil {
+		t.Fatalf("ListCatchAll percent query: %v", err)
+	}
+	if len(percent) != 0 {
+		t.Fatalf("percent must escape: %+v", percent)
+	}
+	other, _ := db.ListCatchAll(ctx, 2, "", 100)
+	if len(other) != 0 {
+		t.Fatalf("run isolation broken: %+v", other)
+	}
+}
+
+func TestHealthStatusDerivation(t *testing.T) {
+	cases := []struct {
+		name      string
+		reported  int
+		healthErr string
+		want      string
+	}{
+		{"healthy source", 5, "", SourceStatusOK},
+		{"quiet but alive", 0, "", SourceStatusEmpty},
+		{"dying with partial yield", 2, "rate limited", SourceStatusError},
+	}
+	for _, test := range cases {
+		if got := HealthStatus(test.reported, test.healthErr); got != test.want {
+			t.Fatalf("%s: got %q want %q", test.name, got, test.want)
+		}
 	}
 }

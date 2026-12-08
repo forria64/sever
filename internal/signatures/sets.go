@@ -1,4 +1,3 @@
-// Package signatures owns the five data-driven pattern sets: tech
 package signatures
 
 import (
@@ -153,6 +152,26 @@ type AttributionEntry struct {
 	Viability      Viability
 }
 
+// WallMarker is one bot-wall fingerprint: an HTTP response matching any
+// single marker is a challenge page, not application content. The
+// catchall stage discards wall-consistent responses from baseline
+// evidence, so a marker wrongly matching real pages only fails toward
+// crawling more, never toward suppression.
+type WallMarker struct {
+	Name string
+	// StatusCodes lists challenge status codes such as 403, 429, 503.
+	StatusCodes []int
+	// HeaderNames lists header names whose presence alone marks a
+	// wall (cf-ray, cf-mitigated); compared case-insensitively.
+	HeaderNames []string
+	// HeaderValues lists "name: value" prefixes compared
+	// case-insensitively against the raw header block.
+	HeaderValues []string
+	// BodyRegexes are the compiled challenge-page body patterns
+	// (Just a Moment, turnstile iframes, platform error codes).
+	BodyRegexes []*regexp.Regexp
+}
+
 // Sets is the fully compiled, read-only pattern state. Treat every
 // field as immutable after Load returns.
 type Sets struct {
@@ -170,6 +189,11 @@ type Sets struct {
 	// Data, not logic: operator overlays extend it through
 	// [[non_endpoint_host]] groups.
 	NonEndpointHosts map[string]bool
+	// WallMarkers are the bot-wall fingerprints the catchall stage
+	// uses to keep challenge pages out of baseline evidence. Data,
+	// not logic: operator overlays extend them through
+	// [[wall_marker]] tables.
+	WallMarkers []WallMarker
 	// ProductSynonyms maps normalized product tokens to the normalized
 	// CPE product segments NVD uses for the same software. Data, not
 	// logic: operator overlays extend it through [[product_synonym]]

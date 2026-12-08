@@ -41,7 +41,7 @@ func RunRDAP(ctx context.Context, httpClient *http.Client, target string) RDAPRe
 		return RDAPResult{Error: fmt.Sprintf("status %d", res.StatusCode)}
 	}
 
-	body, err := io.ReadAll(io.LimitReader(res.Body, 32<<20))
+	body, err := io.ReadAll(io.LimitReader(res.Body, maxScrapeBodyBytes))
 	if err != nil {
 		return RDAPResult{Error: fmt.Sprintf("body: %v", err)}
 	}

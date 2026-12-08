@@ -6,13 +6,15 @@ import (
 	"time"
 )
 
-// UpsertPage writes one crawled page row.
-func (d *DB) UpsertPage(ctx context.Context, page Page) error {
+// UpsertPage writes one crawled page row. runID stamps provenance: the
+// inserting run owns first_run_id; a re-crawl stamps last_changed_run_id
+// only when the body hash or status actually changed.
+func (d *DB) UpsertPage(ctx context.Context, page Page, runID int64) error {
 	_, err := d.db.ExecContext(ctx,
 		`INSERT INTO pages (hostname, url, status_code, title, content_type,
 		                    tech, body_hash, missing_security_headers,
-		                    cookie_issues, private_range, error)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		                    cookie_issues, private_range, error, first_run_id)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT (url) DO UPDATE SET
 		   hostname = excluded.hostname,
 		   status_code = excluded.status_code,
@@ -23,10 +25,14 @@ func (d *DB) UpsertPage(ctx context.Context, page Page) error {
 		   missing_security_headers = excluded.missing_security_headers,
 		   cookie_issues = excluded.cookie_issues,
 		   private_range = excluded.private_range,
-		   error = excluded.error`,
+		   error = excluded.error,
+		   last_changed_run_id = CASE WHEN pages.body_hash <> excluded.body_hash
+		                              OR pages.status_code <> excluded.status_code
+		                             THEN ? ELSE pages.last_changed_run_id END`,
 		page.Hostname, page.URL, page.StatusCode, page.Title, page.ContentType,
 		joinPack(page.Tech), page.BodyHash, joinPack(page.MissingSecurityHeaders),
-		joinPack(page.CookieIssues), boolToInt(page.PrivateRange), page.Error)
+		joinPack(page.CookieIssues), boolToInt(page.PrivateRange), page.Error, runID,
+		runID)
 	if err != nil {
 		return wrap("upsert page", err)
 	}
@@ -96,10 +102,8 @@ func (d *DB) ListPages(ctx context.Context, query string, limit int) ([]Page, er
 		row.PrivateRange = private == 1
 		out = append(out, row)
 	}
-	return out, rows.Err()
+	return out, wrap("iterate pages", rows.Err())
 }
-
-// CountPages returns the page row count.
 func (d *DB) CountPages(ctx context.Context) (int, error) {
 	var count int
 	if err := d.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pages`).Scan(&count); err != nil {
@@ -144,7 +148,7 @@ func (d *DB) ListDocs(ctx context.Context, query string, limit int) ([]Doc, erro
 		}
 		out = append(out, row)
 	}
-	return out, rows.Err()
+	return out, wrap("iterate docs", rows.Err())
 }
 
 // Doc is one row of docs.
@@ -155,19 +159,24 @@ type Doc struct {
 	StatusCode int
 }
 
-// UpsertBundle writes one JS bundle row.
-func (d *DB) UpsertBundle(ctx context.Context, bundle Bundle) error {
+// UpsertBundle writes one JS bundle row. runID stamps provenance the
+// same way UpsertPage does.
+func (d *DB) UpsertBundle(ctx context.Context, bundle Bundle, runID int64) error {
 	_, err := d.db.ExecContext(ctx,
-		`INSERT INTO js_bundles (url, bundle_host, status_code, bundler, body_hash, error)
-		 VALUES (?, ?, ?, ?, ?, ?)
+		`INSERT INTO js_bundles (url, bundle_host, status_code, bundler, body_hash,
+		                         error, first_run_id)
+		 VALUES (?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT (url) DO UPDATE SET
 		   bundle_host = excluded.bundle_host,
 		   status_code = excluded.status_code,
 		   bundler = excluded.bundler,
 		   body_hash = excluded.body_hash,
-		   error = excluded.error`,
+		   error = excluded.error,
+		   last_changed_run_id = CASE WHEN js_bundles.body_hash <> excluded.body_hash
+		                              OR js_bundles.status_code <> excluded.status_code
+		                             THEN ? ELSE js_bundles.last_changed_run_id END`,
 		bundle.URL, bundle.BundleHost, bundle.StatusCode, bundle.Bundler,
-		bundle.BodyHash, bundle.Error)
+		bundle.BodyHash, bundle.Error, runID, runID)
 	return wrap("upsert bundle", err)
 }
 
@@ -208,15 +217,18 @@ func (d *DB) ListBundles(ctx context.Context, bundleHost string, limit int) ([]B
 		}
 		out = append(out, row)
 	}
-	return out, rows.Err()
+	return out, wrap("iterate bundles", rows.Err())
 }
 
 // UpsertEndpoint records one JS-mined endpoint with its in-scope flag.
-func (d *DB) UpsertEndpoint(ctx context.Context, endpoint, bundleURL string, inScope bool) error {
+// runID stamps first_run_id on the inserting run only.
+func (d *DB) UpsertEndpoint(ctx context.Context, endpoint, bundleURL string,
+	inScope bool, runID int64) error {
 	_, err := d.db.ExecContext(ctx,
-		`INSERT INTO js_endpoints (endpoint, bundle_url, in_scope) VALUES (?, ?, ?)
+		`INSERT INTO js_endpoints (endpoint, bundle_url, in_scope, first_run_id)
+		 VALUES (?, ?, ?, ?)
 		 ON CONFLICT (endpoint, bundle_url) DO UPDATE SET in_scope = excluded.in_scope`,
-		endpoint, bundleURL, boolToInt(inScope))
+		endpoint, bundleURL, boolToInt(inScope), runID)
 	return wrap("upsert endpoint", err)
 }
 
@@ -247,7 +259,7 @@ func (d *DB) ListEndpoints(ctx context.Context, query string, limit int) ([]Endp
 		row.InScope = inScope == 1
 		out = append(out, row)
 	}
-	return out, rows.Err()
+	return out, wrap("iterate endpoints", rows.Err())
 }
 
 // Endpoint is one row of js_endpoints.
@@ -257,12 +269,16 @@ type Endpoint struct {
 	InScope   bool
 }
 
-// UpsertSecret records one truncated secret preview.
-func (d *DB) UpsertSecret(ctx context.Context, label, preview, bundleURL, confidence string) error {
+// UpsertSecret records one truncated secret preview. runID stamps
+// first_run_id on the inserting run only; a re-found secret updates
+// confidence without moving its origin.
+func (d *DB) UpsertSecret(ctx context.Context, label, preview, bundleURL,
+	confidence string, runID int64) error {
 	_, err := d.db.ExecContext(ctx,
-		`INSERT INTO js_secrets (label, preview, bundle_url, confidence) VALUES (?, ?, ?, ?)
+		`INSERT INTO js_secrets (label, preview, bundle_url, confidence, first_run_id)
+		 VALUES (?, ?, ?, ?, ?)
 		 ON CONFLICT (label, preview, bundle_url) DO UPDATE SET confidence = excluded.confidence`,
-		label, preview, bundleURL, confidence)
+		label, preview, bundleURL, confidence, runID)
 	return wrap("upsert secret", err)
 }
 
@@ -284,7 +300,7 @@ func (d *DB) ListSecrets(ctx context.Context, limit int) ([]Secret, error) {
 		}
 		out = append(out, row)
 	}
-	return out, rows.Err()
+	return out, wrap("iterate secrets", rows.Err())
 }
 
 // Secret is one row of js_secrets.
@@ -342,7 +358,7 @@ func (d *DB) ListSourceMaps(ctx context.Context, limit int) ([]SourceMap, error)
 		row.SecretLabels = splitPack(labels)
 		out = append(out, row)
 	}
-	return out, rows.Err()
+	return out, wrap("iterate source maps", rows.Err())
 }
 
 // UpsertRoute records one framework route.
@@ -373,7 +389,7 @@ func (d *DB) ListRoutes(ctx context.Context, limit int) ([]Route, error) {
 		}
 		out = append(out, row)
 	}
-	return out, rows.Err()
+	return out, wrap("iterate routes", rows.Err())
 }
 
 // Route is one row of routes.
@@ -416,7 +432,7 @@ func (d *DB) ListBundleDeps(ctx context.Context, limit int) ([]BundleDep, error)
 		}
 		out = append(out, row)
 	}
-	return out, rows.Err()
+	return out, wrap("iterate bundle deps", rows.Err())
 }
 
 // BundleDep is one row of bundle_deps.
@@ -468,7 +484,7 @@ func (d *DB) ListForms(ctx context.Context, query string, limit int) ([]Form, er
 		row.Fields = splitPack(fields)
 		out = append(out, row)
 	}
-	return out, rows.Err()
+	return out, wrap("iterate forms", rows.Err())
 }
 
 // Form is one row of forms.
@@ -507,7 +523,7 @@ func (d *DB) ListCustomFields(ctx context.Context, limit int) ([]CustomField, er
 		}
 		out = append(out, row)
 	}
-	return out, rows.Err()
+	return out, wrap("iterate custom fields", rows.Err())
 }
 
 // CustomField is one row of custom_fields.
@@ -555,7 +571,7 @@ func (d *DB) ListTechVersions(ctx context.Context, query string, limit int) ([]T
 		}
 		out = append(out, row)
 	}
-	return out, rows.Err()
+	return out, wrap("iterate tech versions", rows.Err())
 }
 
 // TechVersion is one row of tech_versions.
@@ -566,19 +582,30 @@ type TechVersion struct {
 	SourceURL string
 }
 
-// UpsertPulseResult records one pulse classification.
-func (d *DB) UpsertPulseResult(ctx context.Context, result PulseResult, checkedAt time.Time) error {
+// UpsertPulseResult records one pulse classification. Run provenance
+// follows the discovery-table pattern: checked_run_id carries the
+// latest run that classified the URL, first_checked_run_id survives
+// from the inserting run, and previous_classification keeps the
+// pre-overwrite value so the delta reader can report a change without
+// query gymnastics over history.
+func (d *DB) UpsertPulseResult(
+	ctx context.Context, result PulseResult, checkedAt time.Time, runID int64,
+) error {
 	_, err := d.db.ExecContext(ctx,
-		`INSERT INTO pulse_results (url, classification, status_code, title, final_url, checked_at)
-		 VALUES (?, ?, ?, ?, ?, ?)
+		`INSERT INTO pulse_results (url, classification, status_code, title,
+		                            final_url, checked_at, checked_run_id,
+		                            first_checked_run_id, previous_classification)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, '')
 		 ON CONFLICT (url) DO UPDATE SET
 		   classification = excluded.classification,
 		   status_code = excluded.status_code,
 		   title = excluded.title,
 		   final_url = excluded.final_url,
-		   checked_at = excluded.checked_at`,
+		   checked_at = excluded.checked_at,
+		   checked_run_id = excluded.checked_run_id,
+		   previous_classification = pulse_results.classification`,
 		result.URL, result.Classification, result.StatusCode, result.Title,
-		result.FinalURL, checkedAt.UTC().Format(time.RFC3339))
+		result.FinalURL, checkedAt.UTC().Format(time.RFC3339), runID, runID)
 	return wrap("upsert pulse result", err)
 }
 
@@ -590,6 +617,24 @@ type PulseResult struct {
 	Title          string
 	FinalURL       string
 }
+
+// HostPageErrorState reports a crawl host's page-error shape: how many
+// page rows the host carries and how many of those carry a non-empty
+// error. The caller treats errored == total > 0 as "the crawl recorded
+// nothing but failures" - the resurrection-pulse evidence - and
+// total == 0 as "no page data at all" (crawl returned before writing).
+func (d *DB) HostPageErrorState(ctx context.Context, host string) (errored int, total int, err error) {
+	row := d.db.QueryRowContext(ctx,
+		`SELECT COUNT(*),
+		        COALESCE(SUM(CASE WHEN error <> '' THEN 1 ELSE 0 END), 0)
+		 FROM pages WHERE hostname = ?`, host)
+	if err = row.Scan(&total, &errored); err != nil {
+		return 0, 0, wrap("page error state", err)
+	}
+	return errored, total, nil
+}
+
+// PulseResult is one row of pulse_results.
 
 // ListPulseResults returns pulse rows (query matches a URL substring,
 // per the view_target substring contract).
@@ -620,7 +665,7 @@ func (d *DB) ListPulseResults(ctx context.Context, query string, limit int) ([]P
 		}
 		out = append(out, row)
 	}
-	return out, rows.Err()
+	return out, wrap("iterate pulse results", rows.Err())
 }
 
 func boolToInt(value bool) int {

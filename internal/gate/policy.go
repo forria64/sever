@@ -7,10 +7,9 @@ import (
 )
 
 // Policy maps a class to the allowed actions. It is a pure function of
-// class plus config: operator force lists and the light-tier switch
-// live here, never in the classifier.
+// class plus config: operator force lists live here, never in the
+// classifier.
 type Policy struct {
-	lightTier     bool
 	forceActive   map[string]bool
 	forceInactive map[string]bool
 }
@@ -26,7 +25,6 @@ func NewPolicy(cfg config.GateConfig) *Policy {
 		forceInactive[normalizeHost(hostname)] = true
 	}
 	return &Policy{
-		lightTier:     cfg.PlatformLightTier,
 		forceActive:   forceActive,
 		forceInactive: forceInactive,
 	}
@@ -56,19 +54,16 @@ func (p *Policy) Apply(decision Decision) Decision {
 		decision.Action = ActionFull
 		return decision
 	}
-	decision.Action = classAction(decision.Class, p.lightTier)
+	decision.Action = classAction(decision.Class)
 	return decision
 }
 
-func classAction(class Class, lightTier bool) Action {
+func classAction(class Class) Action {
 	switch class {
-	case ClassCustomer, ClassProxy:
+	case ClassCustomer, ClassProxy, ClassPlatform:
 		return ActionFull
-	case ClassPlatform:
-		if lightTier {
-			return ActionLight
-		}
-		return ActionFull
+	case ClassCatchAll:
+		return ActionRecord
 	case ClassUnknown:
 		return ActionNothing
 	case ClassPrivate:

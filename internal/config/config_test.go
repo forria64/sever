@@ -4,6 +4,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -59,6 +60,57 @@ func TestValidationRejectsBadScanType(t *testing.T) {
 	_, err := Load(dir)
 	if err == nil || !strings.Contains(err.Error(), "scan_type") {
 		t.Fatalf("bad scan_type must fail: %v", err)
+	}
+}
+
+func TestValidationRejectsDorkWithoutDomainToken(t *testing.T) {
+	dir := writeConfigDir(t, strings.Replace(defaultConfigTOML,
+		"dorks = [\"site:{domain} -site:www.{domain}\"]", "dorks = [\"site:example.com\"]", 1))
+	_, err := Load(dir)
+	if err == nil || !strings.Contains(err.Error(), "{domain}") {
+		t.Fatalf("dork without the {domain} token must fail validation: %v", err)
+	}
+}
+
+func TestValidationRejectsUnknownDorkEngine(t *testing.T) {
+	dir := writeConfigDir(t, strings.Replace(defaultConfigTOML,
+		"\"mojeek\", \"yandex\"]", "\"mojeek\", \"yandex\", \"google\"]", 1))
+	_, err := Load(dir)
+	if err == nil || !strings.Contains(err.Error(), "dork_engines") {
+		t.Fatalf("unknown dork engine must fail validation: %v", err)
+	}
+}
+
+func TestDorkDefaultsLoad(t *testing.T) {
+	cfg, err := LoadDefault()
+	if err != nil {
+		t.Fatalf("LoadDefault: %v", err)
+	}
+	if len(cfg.Scout.Dorks) != 1 || !strings.Contains(cfg.Scout.Dorks[0], "{domain}") {
+		t.Fatalf("default dork list missing: %v", cfg.Scout.Dorks)
+	}
+	wantEngines := []string{"duckduckgo", "bing", "mojeek", "yandex"}
+	if !slices.Equal(cfg.Scout.DorkEngines, wantEngines) {
+		t.Fatalf("default dork engines wrong: %v", cfg.Scout.DorkEngines)
+	}
+	if cfg.Scout.DorkTimeoutSeconds != 120 {
+		t.Fatalf("dork_timeout_seconds = %d, want 120", cfg.Scout.DorkTimeoutSeconds)
+	}
+	if cfg.Scout.DDGPaceSeconds != 10.0 || cfg.Scout.BingPaceSeconds != 15.0 {
+		t.Fatalf("pace defaults wrong: ddg=%v bing=%v", cfg.Scout.DDGPaceSeconds, cfg.Scout.BingPaceSeconds)
+	}
+	if cfg.Scout.MojeekPaceSeconds != 10.0 || cfg.Scout.YandexPaceSeconds != 15.0 {
+		t.Fatalf("pace defaults wrong: mojeek=%v yandex=%v",
+			cfg.Scout.MojeekPaceSeconds, cfg.Scout.YandexPaceSeconds)
+	}
+	if cfg.Scout.DorkMaxPages != 5 || cfg.Scout.MaxDorkRequests != 30 {
+		t.Fatalf("cap defaults wrong: pages=%d requests=%d", cfg.Scout.DorkMaxPages, cfg.Scout.MaxDorkRequests)
+	}
+	if !cfg.Surface.PulseUnknownHosts {
+		t.Fatal("pulse_unknown_hosts default must be true")
+	}
+	if cfg.Surface.PulseHostCap != 500 {
+		t.Fatalf("pulse_host_cap = %d, want 500", cfg.Surface.PulseHostCap)
 	}
 }
 
@@ -232,6 +284,68 @@ func TestLoadRejectsEmptyPath(t *testing.T) {
 	}
 }
 
+// TestValidateRejectsNonFiniteFloats pins the AGENTS.md law: TOML
+// nan/inf literals survive decode as Go NaN/Inf and Validate rejects
+// them by name.
+func TestValidateRejectsNonFiniteFloats(t *testing.T) {
+	tests := []struct {
+		name    string
+		old     string
+		setting string
+	}{
+		{"nan", "max_requests_per_second = 10.0", "max_requests_per_second = nan"},
+		{"positive inf", "max_requests_per_second = 10.0", "max_requests_per_second = inf"},
+		{"negative inf", "max_requests_per_second = 10.0", "max_requests_per_second = -inf"},
+		{"nvd nan", "nvd_pace_seconds = 6.5", "nvd_pace_seconds = nan"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			// Load runs Validate internally, so the rejection surfaces
+			// as a Load error naming the key and its finiteness.
+			_, err := Load(writeConfigDir(t, strings.Replace(defaultConfigTOML, test.old, test.setting, 1)))
+			if err == nil {
+				t.Fatalf("load with %s must fail validation", test.setting)
+			}
+			if !strings.Contains(err.Error(), "finite") {
+				t.Fatalf("error should name finiteness: %v", err)
+			}
+		})
+	}
+}
+
+// TestValidateRejectsMalformedUpstream pins the dns.upstream boundary
+// check: empty passes (system resolver), a host or host:port passes,
+// and a scheme-bearing or punctuation-only value fails startup.
+func TestValidateRejectsMalformedUpstream(t *testing.T) {
+	tests := []struct {
+		name     string
+		upstream string
+		wantErr  bool
+	}{
+		{"empty uses system resolver", "", false},
+		{"ip address", "192.0.2.53", false},
+		{"ip with port", "192.0.2.53:53", false},
+		{"hostname", "dns.example.com", false},
+		{"hostname with port", "dns.example.com:53", false},
+		{"scheme rejected", "https://dns.example.com", true},
+		{"path rejected", "dns.example.com/resolver", true},
+		{"punctuation rejected", "://", true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			cfg, err := Load(writeConfigDir(t, defaultConfigTOML))
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg.DNS.Upstream = test.upstream
+			err = cfg.Validate()
+			if (err != nil) != test.wantErr {
+				t.Fatalf("Validate(upstream=%q) err = %v, wantErr %v", test.upstream, err, test.wantErr)
+			}
+		})
+	}
+}
+
 func TestNewTunableKeysLoad(t *testing.T) {
 	cfg, err := LoadDefault()
 	if err != nil {
@@ -243,6 +357,10 @@ func TestNewTunableKeysLoad(t *testing.T) {
 		cfg.Scout.DNSQueryTimeoutSeconds != 5.0 ||
 		cfg.IP.ResolveWorkers != 8 ||
 		cfg.Surface.CrawlLanes != 4 ||
+		cfg.Surface.MaxConcurrentPerIP != 2 ||
+		cfg.Surface.TarpitThreshold != 3 ||
+		cfg.Surface.TarpitCooldownSeconds != 300.0 ||
+		cfg.Surface.CrawlRetryPass != true ||
 		cfg.Surface.CrawlJitter != 0.5 ||
 		cfg.Surface.PulseJitter != 0.2 ||
 		cfg.Fetch.DefaultViewLimit != 50 ||
@@ -253,4 +371,22 @@ func TestNewTunableKeysLoad(t *testing.T) {
 	// loudly if the TOML still carried them.
 	// (PlatformMaxPages and MaxFileBytes no longer exist as fields,
 	// so their presence in the TOML would fail strict decode above.)
+}
+
+func TestValidateRejectsPerIPConcurrencyAboveCeiling(t *testing.T) {
+	dir := writeConfigDir(t, strings.Replace(defaultConfigTOML,
+		"max_concurrent_per_ip = 2", "max_concurrent_per_ip = 9", 1))
+	_, err := Load(dir)
+	if err == nil || !strings.Contains(err.Error(), "max_concurrent_per_ip") {
+		t.Fatalf("per-IP ceiling must fail: %v", err)
+	}
+}
+
+func TestValidateRejectsZeroTarpitThreshold(t *testing.T) {
+	dir := writeConfigDir(t, strings.Replace(defaultConfigTOML,
+		"tarpit_threshold = 3", "tarpit_threshold = 0", 1))
+	_, err := Load(dir)
+	if err == nil || !strings.Contains(err.Error(), "tarpit_threshold") {
+		t.Fatalf("zero tarpit threshold must fail: %v", err)
+	}
 }

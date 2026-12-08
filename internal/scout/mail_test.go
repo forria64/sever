@@ -32,6 +32,33 @@ func recordValueOf(result MailResult, protocol, key string) string {
 	return ""
 }
 
+// errorTXTResolver fails every TXT lookup with a transport error, not
+// absence: a resolver outage, never evidence. It embeds fakeResolver
+// for the protocols the test does not exercise.
+type errorTXTResolver struct{ fakeResolver }
+
+func (errorTXTResolver) LookupTXT(_ context.Context, _ string) ([]string, error) {
+	return nil, fmt.Errorf("read udp: i/o timeout")
+}
+
+// TestMailVerdictTransportFailureIsNotEvidence pins the fail-soft rule:
+// a resolver outage on the SPF lookup leaves Spoofable false and the
+// verdict records "unknown", never the high "is spoofable" finding.
+func TestMailVerdictTransportFailureIsNotEvidence(t *testing.T) {
+	result, err := RunMail(context.Background(), &errorTXTResolver{}, "example.com")
+	if err != nil {
+		t.Fatalf("RunMail: %v", err)
+	}
+	if result.Spoofable {
+		t.Fatal("transport failure must never flip Spoofable to true")
+	}
+	for _, finding := range result.Findings {
+		if finding.Protocol == "verdict" && strings.Contains(finding.Detail, "spoofable") {
+			t.Fatalf("verdict must not claim spoofability on an outage: %+v", finding)
+		}
+	}
+}
+
 // TestRunMailDMARCUppercaseVersion pins the live-target case: the live
 // record reads v=DMARC1 and the matcher must not drop it for case.
 func TestRunMailDMARCUppercaseVersion(t *testing.T) {

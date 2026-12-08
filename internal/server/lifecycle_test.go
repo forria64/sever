@@ -5,8 +5,9 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
-	"strings"
 	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // normalizeMap round-trips the handler output through JSON so shape
@@ -48,50 +49,86 @@ func TestToolLifecycle(t *testing.T) {
 	}
 }
 
+// decodeOutcome extracts the structured refusal/failure shape from an
+// error result; nil for a success result. The structured value must
+// be json.RawMessage: a plain []byte marshals as a base64 string on
+// the wire, which structured clients cannot branch on.
+func decodeOutcome(t *testing.T, res *mcp.CallToolResult) *ToolOutcome {
+	t.Helper()
+	if res == nil || !res.IsError {
+		return nil
+	}
+	raw, ok := res.StructuredContent.(json.RawMessage)
+	if !ok {
+		t.Fatalf("structured content type %T, want json.RawMessage", res.StructuredContent)
+	}
+	var outcome ToolOutcome
+	if err := json.Unmarshal(raw, &outcome); err != nil {
+		t.Fatalf("outcome decode: %v", err)
+	}
+	return &outcome
+}
+
 // runOp dispatches one op row through the same handler functions the
 // SDK tool bindings call.
 func (h *harness) runOp(test op) error {
+	h.lastOutcome = nil
 	switch test.Tool {
 	case "probe":
-		_, out, err := h.server.probe(context.Background(), nil, probeInput{Domain: test.Domain})
+		res, out, err := h.server.probe(context.Background(), nil, probeInput{Domain: test.Domain})
 		if err != nil {
 			return err
 		}
+		h.lastOutcome = decodeOutcome(h.t, res)
 		h.t.Logf("probe: domain=%s run_id=%d", out.Domain, out.RunID)
 		h.lastProbe = &out
 		return nil
 	case "list_targets":
-		_, rows, err := h.server.listTargets(context.Background(), nil, listTargetsInput{})
+		res, rows, err := h.server.listTargets(context.Background(), nil, listTargetsInput{})
 		if err != nil {
 			return err
 		}
+		h.lastOutcome = decodeOutcome(h.t, res)
 		h.lastList = rows
 		return nil
+	case "target_status":
+		res, out, err := h.server.targetStatus(context.Background(), nil, targetStatusInput{
+			Domain: test.Domain,
+		})
+		if err != nil {
+			return err
+		}
+		h.lastOutcome = decodeOutcome(h.t, res)
+		h.lastStatus = out
+		return nil
 	case "view_target":
-		_, out, err := h.server.viewTarget(context.Background(), nil, viewTargetInput{
+		res, out, err := h.server.viewTarget(context.Background(), nil, viewTargetInput{
 			Domain: test.Domain, Section: test.Section, Query: test.Query, Limit: test.Limit,
 		})
 		if err != nil {
 			return err
 		}
+		h.lastOutcome = decodeOutcome(h.t, res)
 		h.lastView = normalizeMap(h.t, out)
 		return nil
 	case "logs":
-		_, out, err := h.server.logs(context.Background(), nil, logsInput{
+		res, out, err := h.server.logs(context.Background(), nil, logsInput{
 			Domain: test.Domain, Tail: test.Tail,
 		})
 		if err != nil {
 			return err
 		}
+		h.lastOutcome = decodeOutcome(h.t, res)
 		h.lastLogs = normalizeMap(h.t, out)
 		return nil
 	case "clear_targets":
-		_, out, err := h.server.clearTargets(context.Background(), nil, clearTargetsInput{
+		res, out, err := h.server.clearTargets(context.Background(), nil, clearTargetsInput{
 			Domain: test.Domain, Confirm: test.Confirm,
 		})
 		if err != nil {
 			return err
 		}
+		h.lastOutcome = decodeOutcome(h.t, res)
 		h.lastClear = normalizeMap(h.t, out)
 		return nil
 	default:
@@ -102,15 +139,6 @@ func (h *harness) runOp(test op) error {
 // checkWant evaluates the expected shape for one op row.
 func checkWant(t *testing.T, want map[string]any, h *harness, opErr error) {
 	t.Helper()
-	if message, hasError := want["error"]; hasError {
-		if opErr == nil {
-			t.Fatalf("expected error containing %q, got none", message)
-		}
-		if !strings.Contains(opErr.Error(), toString(message)) {
-			t.Fatalf("error mismatch: %v", opErr)
-		}
-		return
-	}
 	if opErr != nil {
 		t.Fatalf("unexpected error: %v", opErr)
 	}
@@ -137,6 +165,16 @@ func checkWant(t *testing.T, want map[string]any, h *harness, opErr error) {
 // lookup resolves a want key against the last op's output.
 func (h *harness) lookup(key string) (any, bool) {
 	switch key {
+	case "outcome_status":
+		if h.lastOutcome == nil {
+			return nil, false
+		}
+		return h.lastOutcome.Status, true
+	case "outcome_reason":
+		if h.lastOutcome == nil {
+			return nil, false
+		}
+		return h.lastOutcome.Reason, true
 	case "status":
 		if h.lastProbe == nil {
 			return nil, false
@@ -145,10 +183,19 @@ func (h *harness) lookup(key string) (any, bool) {
 	case "count":
 		return len(h.lastList), true
 	case "state":
+		if h.lastStatus.Stage != "" || h.lastStatus.RunID != 0 {
+			return h.lastStatus.State, true
+		}
 		if len(h.lastList) == 0 {
 			return nil, false
 		}
 		return h.lastList[0].State, true
+	case "stage":
+		return h.lastStatus.Stage, true
+	case "done":
+		return h.lastStatus.Done, true
+	case "total":
+		return h.lastStatus.Total, true
 	case "domain":
 		if value, ok := h.lastView["domain"]; ok {
 			return value, true

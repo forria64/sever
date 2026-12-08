@@ -84,11 +84,14 @@ func isFormFieldName(name string) bool {
 	return true
 }
 
+// apiActionPattern is the /api/-shaped submit target for a
+// reconstructed form; compiled once, the package convention.
+var apiActionPattern = regexp.MustCompile(`["'](/api/[a-zA-Z0-9_\-./]{2,80})["']`)
+
 // firstAPIAction returns the first /api/-shaped path in the bundle,
 // the most likely submit target for a reconstructed form.
 func firstAPIAction(text string) string {
-	pattern := regexp.MustCompile(`["'](/api/[a-zA-Z0-9_\-./]{2,80})["']`)
-	match := pattern.FindStringSubmatch(text)
+	match := apiActionPattern.FindStringSubmatch(text)
 	if match == nil {
 		return ""
 	}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -128,5 +129,34 @@ func TestRedirectHopsCapped(t *testing.T) {
 	}
 	if !errors.Is(err, ErrSelfRedirect) {
 		t.Fatalf("hop cap must surface the self-redirect sentinel: %v", err)
+	}
+}
+
+// TestSameHostSchemeDowngradeRefused pins the redirect policy's scheme
+// check: an https-to-http redirect on the same host is a downgrade and
+// is recorded, never followed. The policy function runs directly with
+// synthetic URLs because a test server cannot serve https.
+func TestSameHostSchemeDowngradeRefused(t *testing.T) {
+	req, err := http.NewRequest(http.MethodGet, "http://example.com/next", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	via := []*http.Request{
+		{Method: http.MethodGet, URL: func() *url.URL {
+			u, _ := url.Parse("https://example.com/start")
+			return u
+		}()},
+	}
+	err = redirectPolicy(req, via, 5)
+	if err == nil {
+		t.Fatal("https-to-http same-host downgrade must not be followed")
+	}
+	if !errors.Is(err, ErrCrossHostRedirect) {
+		t.Fatalf("downgrade must surface the cross-host sentinel: %v", err)
+	}
+	// The same scheme on both sides still follows.
+	req.URL, _ = url.Parse("https://example.com/next")
+	if err := redirectPolicy(req, via, 5); err != nil {
+		t.Fatalf("same-host same-scheme redirect must follow: %v", err)
 	}
 }
