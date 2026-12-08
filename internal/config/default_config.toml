@@ -50,24 +50,26 @@ takeover_max_candidates = 50
 # disables every dork source entirely.
 dorks = ["site:{domain} -site:www.{domain}"]
 
-# Dork engines that run. Registered engines: duckduckgo, bing, brave,
+# Dork engines that run. Registered engines: duckduckgo, bing,
 # mojeek, yandex. An empty list runs all registered engines.
 # DuckDuckGo's anomaly detector blocks datacenter and flagged IPs with
 # a JS challenge no plain HTTP client can solve; the ddgs-shaped POST
 # engine still gets results from clean residential IPs. Mojeek runs
-# its own index and is the least block-prone; Yandex serves the
-# site-search serp without an API key.
-dork_engines = ["duckduckgo", "bing", "brave", "mojeek", "yandex"]
+# its own index; its proof-of-work captcha is solved automatically
+# before the walk. Brave was dropped: its TLS/JA3 fingerprinting
+# defeats plain HTTP clients, and its keyless endpoint requires
+# per-query payment.
+dork_engines = ["duckduckgo", "bing", "mojeek", "yandex"]
 
 # Per-source timeout budget for each dork source. Pagination is slow
 # by design: the engines want seconds between pages.
 dork_timeout_seconds = 120
 
-# Seconds between requests to each search engine. DuckDuckGo flags
-# fast pagination as bot traffic; Bing and Brave are stricter still.
-ddg_pace_seconds = 4.0
+# Seconds between requests to each search engine. DuckDuckGo's
+# anomaly detector is pacing-sensitive on flagged IPs; a wide gap
+# costs little because the dork walk is only a handful of requests.
+ddg_pace_seconds = 10.0
 bing_pace_seconds = 15.0
-brave_pace_seconds = 15.0
 mojeek_pace_seconds = 10.0
 yandex_pace_seconds = 15.0
 

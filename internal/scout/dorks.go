@@ -1,11 +1,18 @@
 package scout
 
 import (
+	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"net/url"
 	"regexp"
 	"strings"
@@ -40,15 +47,9 @@ const (
 	// first= offset advances by the same step.
 	bingResultsPerPage = 20
 
-	// ddgResultsPerPage is the documented DuckDuckGo html-endpoint
-	// page size; the s offset advances by the same step.
-	ddgResultsPerPage = 15
-
-	// mojeekResultsPerPage and braveResultsPerPage are the page sizes
-	// the two engines answer with; the s and offset parameters
-	// advance by the same steps.
+	// mojeekResultsPerPage is the page size Mojeek answers with; the
+	// s offset advances by the same step.
 	mojeekResultsPerPage = 10
-	braveResultsPerPage  = 20
 )
 
 // dorkRetryBackoff is the pause before the single retry of a blocked
@@ -59,9 +60,6 @@ var dorkRetryBackoff = 10 * time.Second
 // the target replaces.
 const dorkDomainToken = "{domain}"
 
-// captchaPattern marks a 200 body as a block page rather than an
-// empty result set. Generic strings only: engine markup changes, the
-// concept of a captcha does not.
 // captchaPattern marks a 200 body as a block page rather than an
 // empty result set. Generic strings only: engine markup changes, the
 // concept of a captcha does not.
@@ -130,15 +128,17 @@ func pageFetcher(httpClient *http.Client) pageFetch {
 	}
 }
 
-// dorkEngine holds one engine's pacing, per-page request
-// construction, and engine-specific request headers. build returns an
-// empty rawURL when pagination must stop, with a note explaining why
-// if the stop is not a plain exhaustion.
+// dorkEngine holds one engine's pacing, per-page request construction,
+// engine-specific request headers, and an optional prepare hook that
+// runs once before the engine's walk (Mojeek's captcha solve). build
+// returns an empty rawURL when pagination must stop, with a note
+// explaining why if the stop is not a plain exhaustion.
 type dorkEngine struct {
 	name    string
 	pace    float64
 	build   func(dork string, page int, prevBody []byte) (method, rawURL string, form url.Values, note string)
 	headers map[string]string
+	prepare func(ctx context.Context, fetch pageFetch) error
 }
 
 // ddgEngine walks the DuckDuckGo html endpoint entirely by POST, in
@@ -146,10 +146,12 @@ type dorkEngine struct {
 // (ddgs v8.0.2): a minimal payload {q, b, kl} with no vqd/o/api
 // fingerprint fields, and the endpoint-specific Referer plus
 // Sec-Fetch-User headers a browser navigation would carry. Pagination
-// advances by the documented s offset (10 + 15*(page-2)); the hidden
-// form tokens on the served page are still preferred when present
-// because they track server-side pagination state, with the offset
-// arithmetic as the fallback.
+// resubmits the hidden form tokens (s, dc, vqd) extracted from the
+// served page; without vqd the walk stops, because a vqd-less page-2
+// request is the conclusive bot signal DDG's blocker keys on and
+// every such request burns IP reputation. The TLS layer carries the
+// Firefox ClientHello (fingerprintTransport): a Firefox UA over the
+// Go-stdlib hello is the mismatch the detector scores hardest.
 func ddgEngine(pace float64) dorkEngine {
 	const endpoint = "https://html.duckduckgo.com/html/"
 	return dorkEngine{
@@ -163,14 +165,20 @@ func ddgEngine(pace float64) dorkEngine {
 		build: func(dork string, page int, prevBody []byte) (string, string, url.Values, string) {
 			form := url.Values{"q": {dork}, "b": {""}, "kl": {"us-en"}}
 			if page > 1 {
-				if tokens := formTokens(prevBody); tokens.Get("s") != "" {
-					for _, key := range []string{"s", "dc", "vqd"} {
-						if value := tokens.Get(key); value != "" {
-							form.Set(key, value)
-						}
+				tokens := formTokens(prevBody)
+				if tokens.Get("vqd") == "" || tokens.Get("s") == "" {
+					// Paginating without vqd is an explicit bot
+					// signal to DDG (their blocker treats a page-2
+					// request without it as conclusive) that costs
+					// IP reputation. Stopping the walk here is the
+					// conservative move the SearXNG engine makes.
+					return "", "", nil,
+						fmt.Sprintf("pagination ended after page %d: no form tokens", page-1)
+				}
+				for _, key := range []string{"s", "dc", "vqd"} {
+					if value := tokens.Get(key); value != "" {
+						form.Set(key, value)
 					}
-				} else {
-					form.Set("s", fmt.Sprintf("%d", 10+(page-2)*ddgResultsPerPage))
 				}
 			}
 			return http.MethodPost, endpoint, form, ""
@@ -194,40 +202,25 @@ func bingEngine(pace float64) dorkEngine {
 	}
 }
 
-// braveEngine paginates Brave Search with a plain GET offset=
-// parameter, in the shape the ddgs library uses: source=web pins the
-// web vertical, offset counts pages from zero.
-func braveEngine(pace float64) dorkEngine {
-	return dorkEngine{
-		name: "brave",
-		pace: pace,
-		headers: map[string]string{
-			"Referer":        "https://search.brave.com/",
-			"Sec-Fetch-User": "?1",
-			"Sec-Fetch-Mode": "navigate",
-		},
-		build: func(dork string, page int, _ []byte) (string, string, url.Values, string) {
-			raw := "https://search.brave.com/search?q=" + url.QueryEscape(dork) + "&source=web"
-			if page > 1 {
-				raw += fmt.Sprintf("&offset=%d", page-1)
-			}
-			return http.MethodGet, raw, nil, ""
-		},
-	}
-}
-
-// mojeekEngine paginates Mojeek with a plain GET s= result offset.
-// Mojeek runs its own index and answers browser-shaped GETs without
-// cookies; the ddgs shape carries a region cookie we skip because the
-// extraction is hostname-regex based, locale-independent.
+// mojeekEngine paginates Mojeek with a plain GET s= result offset,
+// never on the first page: an explicit s=0 there triggers Mojeek's
+// rate limiter (pinned by the SearXNG implementation). The prepare
+// hook solves the ALTCHA proof-of-work captcha Mojeek serves to
+// automated traffic and plants the resulting chllg cookie in the
+// dork fetcher's cookie jar, so the walk's requests carry session
+// state the plain requests lack.
 func mojeekEngine(pace float64) dorkEngine {
 	return dorkEngine{
 		name: "mojeek",
 		pace: pace,
+		headers: map[string]string{
+			"Referer": "https://www.mojeek.com/",
+		},
+		prepare: prepareMojeek,
 		build: func(dork string, page int, _ []byte) (string, string, url.Values, string) {
 			raw := "https://www.mojeek.com/search?q=" + url.QueryEscape(dork)
 			if page > 1 {
-				raw += fmt.Sprintf("&s=%d", (page-1)*mojeekResultsPerPage+1)
+				raw += fmt.Sprintf("&s=%d", (page-1)*mojeekResultsPerPage)
 			}
 			return http.MethodGet, raw, nil, ""
 		},
@@ -266,6 +259,173 @@ func yandexSearchID() int {
 	return 1000000 + rand.IntN(9000000)
 }
 
+// Mojeek's automated-traffic gate is an ALTCHA proof-of-work: the
+// captcha challenge is a PBKDF2 derivation the client must grind
+// through, and the solved token becomes the chllg cookie that
+// authenticates the search requests. The shape and the solver loop
+// mirror the SearXNG implementation, which is the maintained public
+// reference; a stale or missing token gets a captcha page under 200
+// that blockReason catches.
+
+const (
+	// mojeekBaseURL is the site root for search, captcha, and cookie
+	// scoping.
+	mojeekBaseURL = "https://www.mojeek.com"
+
+	// altchaMaxCounter bounds the proof-of-work grind: the SearXNG
+	// reference solver gives up at 1000 iterations, and a challenge
+	// needing more than that is not one we want to solve.
+	altchaMaxCounter = 1000
+
+	// altchaMinTime and altchaMaxTime mimic the human solve time the
+	// ALTCHA widget reports alongside the proof.
+	altchaMinTime = 100
+	altchaMaxTime = 200
+)
+
+// prepareMojeek solves the ALTCHA challenge and plants the chllg
+// cookie into the fetcher's cookie jar. Failure is reported, not
+// swallowed: the engine's walk still runs and the captcha page it
+// meets lands in the source-problem notes.
+func prepareMojeek(ctx context.Context, fetch pageFetch) error {
+	challenge, err := fetchAltchaChallenge(ctx, fetch)
+	if err != nil {
+		return err
+	}
+	derivedKey, counter, ok := solveAltcha(challenge)
+	if !ok {
+		return fmt.Errorf("altcha proof-of-work exceeded %d iterations", altchaMaxCounter)
+	}
+	if err := verifyAltcha(ctx, fetch, challenge, derivedKey, counter); err != nil {
+		return err
+	}
+	return nil
+}
+
+// altchaChallenge mirrors the JSON the challenge endpoint serves.
+// The algorithm field reads like "PBKDF2/SHA-256"; only the hash part
+// is consumed, and unsupported algorithms fail the solve.
+type altchaChallenge struct {
+	Algorithm  string `json:"algorithm"`
+	Salt       string `json:"salt"`
+	Nonce      string `json:"nonce"`
+	Cost       int    `json:"cost"`
+	KeyLength  int    `json:"keyLength"`
+	KeyPrefix  string `json:"keyPrefix"`
+	MaxNumber  int    `json:"maxnumber"`
+	Signature  string `json:"signature"`
+	Challenge_ string `json:"challenge"`
+}
+
+// fetchAltchaChallenge GETs the challenge endpoint and decodes the
+// JSON body.
+func fetchAltchaChallenge(ctx context.Context, fetch pageFetch) (*altchaChallenge, error) {
+	status, body, err := fetch(ctx, http.MethodGet, mojeekBaseURL+"/captcha/challenge", nil, nil)
+	if err != nil {
+		return nil, fmt.Errorf("challenge request: %w", err)
+	}
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("challenge request: http %d", status)
+	}
+	var challenge altchaChallenge
+	if err := json.Unmarshal(body, &challenge); err != nil {
+		return nil, fmt.Errorf("challenge decode: %w", err)
+	}
+	return &challenge, nil
+}
+
+// solveAltcha grinds the PBKDF2 derivation until the derived key
+// starts with the challenge's keyPrefix, mirroring the ALTCHA spec
+// and the SearXNG solver. The counter encodes as big-endian uint32
+// appended to the nonce.
+func solveAltcha(challenge *altchaChallenge) (derivedKey string, counter int, solved bool) {
+	nonce, err := hex.DecodeString(challenge.Nonce)
+	if err != nil {
+		return "", 0, false
+	}
+	salt, err := hex.DecodeString(challenge.Salt)
+	if err != nil {
+		return "", 0, false
+	}
+	keyPrefix, err := hex.DecodeString(challenge.KeyPrefix)
+	if err != nil {
+		return "", 0, false
+	}
+	algorithm := strings.ToLower(strings.TrimPrefix(
+		strings.ToLower(challenge.Algorithm), "pbkdf2/"))
+	algorithm = strings.ReplaceAll(algorithm, "-", "")
+	if algorithm != "sha256" {
+		// Only the algorithm the SearXNG reference handles is
+		// implemented; anything else fails the solve.
+		return "", 0, false
+	}
+	for counter := 0; counter < altchaMaxCounter; counter++ {
+		secret := append(append([]byte{}, nonce...),
+			byte(counter>>24), byte(counter>>16), byte(counter>>8), byte(counter&0xff))
+		key := pbkdf2Sha256(secret, salt, challenge.Cost, challenge.KeyLength)
+		if bytes.HasPrefix(key, keyPrefix) {
+			return hex.EncodeToString(key), counter, true
+		}
+	}
+	return "", 0, false
+}
+
+// pbkdf2Sha256 is the PBKDF2-HMAC-SHA256 loop from RFC 2898 with a
+// single output block, hand-rolled because x/crypto would be the only
+// dependency for one call site.
+func pbkdf2Sha256(secret, salt []byte, iterations, keyLength int) []byte {
+	blocks := (keyLength + sha256.Size - 1) / sha256.Size
+	out := make([]byte, 0, blocks*sha256.Size)
+	for block := 1; block <= blocks; block++ {
+		// U1 = HMAC(secret, salt || INT(block))
+		mac := hmac.New(sha256.New, secret)
+		mac.Write(salt)
+		mac.Write([]byte{byte(block >> 24), byte(block >> 16), byte(block >> 8), byte(block)})
+		u := mac.Sum(nil)
+		t := append([]byte{}, u...)
+		for i := 1; i < iterations; i++ {
+			mac.Reset()
+			mac.Write(u)
+			u = mac.Sum(u[:0])
+			for j := range u {
+				t[j] ^= u[j]
+			}
+		}
+		out = append(out, t...)
+	}
+	return out[:keyLength]
+}
+
+// verifyAltcha posts the solution to the verify endpoint as the
+// multipart altcha field the widget uses, in the SearXNG shape. The
+// verify response sets the chllg cookie; the cookie jar on the dork
+// client captures it, and the walk's requests carry it.
+func verifyAltcha(
+	ctx context.Context, fetch pageFetch, challenge *altchaChallenge, derivedKey string, counter int,
+) error {
+	solution := map[string]any{
+		"challenge": challenge,
+		"solution": map[string]any{
+			"counter":    counter,
+			"derivedKey": derivedKey,
+			"time":       altchaMinTime + rand.IntN(altchaMaxTime-altchaMinTime+1),
+		},
+	}
+	payload, err := json.Marshal(solution)
+	if err != nil {
+		return fmt.Errorf("solution encode: %w", err)
+	}
+	form := url.Values{"altcha": {base64.StdEncoding.EncodeToString(payload)}}
+	status, _, err := fetch(ctx, http.MethodPost, mojeekBaseURL+"/captcha/verify", form, nil)
+	if err != nil {
+		return fmt.Errorf("verify request: %w", err)
+	}
+	if status != http.StatusOK {
+		return fmt.Errorf("verify request: http %d", status)
+	}
+	return nil
+}
+
 // formTokens collects the name/value pairs of every input tag in the
 // body, last tag wins, attribute order agnostic.
 func formTokens(body []byte) url.Values {
@@ -288,16 +448,46 @@ func formTokens(body []byte) url.Values {
 }
 
 // dorkFetchers builds the dork source entries for the RunEnum
-// fan-out. An empty dork list returns nil: the feature is off.
+// fan-out. An empty dork list returns nil: the feature is off. The
+// shared client is shallow-copied with a dedicated cookie jar: dork
+// engines are the only consumers that need session state (Mojeek's
+// chllg token), and isolating the jar keeps that state from leaking
+// into the other enum sources sharing the client's transport.
 func dorkFetchers(httpClient *http.Client, target string, opts DorkOptions) []sourceEntry {
 	if len(opts.Dorks) == 0 {
 		return nil
 	}
-	fetch := pageFetcher(httpClient)
+	// dorkClient carries the parroted Firefox TLS fingerprint: the
+	// browser user agent over a Go-stdlib ClientHello is exactly the
+	// mismatch DuckDuckGo's anomaly detector keys on (searxng issue
+	// 6931), so the dork exchanges open TLS with a Firefox hello. The
+	// cookie jar stays dedicated for the same isolation reason as
+	// before.
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		// A jar construction failure is not survivable for engines
+		// that need cookies; treat it as no dork sources this run.
+		return nil
+	}
+	dorkClient := &http.Client{Jar: jar}
+	if httpClient != nil {
+		dorkClient.Timeout = httpClient.Timeout
+		dorkClient.CheckRedirect = httpClient.CheckRedirect
+		if shared, ok := httpClient.Transport.(*http.Transport); ok {
+			dorkClient.Transport = newFingerprintTransport(shared)
+		}
+	}
+	fetch := pageFetcher(dorkClient)
+	return dorkEngineEntries(fetch, target, opts)
+}
+
+// dorkEngineEntries filters the registered engines against the config
+// list and wraps each into a sourceEntry carrying the shared fetch.
+// The seam keeps the entry wiring testable with a stub fetch.
+func dorkEngineEntries(fetch pageFetch, target string, opts DorkOptions) []sourceEntry {
 	all := []dorkEngine{
 		ddgEngine(opts.PaceDDG),
 		bingEngine(opts.PaceBing),
-		braveEngine(opts.PaceBrave),
 		mojeekEngine(opts.PaceMojeek),
 		yandexEngine(opts.PaceYandex),
 	}
@@ -323,6 +513,11 @@ func dorkFetchers(httpClient *http.Client, target string, opts DorkOptions) []so
 			name:    engine.name,
 			timeout: time.Duration(opts.TimeoutSeconds) * time.Second,
 			run: func(ctx context.Context) ([]string, int, error) {
+				if engine.prepare != nil {
+					if err := engine.prepare(ctx, fetch); err != nil {
+						return nil, 0, fmt.Errorf("preparing %s: %w", engine.name, err)
+					}
+				}
 				return runDorkSource(ctx, fetch, engine, target, opts)
 			},
 		})

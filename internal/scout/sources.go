@@ -82,7 +82,6 @@ type DorkOptions struct {
 	TimeoutSeconds int
 	PaceDDG        float64
 	PaceBing       float64
-	PaceBrave      float64
 	PaceMojeek     float64
 	PaceYandex     float64
 	MaxPages       int

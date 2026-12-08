@@ -89,19 +89,19 @@ func TestDorkDefaultsLoad(t *testing.T) {
 	if len(cfg.Scout.Dorks) != 1 || !strings.Contains(cfg.Scout.Dorks[0], "{domain}") {
 		t.Fatalf("default dork list missing: %v", cfg.Scout.Dorks)
 	}
-	wantEngines := []string{"duckduckgo", "bing", "brave", "mojeek", "yandex"}
+	wantEngines := []string{"duckduckgo", "bing", "mojeek", "yandex"}
 	if !slices.Equal(cfg.Scout.DorkEngines, wantEngines) {
 		t.Fatalf("default dork engines wrong: %v", cfg.Scout.DorkEngines)
 	}
 	if cfg.Scout.DorkTimeoutSeconds != 120 {
 		t.Fatalf("dork_timeout_seconds = %d, want 120", cfg.Scout.DorkTimeoutSeconds)
 	}
-	if cfg.Scout.DDGPaceSeconds != 4.0 || cfg.Scout.BingPaceSeconds != 15.0 {
+	if cfg.Scout.DDGPaceSeconds != 10.0 || cfg.Scout.BingPaceSeconds != 15.0 {
 		t.Fatalf("pace defaults wrong: ddg=%v bing=%v", cfg.Scout.DDGPaceSeconds, cfg.Scout.BingPaceSeconds)
 	}
-	if cfg.Scout.BravePaceSeconds != 15.0 || cfg.Scout.MojeekPaceSeconds != 10.0 || cfg.Scout.YandexPaceSeconds != 15.0 {
-		t.Fatalf("pace defaults wrong: brave=%v mojeek=%v yandex=%v",
-			cfg.Scout.BravePaceSeconds, cfg.Scout.MojeekPaceSeconds, cfg.Scout.YandexPaceSeconds)
+	if cfg.Scout.MojeekPaceSeconds != 10.0 || cfg.Scout.YandexPaceSeconds != 15.0 {
+		t.Fatalf("pace defaults wrong: mojeek=%v yandex=%v",
+			cfg.Scout.MojeekPaceSeconds, cfg.Scout.YandexPaceSeconds)
 	}
 	if cfg.Scout.DorkMaxPages != 5 || cfg.Scout.MaxDorkRequests != 30 {
 		t.Fatalf("cap defaults wrong: pages=%d requests=%d", cfg.Scout.DorkMaxPages, cfg.Scout.MaxDorkRequests)

@@ -61,7 +61,6 @@ type ScoutConfig struct {
 	DorkTimeoutSeconds int      `toml:"dork_timeout_seconds"`
 	DDGPaceSeconds     float64  `toml:"ddg_pace_seconds"`
 	BingPaceSeconds    float64  `toml:"bing_pace_seconds"`
-	BravePaceSeconds   float64  `toml:"brave_pace_seconds"`
 	MojeekPaceSeconds  float64  `toml:"mojeek_pace_seconds"`
 	YandexPaceSeconds  float64  `toml:"yandex_pace_seconds"`
 	DorkMaxPages       int      `toml:"dork_max_pages"`
@@ -332,7 +331,6 @@ func (c *Config) Validate() error {
 	positiveInt("scout", "dork_timeout_seconds", c.Scout.DorkTimeoutSeconds)
 	positiveFloat("scout", "ddg_pace_seconds", c.Scout.DDGPaceSeconds)
 	positiveFloat("scout", "bing_pace_seconds", c.Scout.BingPaceSeconds)
-	positiveFloat("scout", "brave_pace_seconds", c.Scout.BravePaceSeconds)
 	positiveFloat("scout", "mojeek_pace_seconds", c.Scout.MojeekPaceSeconds)
 	positiveFloat("scout", "yandex_pace_seconds", c.Scout.YandexPaceSeconds)
 	positiveInt("scout", "dork_max_pages", c.Scout.DorkMaxPages)
@@ -349,7 +347,7 @@ func (c *Config) Validate() error {
 		// The set mirrors scout's registered engines; config imports
 		// nothing internal, so the names cannot be shared.
 		switch engine {
-		case "duckduckgo", "bing", "brave", "mojeek", "yandex":
+		case "duckduckgo", "bing", "mojeek", "yandex":
 		default:
 			errs = append(errs, fmt.Errorf(
 				"scout.dork_engines[%d] is not a registered dork engine (duckduckgo, bing), got %q",
