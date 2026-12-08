@@ -96,15 +96,23 @@ func dialContext(ctx context.Context, addr string, inner *http.Transport) (net.C
 }
 
 // tlsHandshake runs the utls handshake with the parroted Firefox
-// ClientHello. ALPN inside the parrot offers h2 and http/1.1, so the
-// negotiated protocol matches the browser profile and the stdlib
-// transport can speak HTTP/2 over the connection.
+// ClientHello. The ALPN is pinned to http/1.1: the one-shot stdlib
+// transport that receives the established connection speaks HTTP/1.x
+// only (ForceAttemptHTTP2 does not cover connections arriving through
+// DialTLSContext), and an h2-negotiated connection would be read as
+// HTTP/1.1, producing malformed-frame transport errors. A Firefox
+// hello with http/1.1 ALPN is still a coherent browser shape -
+// Firefox itself negotiates h2, but HTTP/1.1 over the parroted hello
+// is a fingerprint the engines accept.
 func (t *fingerprintTransport) tlsHandshake(conn net.Conn, host string, ctx context.Context) (net.Conn, error) {
 	hostname, _, err := net.SplitHostPort(host)
 	if err != nil {
 		hostname = host
 	}
-	config := &utls.Config{ServerName: hostname}
+	config := &utls.Config{
+		ServerName: hostname,
+		NextProtos: []string{"http/1.1"},
+	}
 	uConn := utls.UClient(conn, config, t.helloID)
 	if err := uConn.HandshakeContext(ctx); err != nil {
 		return nil, err
@@ -123,26 +131,14 @@ func roundtripOnConn(inner *http.Transport, conn net.Conn, req *http.Request) (*
 	// support, timeouts) without its dial hooks.
 	transportProxy := inner.Proxy
 	transport.Proxy = transportProxy
-	if forceHTTP2(conn) {
-		transport.ForceAttemptHTTP2 = true
-	}
-	// The stdlib transport only talks TLS over its own dial path;
-	// to hand it an already-established TLS connection, wrap the
-	// request in a one-shot client keyed on a fixed conn pool.
+	// The connection arrives already TLS-established with http/1.1
+	// negotiated; no HTTP/2 attempt here, by contract with the
+	// handshake above.
 	resp, err := oneShotRoundtrip(transport, conn, req)
 	if err != nil {
 		return nil, err
 	}
 	return resp, nil
-}
-
-// forceHTTP2 reports whether the negotiated ALPN on the connection
-// selected h2, which the stdlib transport needs to know.
-func forceHTTP2(conn net.Conn) bool {
-	if uConn, ok := conn.(*utls.UConn); ok {
-		return uConn.ConnectionState().NegotiatedProtocol == "h2"
-	}
-	return false
 }
 
 // oneShotRoundtrip drives the stdlib HTTP machinery over an
