@@ -18,8 +18,6 @@ const (
 	archiveTimeoutSeconds  = 75
 	archiveWorkers         = 4
 	waybackRowLimit        = 50000
-	otxPageSize            = 100
-	otxPageLimit           = 100
 	commonCrawlResultLimit = 5000
 	urlscanPageSize        = 100
 	urlscanPageLimit       = 10
@@ -67,9 +65,6 @@ func RunArchives(
 	fetchers := []fetcher{
 		{"wayback", func(ctx context.Context) ([]string, error) {
 			return fetchWayback(ctx, httpClient, target, waybackRowLimit)
-		}},
-		{"otx", func(ctx context.Context) ([]string, error) {
-			return fetchOTXURLs(ctx, httpClient, target, otxPageSize*otxPageLimit)
 		}},
 		{"commoncrawl", func(ctx context.Context) ([]string, error) {
 			return fetchCommonCrawl(ctx, httpClient, target, commonCrawlResultLimit)
@@ -203,12 +198,22 @@ func fetchWayback(ctx context.Context, httpClient *http.Client, target string, l
 	return urls, nil
 }
 
+// fetchOTXURLs is unreferenced: OTX began returning 403 for keyless
+// url_list calls (the /general section still answers), so the source
+// was dropped from the archive pull rather than warning on every run.
+// The service may re-open keyless indicator access; the code stays.
+//
+//nolint:unused // dormant service adapter, kept for re-enablement
 func fetchOTXURLs(ctx context.Context, httpClient *http.Client, target string, limit int) ([]string, error) {
+	const (
+		pageSize  = 100
+		pageLimit = 100
+	)
 	var urls []string
-	for page := 1; page <= otxPageLimit && len(urls) < limit; page++ {
+	for page := 1; page <= pageLimit && len(urls) < limit; page++ {
 		endpoint := fmt.Sprintf(
 			"%s/%s/url_list?limit=%d&page_num=%d",
-			otxEndpoint, url.PathEscape(target), otxPageSize, page)
+			otxEndpoint, url.PathEscape(target), pageSize, page)
 		var payload struct {
 			URLList []struct {
 				URL string `json:"url"`
