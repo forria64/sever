@@ -297,6 +297,9 @@ func prepareMojeek(ctx context.Context, fetch pageFetch) error {
 	if err != nil {
 		return err
 	}
+	if challenge.MaxNumber < 1 {
+		return fmt.Errorf("invalid altcha challenge (maxnumber %d)", challenge.MaxNumber)
+	}
 	derivedKey, counter, ok := solveAltcha(challenge)
 	if !ok {
 		return fmt.Errorf("altcha proof-of-work exceeded the solver bound (maxnumber %d)", challenge.MaxNumber)
@@ -343,14 +346,13 @@ func fetchAltchaChallenge(ctx context.Context, fetch pageFetch) (*altchaChalleng
 // starts with the challenge's keyPrefix, mirroring the ALTCHA spec
 // and the SearXNG solver. The counter encodes as big-endian uint32
 // appended to the nonce. The bound is the challenge's own maxnumber
-// clamped to altchaMaxCounter: a challenge whose maxnumber is absent
-// or inflated gets the hard cap, and one whose prefix needs more than
-// the cap fails the solve.
+// clamped to altchaMaxCounter: an inflated maxnumber gets the hard
+// cap, and one whose prefix needs more than the cap fails the solve.
+// A maxnumber below one empties the answer space [0, maxnumber) and
+// the grind range with it - prepareMojeek rejects that shape before
+// the solve, and reached directly the result is unsolved.
 func solveAltcha(challenge *altchaChallenge) (derivedKey string, counter int, solved bool) {
-	limit := altchaMaxCounter
-	if challenge.MaxNumber > 0 && challenge.MaxNumber < limit {
-		limit = challenge.MaxNumber
-	}
+	limit := min(challenge.MaxNumber, altchaMaxCounter)
 	nonce, err := hex.DecodeString(challenge.Nonce)
 	if err != nil {
 		return "", 0, false

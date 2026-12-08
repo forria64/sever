@@ -426,6 +426,10 @@ func TestSolveAltchaGrindsProofOfWork(t *testing.T) {
 		Cost:      10,
 		KeyLength: 32,
 		KeyPrefix: hex.EncodeToString(key[:4]),
+		// The bound must be explicit: a maxnumber below one is a
+		// degenerate challenge with an empty answer space, not a
+		// license to grind the hard cap (live-target case).
+		MaxNumber: 1000,
 	}
 	derived, gotCounter, solved := solveAltcha(challenge)
 	if !solved {
@@ -554,6 +558,44 @@ func TestSolveAltchaHonorsChallengeMaxNumber(t *testing.T) {
 	challenge.KeyPrefix = "ffffffffffff"
 	if _, _, solved := solveAltcha(challenge); solved {
 		t.Fatal("solver ground past the hard cap")
+	}
+}
+
+func TestPrepareMojeekRejectsDegenerateChallenge(t *testing.T) {
+	// Live-target case: the challenge endpoint served maxnumber 0.
+	// The ALTCHA answer space is [0, maxnumber), so the challenge
+	// carries no valid answer; prepareMojeek must refuse it as
+	// invalid instead of grinding the hard cap and reporting a
+	// solver-bound failure against a bound of zero.
+	const degenerate = `{"algorithm":"PBKDF2/SHA-256","salt":"11223344",` +
+		`"nonce":"aabbccdd","cost":10,"keyLength":32,"keyPrefix":"aabb",` +
+		`"maxnumber":0,"signature":"sig","challenge":"chal"}`
+	stub := newStubFetch(map[string][]stubResponse{
+		"https://www.mojeek.com/captcha/challenge": {{status: 200, body: degenerate}},
+	})
+	err := prepareMojeek(context.Background(), stub.fetch)
+	if err == nil {
+		t.Fatal("prepare accepted a degenerate challenge")
+	}
+	if !strings.Contains(err.Error(), "invalid altcha challenge") {
+		t.Fatalf("error mislabels the degenerate challenge: %v", err)
+	}
+	if len(stub.requests) != 1 {
+		t.Fatalf("degenerate challenge must not reach verify: %d requests", len(stub.requests))
+	}
+	// The solver itself leaves the grind range empty on the same
+	// shape, so a direct caller cannot grind it either.
+	solverChallenge := &altchaChallenge{
+		Algorithm: "PBKDF2/SHA-256",
+		Salt:      "11223344",
+		Nonce:     "aabbccdd",
+		Cost:      10,
+		KeyLength: 32,
+		KeyPrefix: "aabb",
+		MaxNumber: 0,
+	}
+	if _, _, solved := solveAltcha(solverChallenge); solved {
+		t.Fatal("solver ground a degenerate maxnumber")
 	}
 }
 
