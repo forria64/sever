@@ -197,10 +197,6 @@ same way: somebody measured the cost of not having it.
 
 ## Development
 
-The six tools plus one embedded resource: `doc://sever/usage` carries
-the full usage doctrine (tools, pipeline stages, gate classes, sections)
-and is readable by any MCP client that supports resources.
-
 ```
 make check-full        # the quality gate
 ```
