@@ -50,22 +50,21 @@ takeover_max_candidates = 50
 # disables every dork source entirely.
 dorks = ["site:{domain} -site:www.{domain}"]
 
-# Dork engines. Three of them, wired and hungry: bing, mojeek,
-# yandex. An empty list runs the whole freak show. DuckDuckGo is the
-# bad voyage, and right now the voyage is cancelled: its anomaly
-# detector smells datacenter traffic the way a customs dog smells
-# goodies in a suitcase, and it answers with a JavaScript challenge no
-# plain HTTP client can talk its way out of. Three runs on flagged
-# IPs bought zero results, so the engine sits off the defaults until
-# somebody shows up with a clean residential IP - buy that lottery
-# ticket if you have one. Mojeek runs its own index, a lonely honest
-# machine, and we solve its proof-of-work captcha before the walk,
-# paying our computational debts like professionals. Brave is gone.
+# Dork engines. Four of them, wired and hungry: duckduckgo, bing,
+# mojeek, yandex. An empty list runs the whole freak show. DuckDuckGo
+# is the bad voyage: its anomaly detector smells datacenter traffic
+# the way a customs dog smells goodies in a suitcase, and it answers
+# with a JavaScript challenge no plain HTTP client can talk its way
+# out of. Three runs on flagged IPs bought zero results, so pace it
+# wide and expect nothing on a flagged IP. Mojeek runs its own index,
+# a lonely honest machine, and we solve its proof-of-work captcha
+# before the walk, paying our computational debts like professionals.
+# Brave is gone.
 # It fingerprinted our TLS handshake, priced its keyless endpoint in
 # stablecoins, and left us nothing worth winning. We dropped it and
 # did not look back.
 
-dork_engines = ["bing", "mojeek", "yandex"]
+dork_engines = ["duckduckgo", "bing", "mojeek", "yandex"]
 
 # Per-source timeout budget for each dork source. Pagination is slow
 # by design: the engines want seconds between pages.
