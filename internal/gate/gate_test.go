@@ -130,7 +130,7 @@ func TestWildcardPatternRecordedNeverProbed(t *testing.T) {
 	classifier := NewClassifier(attribution())
 	policy := NewPolicy(config.GateConfig{
 		ForceActive: []string{"*.example.com"},
-	})
+	}, nil)
 	decision := policy.Apply(classifier.Classify(Input{
 		Hostname: "*.example.com",
 		IPs:      []netip.Addr{netip.MustParseAddr("192.0.2.9")},
@@ -161,7 +161,7 @@ func TestPrivateRangeAlwaysPrivate(t *testing.T) {
 }
 
 func TestPolicyTable(t *testing.T) {
-	policy := NewPolicy(config.GateConfig{})
+	policy := NewPolicy(config.GateConfig{}, nil)
 	cases := []struct {
 		class Class
 		want  Action
@@ -187,7 +187,7 @@ func TestPolicyTable(t *testing.T) {
 func TestCatchAllForceListOverride(t *testing.T) {
 	policy := NewPolicy(config.GateConfig{
 		ForceActive: []string{"mirror.example.com"},
-	})
+	}, nil)
 	promoted := policy.Apply(Decision{
 		Hostname: "mirror.example.com", Class: ClassCatchAll,
 	})
@@ -202,7 +202,7 @@ func TestCatchAllForceListOverride(t *testing.T) {
 	}
 	inactivePolicy := NewPolicy(config.GateConfig{
 		ForceInactive: []string{"mirror.example.com"},
-	})
+	}, nil)
 	suppressed := inactivePolicy.Apply(Decision{
 		Hostname: "mirror.example.com", Class: ClassCatchAll,
 	})
@@ -215,7 +215,7 @@ func TestForceListsOverride(t *testing.T) {
 	policy := NewPolicy(config.GateConfig{
 		ForceActive:   []string{"platform.example.com"},
 		ForceInactive: []string{"shop.example.com"},
-	})
+	}, nil)
 	active := policy.Apply(Decision{Hostname: "platform.example.com", Class: ClassPlatform})
 	if active.Action != ActionFull {
 		t.Fatalf("force_active must promote: %q", active.Action)
@@ -265,5 +265,125 @@ func TestClassifyNeverProducesCatchAll(t *testing.T) {
 		if decision.Class == ClassCatchAll {
 			t.Fatalf("classifier produced catchall for %s", in.Hostname)
 		}
+	}
+}
+
+// fakeScope is a hand-rolled Scope for the policy overlay tests.
+type fakeScope struct {
+	allowed map[string]bool
+}
+
+func (f fakeScope) MatchesHost(hostname string) bool {
+	return f.allowed[normalizeHost(hostname)]
+}
+
+func (f fakeScope) ExcludesIPs([]netip.Addr) bool { return false }
+
+// cidrExcludeScope carves one range out of the allowlist, the shape
+// the policy's CIDR arm consumes.
+type cidrExcludeScope struct {
+	fakeScope
+	exclude netip.Prefix
+}
+
+func (c cidrExcludeScope) ExcludesIPs(addrs []netip.Addr) bool {
+	for _, addr := range addrs {
+		if c.exclude.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
+
+// TestPolicyResolvedCIDRExclude pins the IP arm of the scope overlay:
+// a host resolving into an excluded range is out_of_scope regardless
+// of class or force lists, while private and wildcard decisions keep
+// their stronger signal and hosts with no resolved addresses keep the
+// host-only decision.
+func TestPolicyResolvedCIDRExclude(t *testing.T) {
+	exclude := netip.MustParsePrefix("198.51.100.0/24")
+	scope := cidrExcludeScope{
+		fakeScope: fakeScope{allowed: map[string]bool{"shop.example.com": true}},
+		exclude:   exclude,
+	}
+	policy := NewPolicy(config.GateConfig{}, scope)
+
+	inRange := policy.ApplyResolved(
+		Decision{Hostname: "shop.example.com", Class: ClassCustomer},
+		[]netip.Addr{netip.MustParseAddr("198.51.100.7")})
+	if inRange.Action != ActionOutOfScope {
+		t.Fatalf("host resolving into an excluded range must be out_of_scope: %q", inRange.Action)
+	}
+	outside := policy.ApplyResolved(
+		Decision{Hostname: "shop.example.com", Class: ClassCustomer},
+		[]netip.Addr{netip.MustParseAddr("192.0.2.7")})
+	if outside.Action != ActionFull {
+		t.Fatalf("host resolving outside the exclude keeps its action: %q", outside.Action)
+	}
+
+	// Scope beats force lists on the IP side too.
+	forced := NewPolicy(config.GateConfig{ForceActive: []string{"shop.example.com"}}, scope)
+	stillOut := forced.ApplyResolved(
+		Decision{Hostname: "shop.example.com", Class: ClassPlatform},
+		[]netip.Addr{netip.MustParseAddr("198.51.100.7")})
+	if stillOut.Action != ActionOutOfScope {
+		t.Fatalf("CIDR exclude must beat force_active: %q", stillOut.Action)
+	}
+
+	private := policy.ApplyResolved(
+		Decision{Hostname: "shop.example.com", Class: ClassPrivate},
+		[]netip.Addr{netip.MustParseAddr("198.51.100.7")})
+	if private.Action != ActionRecord {
+		t.Fatalf("private must stay record: %q", private.Action)
+	}
+	wildcard := policy.ApplyResolved(
+		Decision{Hostname: "*.example.com", Class: ClassCustomer, Wildcard: true},
+		[]netip.Addr{netip.MustParseAddr("198.51.100.7")})
+	if wildcard.Action != ActionRecord {
+		t.Fatalf("wildcard must stay record: %q", wildcard.Action)
+	}
+	unresolved := policy.ApplyResolved(
+		Decision{Hostname: "shop.example.com", Class: ClassCustomer}, nil)
+	if unresolved.Action != ActionFull {
+		t.Fatalf("no resolved addresses means no IP arm: %q", unresolved.Action)
+	}
+}
+
+// TestPolicyScopeOverlay pins the overlay order: a host the scope
+// rejects is out_of_scope regardless of class and force lists, while
+// private ranges and wildcard patterns still beat the overlay, and a
+// nil scope changes nothing.
+func TestPolicyScopeOverlay(t *testing.T) {
+	scope := fakeScope{allowed: map[string]bool{
+		"shop.example.com": true,
+	}}
+
+	policy := NewPolicy(config.GateConfig{}, scope)
+	out := policy.Apply(Decision{Hostname: "blog.example.com", Class: ClassCustomer})
+	if out.Action != ActionOutOfScope {
+		t.Fatalf("out-of-scope host must read out_of_scope: %q", out.Action)
+	}
+	in := policy.Apply(Decision{Hostname: "shop.example.com", Class: ClassCustomer})
+	if in.Action != ActionFull {
+		t.Fatalf("in-scope host keeps its class action: %q", in.Action)
+	}
+
+	// Scope rejects even force-active hosts: the overlay sits before
+	// the force lists.
+	forced := NewPolicy(config.GateConfig{ForceActive: []string{"blog.example.com"}}, scope)
+	suppressed := forced.Apply(Decision{Hostname: "blog.example.com", Class: ClassPlatform})
+	if suppressed.Action != ActionOutOfScope {
+		t.Fatalf("scope must beat force_active: %q", suppressed.Action)
+	}
+
+	// Private and wildcard guards sit before the overlay.
+	private := NewPolicy(config.GateConfig{}, scope)
+	privateDecision := private.Apply(Decision{Hostname: "blog.example.com", Class: ClassPrivate})
+	if privateDecision.Action != ActionRecord {
+		t.Fatalf("private must stay record: %q", privateDecision.Action)
+	}
+	wildcard := private.Apply(Decision{Hostname: "*.example.com", Class: ClassCustomer, Wildcard: true})
+	if wildcard.Action != ActionRecord {
+		t.Fatalf("wildcard must stay record: %q", wildcard.Action)
 	}
 }

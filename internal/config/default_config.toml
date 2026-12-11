@@ -269,3 +269,15 @@ max_ips_per_run = 25
 
 # auto | syn | connect
 scan_type = "auto"
+
+[identity]
+
+# Identity headers attached to every in-scope request. Programs that
+# mandate researcher identification (for example HackerOne's
+# X-HackerOne-Research) are set here, in a separate operator file -
+# this base file is rewritten at startup and an operator file placed
+# at default.toml is silently overwritten. A later operator file
+# replaces the array wholesale.
+#
+# headers = [{ name = "X-HackerOne-Research", value = "your-h1-username" }]
+headers = []

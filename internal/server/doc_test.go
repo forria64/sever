@@ -45,7 +45,7 @@ func TestDocResourceCarriesDoctrine(t *testing.T) {
 	for _, section := range []string{
 		"summary", "subdomains", "endpoints", "secrets", "versions",
 		"pulse", "takeover", "mail_records", "cves", "source_health",
-		"crawl_health", "catch_all", "delta",
+		"crawl_health", "catch_all", "delta", "scope",
 	} {
 		if !strings.Contains(text, "`"+section+"`") {
 			t.Fatalf("doc missing section %q", section)
@@ -56,13 +56,15 @@ func TestDocResourceCarriesDoctrine(t *testing.T) {
 			t.Fatalf("doc missing %q", want)
 		}
 	}
-	// The stage list, delta kinds, and refusal vocabulary are contract
-	// content: a stage renamed, a kind removed, or a reason value
-	// dropped breaks clients that branch on them.
+	// The stage list, delta kinds, refusal vocabulary, and the scope
+	// carve-out are contract content: a stage renamed, a kind removed,
+	// a reason value dropped, or the touching-surface guarantee
+	// weakened breaks clients that branch on them.
 	for _, want := range []string{
 		"`pulse`, `takeover`", "pulse: urls and hosts", "pulse_new",
 		"pulse_changed", "`status`", "`reason`", "`invalid_domain`",
-		"`no_runs`",
+		"`invalid_scope`", "`no_runs`",
+		"recorded but never touched", "a force list cannot override scope",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("doc missing %q", want)

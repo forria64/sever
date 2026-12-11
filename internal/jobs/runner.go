@@ -24,6 +24,7 @@ import (
 	"github.com/forria/sever/internal/gate"
 	"github.com/forria/sever/internal/ip"
 	"github.com/forria/sever/internal/nmap"
+	"github.com/forria/sever/internal/scope"
 	"github.com/forria/sever/internal/scout"
 	"github.com/forria/sever/internal/signatures"
 	"github.com/forria/sever/internal/store"
@@ -62,10 +63,19 @@ type StageRunner struct {
 // then IP attribution, then the gate), catchall (the wildcard baselines),
 // surface (the per-IP crawl dispatch plus optional lane C), pulse (the
 // liveness probes), takeover (the candidate confirmations), and cve
-// (the paced inventory pass). Per-host fail-soft throughout; cancel
+// (the paced inventory pass). scope carries the run's include entries
+// and scopeExclude the exclusions; both empty falls back to the stored
+// scope or the apex default. Per-host fail-soft throughout; cancel
 // means stop-and-keep.
-func (r *StageRunner) Run(ctx context.Context, db *store.DB, domain Domain, runID int64, progress Progress) error {
+func (r *StageRunner) Run(
+	ctx context.Context, db *store.DB, domain Domain, runID int64,
+	scopeIncludes, scopeExclude []string, progress Progress,
+) error {
 	deps := r.Deps
+	matcher, err := r.resolveScope(ctx, db, string(domain), runID, scopeIncludes, scopeExclude, progress)
+	if err != nil {
+		return fmt.Errorf("scope: %w", err)
+	}
 
 	// Stage 1: passive. Enum, archives, DNS sweep, wildcard, mail,
 	// RDAP concurrently; then IP attribution; then the gate.
@@ -85,7 +95,7 @@ func (r *StageRunner) Run(ctx context.Context, db *store.DB, domain Domain, runI
 	}
 
 	progress.SetStage(ctx, "gate", 0, 0)
-	decisions, err := r.stageGate(ctx, db, progress)
+	decisions, err := r.stageGate(ctx, db, progress, matcher)
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -96,7 +106,8 @@ func (r *StageRunner) Run(ctx context.Context, db *store.DB, domain Domain, runI
 	// Stage 2: content catch-all baselines, then the active lanes in
 	// parallel.
 	progress.SetStage(ctx, "catchall", 0, 0)
-	decisions, err = r.stageCatchall(ctx, db, domain, runID, progress, decisions)
+	policy := gate.NewPolicy(deps.Config.Gate, matcher)
+	decisions, err = r.stageCatchall(ctx, db, domain, runID, progress, decisions, policy, matcher)
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -105,7 +116,7 @@ func (r *StageRunner) Run(ctx context.Context, db *store.DB, domain Domain, runI
 	}
 
 	progress.SetStage(ctx, "surface", 0, 0)
-	crawlFailed, err := r.stageSurface(ctx, db, domain, runID, progress, decisions)
+	crawlFailed, err := r.stageSurface(ctx, db, domain, runID, progress, decisions, matcher)
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -123,7 +134,7 @@ func (r *StageRunner) Run(ctx context.Context, db *store.DB, domain Domain, runI
 
 	// Stage 3: takeover confirmation, then the CVE pass.
 	progress.SetStage(ctx, "takeover", 0, 0)
-	if err := r.stageTakeover(ctx, db, runID, progress); err != nil {
+	if err := r.stageTakeover(ctx, db, runID, progress, decisions); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -146,6 +157,67 @@ func (r *StageRunner) Run(ctx context.Context, db *store.DB, domain Domain, runI
 		progress.Logf(ctx, "cve", "warn", "", "run trim failed", "%v", err)
 	}
 	return db.CompleteRun(ctx, runID, timeNow())
+}
+
+// resolveScope turns the run's scope input into the policy matcher.
+// Explicit entries parse against the run apex (the spawn already
+// persisted them); both lists empty falls back to the stored scope,
+// and a target that never carried scope gets the apex default, which
+// matches the pre-scope behavior.
+func (r *StageRunner) resolveScope(
+	ctx context.Context, db *store.DB, target string, runID int64,
+	scopeEntries, scopeExclude []string, progress Progress,
+) (scope.Matcher, error) {
+	apex, apexErr := surface.ApexDomain(target)
+	if apexErr != nil {
+		return scope.Matcher{}, fmt.Errorf("apex for %s: %w", target, apexErr)
+	}
+	if len(scopeEntries) > 0 || len(scopeExclude) > 0 {
+		matcher, err := scope.Parse(scopeEntries, scopeExclude, apex)
+		if err != nil {
+			return scope.Matcher{}, err
+		}
+		includes, excludes := countModes(matcher)
+		progress.Logf(ctx, "scout", "info", target, "scope accepted",
+			"%d includes, %d excludes", includes, excludes)
+		return matcher, nil
+	}
+	stored, err := db.ListScope(ctx, "", maxListRows)
+	if err != nil {
+		return scope.Matcher{}, err
+	}
+	if len(stored) == 0 {
+		return scope.Parse(nil, nil, apex)
+	}
+	includes := make([]string, 0, len(stored))
+	excludes := make([]string, 0, len(stored))
+	for _, row := range stored {
+		if row.Mode == string(scope.ModeExclude) {
+			excludes = append(excludes, row.Entry)
+			continue
+		}
+		includes = append(includes, row.Entry)
+	}
+	matcher, err := scope.Parse(includes, excludes, apex)
+	if err != nil {
+		return scope.Matcher{}, fmt.Errorf("stored scope: %w", err)
+	}
+	progress.Logf(ctx, "scout", "info", target, "scope resumed",
+		"%d stored entries", len(stored))
+	return matcher, nil
+}
+
+// countModes returns the include and exclude entry counts of a matcher.
+func countModes(matcher scope.Matcher) (int, int) {
+	includes, excludes := 0, 0
+	for _, entry := range matcher.Entries() {
+		if entry.Mode == scope.ModeExclude {
+			excludes++
+			continue
+		}
+		includes++
+	}
+	return includes, excludes
 }
 
 // stageScout runs the passive fan-out: enum, archives, DNS sweep,
@@ -620,12 +692,14 @@ func (r *StageRunner) gateClassifier() *gate.Classifier {
 }
 
 // stageGate classifies every discovered hostname and writes the class
-// back to the subdomains table.
+// back to the subdomains table. The run's scope matcher overlays the
+// action, never the class: hostname exclusion in the policy, plus the
+// CIDR arm over each host's resolved addresses.
 func (r *StageRunner) stageGate(
-	ctx context.Context, db *store.DB, progress Progress,
+	ctx context.Context, db *store.DB, progress Progress, matcher scope.Matcher,
 ) ([]gate.Decision, error) {
 	deps := r.Deps
-	policy := gate.NewPolicy(deps.Config.Gate)
+	policy := gate.NewPolicy(deps.Config.Gate, matcher)
 
 	// Dynamic proxy feeds snapshot at run start: the classifier is
 	// pure, so the prefixes are an input, never mid-run mutation. A
@@ -720,7 +794,7 @@ func (r *StageRunner) stageGate(
 			IPs:           addresses,
 			CNAMENXDomain: nxByOwner[strings.ToLower(row.Hostname)],
 		})
-		decision = policy.Apply(decision)
+		decision = policy.ApplyResolved(decision, addresses)
 		// Hosting label: appended metadata after the deciding signal,
 		// from any labeled IP the host resolves to. Class and signal
 		// precedence untouched.
@@ -753,13 +827,18 @@ func (r *StageRunner) stageGate(
 // the normal inventory. Fail-soft: an error aborts the stage and the
 // run continues; already-demoted hosts keep their store rows.
 //
+// The matcher gates everything the stage sends on the wire: a zone
+// outside the run's scope is never baselined, so no synthesized probe
+// name under an excluded wildcard branch is ever contacted, and
+// out-of-scope hosts neither match nor represent a zone.
+//
 // Takeover invariant: this stage only rewrites gate_class and
 // gate_signal on subdomain rows. stageTakeover builds its candidates
 // from CNAME records alone and never reads the class, so takeover
 // candidacy is structurally unaffected by demotion.
 func (r *StageRunner) stageCatchall(
 	ctx context.Context, db *store.DB, domain Domain, runID int64,
-	progress Progress, decisions []gate.Decision,
+	progress Progress, decisions []gate.Decision, policy *gate.Policy, matcher scope.Matcher,
 ) ([]gate.Decision, error) {
 	deps := r.Deps
 	cfg := deps.Config.Catchall
@@ -798,7 +877,11 @@ func (r *StageRunner) stageCatchall(
 			continue
 		}
 		aliveHosts = append(aliveHosts, hostname)
-		if decisions[i].Class == gate.ClassCustomer {
+		// The probe pool admits full-action customers only: record
+		// actions are touch policies or protected classes, and a
+		// wildcard-pattern name is a shape, not a resolvable host.
+		if decisions[i].Class == gate.ClassCustomer &&
+			decisions[i].Action == gate.ActionFull {
 			customerHosts = append(customerHosts, hostname)
 		}
 	}
@@ -808,6 +891,17 @@ func (r *StageRunner) stageCatchall(
 	}
 
 	zones := catchall.ZoneCandidates(aliveHosts, apex)
+	// A zone outside the run's scope is a hole, not a candidate: the
+	// baseline probes synthesize names under the zone, so candidacy
+	// follows a synthesized probe child (CoversZone), not the zone
+	// name the apex rule would always admit.
+	inScopeZones := make([]string, 0, len(zones))
+	for _, zone := range zones {
+		if matcher.CoversZone(zone) {
+			inScopeZones = append(inScopeZones, zone)
+		}
+	}
+	zones = inScopeZones
 	progress.SetStage(ctx, "catchall", 0, len(zones))
 
 	// Pass 1: baseline every candidate zone and record its verdict.
@@ -860,7 +954,9 @@ func (r *StageRunner) stageCatchall(
 	// Pass 2: match customer hosts against their nearest zone WITH a
 	// baseline. A zone without a baseline falls through to the next
 	// enclosing baselined zone, never to nothing. Zones iterate in
-	// sorted order for deterministic logging.
+	// sorted order for deterministic logging. Out-of-scope hosts stay
+	// out of the match pool: a host the allowlist rejects neither
+	// matches a zone nor becomes its representative.
 	baselinedZones := make([]string, 0, len(baselines))
 	for zone := range baselines {
 		baselinedZones = append(baselinedZones, zone)
@@ -919,7 +1015,12 @@ func (r *StageRunner) stageCatchall(
 				continue
 			}
 			decision.Class = gate.ClassCatchAll
-			decision.Action = gate.ActionRecord
+			// The policy layer is the single home for the action
+			// decision: the demoted class re-enters Apply so force
+			// lists keep governing (force_active promotes the host
+			// back to a full crawl, force_inactive and unlisted stay
+			// record-only), and the scope overlay still rejects it.
+			*decision = policy.Apply(*decision)
 			decision.Signal = fmt.Sprintf("catchall %s baseline match", zone)
 			if err := db.SetSubdomainGate(ctx, host, string(gate.ClassCatchAll), decision.Signal); err != nil {
 				return decisions, err
@@ -950,9 +1051,19 @@ func hostsUnderZone(zone string, hosts []string) []string {
 // dispatch coordinator, re-crawls failed hosts once (the second
 // pass), and scans optional lane C. The pulse over archived URLs runs
 // in its own stage afterwards.
+//
+// Lane C eligibility joins gate decisions with each hostname's
+// resolved addresses. An IP qualifies when a CIDR entry covers it or
+// at least one in-scope host resolves to it; nmap.EligibleIPs
+// re-classifies raw addresses and cannot see the scope overlay, so
+// the exclusion happens here, before candidates exist. Eligibility
+// follows the IP, not the host allowlist: a force-inactive host stays
+// scan-eligible because the record action governs the crawl and the
+// pulse, not the shared infrastructure behind the address, and only
+// scope removes an IP from the queue.
 func (r *StageRunner) stageSurface(
 	ctx context.Context, db *store.DB, domain Domain, runID int64,
-	progress Progress, decisions []gate.Decision,
+	progress Progress, decisions []gate.Decision, matcher scope.Matcher,
 ) (crawlFailed map[string]bool, err error) {
 	deps := r.Deps
 	target := string(domain)
@@ -1100,9 +1211,8 @@ func (r *StageRunner) stageSurface(
 			Enabled:    true,
 		}
 		classifier := r.gateClassifier()
-		// IPs that host more customer/proxy subdomains rank higher in
-		// the eligibility queue: the weight comes from the gate
-		// decisions joined with each hostname's resolved addresses.
+		// The eligibility join lives in the stageSurface doc comment:
+		// scope removes IPs, force lists never do.
 		subdomains, err := db.ListSubdomains(ctx, "", maxListRows)
 		if err != nil {
 			return crawlFailed, err
@@ -1110,6 +1220,25 @@ func (r *StageRunner) stageSurface(
 		ipsByHost := map[string][]string{}
 		for _, row := range subdomains {
 			ipsByHost[strings.ToLower(row.Hostname)] = row.IPs
+		}
+		nmapEligible := map[string]bool{}
+		for _, decision := range decisions {
+			if decision.Action == gate.ActionOutOfScope {
+				continue
+			}
+			for _, ipString := range ipsByHost[strings.ToLower(decision.Hostname)] {
+				nmapEligible[ipString] = true
+			}
+		}
+		for _, ips := range ipsByHost {
+			for _, ipString := range ips {
+				if nmapEligible[ipString] {
+					continue
+				}
+				if addr, parseErr := netip.ParseAddr(ipString); parseErr == nil && matcher.MatchesIP(addr) {
+					nmapEligible[ipString] = true
+				}
+			}
 		}
 		subdomainWeight := map[string]int{}
 		for _, decision := range decisions {
@@ -1122,6 +1251,9 @@ func (r *StageRunner) stageSurface(
 		}
 		var candidates []nmap.IPCandidate
 		for _, record := range ipRecords {
+			if !nmapEligible[record.IP] {
+				continue
+			}
 			class := string(gate.ClassCustomer)
 			if addr, parseErr := netip.ParseAddr(record.IP); parseErr == nil {
 				decision := classifier.Classify(gate.Input{
@@ -1335,12 +1467,20 @@ func capPulseHosts(
 	return hosts[:hostCap]
 }
 
-// pulseQueues builds the combined pulse queue: archive URLs scoped
-// to gate-approved classes, unknown-class hostnames (config-gated),
-// and crawl-failed hostnames filtered through the eligibility matrix.
-// Dormant hosts never enter - dead is dead. Targets dedup by URL
-// string (an archived https://host/ and the host target are the same
-// check) and by normalized hostname.
+// pulseQueues builds the combined pulse queue: archive URLs scoped to
+// gate-approved actions, unknown-class hostnames (config-gated), and
+// crawl-failed hostnames filtered through the eligibility matrix.
+// Out-of-scope hosts never enter either queue: the action filter, not
+// the class, decides. Dormant hosts never enter - dead is dead.
+// Targets dedup by URL string (an archived https://host/ and the host
+// target are the same check) and by normalized hostname.
+//
+// The archive-URL arm admits a full action, or a record action whose
+// record status is a touch policy (force-inactive). Private ranges,
+// catch-all mirrors, and wildcard patterns carry ActionRecord but are
+// never probed - the law that outranks the action - and anything
+// without a full or record action (unknown reads as nothing) stays
+// out.
 func pulseQueues(
 	ctx context.Context, deps StageDeps, db *store.DB, progress Progress,
 	decisions []gate.Decision, crawlFailed map[string]bool,
@@ -1354,8 +1494,14 @@ func pulseQueues(
 	urlCount := 0
 	for _, row := range urls {
 		host := hostOfURL(row.URL)
-		class := classOfHost(host, decisions)
-		if class != gate.ClassCustomer && class != gate.ClassProxy {
+		decision, found := decisionOfHost(host, decisions)
+		// The touch-policy rule lives in the pulseQueues doc comment:
+		// record enters only from a force-inactive decision.
+		if !found ||
+			(decision.Action != gate.ActionFull && decision.Action != gate.ActionRecord) ||
+			(decision.Action == gate.ActionRecord &&
+				(decision.Class == gate.ClassPrivate ||
+					decision.Class == gate.ClassCatchAll || decision.Wildcard)) {
 			continue
 		}
 		if seen[row.URL] {
@@ -1374,7 +1520,7 @@ func pulseQueues(
 	}
 	unknownHosts := make([]string, 0, len(decisions))
 	for _, decision := range decisions {
-		if decision.Class == gate.ClassUnknown {
+		if decision.Class == gate.ClassUnknown && decision.Action != gate.ActionOutOfScope {
 			unknownHosts = append(unknownHosts, decision.Hostname)
 		}
 	}
@@ -1410,8 +1556,13 @@ func pulseQueues(
 	for _, host := range crawlFailedHosts {
 		normalized := strings.ToLower(strings.TrimSuffix(host, "."))
 		url := "https://" + normalized + "/"
-		class := classOfHost(host, decisions)
-		if !pulseEligibleHost(class, true) || seen[normalized] || seen[url] {
+		decision, found := decisionOfHost(host, decisions)
+		class := gate.ClassUnknown
+		if found {
+			class = decision.Class
+		}
+		if decision.Action == gate.ActionOutOfScope ||
+			!pulseEligibleHost(class, true) || seen[normalized] || seen[url] {
 			continue
 		}
 		seen[normalized] = true
@@ -1425,7 +1576,7 @@ func pulseQueues(
 }
 
 // stagePulse runs the pulse liveness stage: archive URLs scoped to
-// gate-approved classes, unknown-class hostnames (one GET each, the
+// gate-approved actions, unknown-class hostnames (one GET each, the
 // dangling-name liveness evidence), and crawl-failed hostnames (the
 // resurrection check). All targets go through one checker and one
 // throttle. Pulse results carry run provenance; a crawl-failed host
@@ -1583,8 +1734,11 @@ func pulseTargetURLs(targets []pulseTarget) []string {
 }
 
 // stageTakeover confirms candidates from the scout CNAME stage.
+// Out-of-scope hosts never confirm: the GET would be test traffic
+// against a host the run's allowlist rejects.
 func (r *StageRunner) stageTakeover(
 	ctx context.Context, db *store.DB, runID int64, progress Progress,
+	decisions []gate.Decision,
 ) error {
 	deps := r.Deps
 	subdomains, err := db.ListSubdomains(ctx, "", deps.Config.Scout.TakeoverMaxSubdomains)
@@ -1599,12 +1753,18 @@ func (r *StageRunner) stageTakeover(
 	for _, record := range dnsRecords {
 		cnameByOwner[strings.ToLower(record.Owner)] = record.Value
 	}
+	outOfScope := map[string]bool{}
+	for _, decision := range decisions {
+		if decision.Action == gate.ActionOutOfScope {
+			outOfScope[strings.ToLower(decision.Hostname)] = true
+		}
+	}
 
 	confirmer := &takeover.Confirmer{Client: deps.Fetch, Sets: deps.Sigs}
 	var candidates []takeover.Candidate
 	for _, row := range subdomains {
 		cnameTarget, exists := cnameByOwner[strings.ToLower(row.Hostname)]
-		if !exists {
+		if !exists || outOfScope[strings.ToLower(row.Hostname)] {
 			continue
 		}
 		candidates = append(candidates, takeover.Candidate{
@@ -1793,8 +1953,8 @@ func splitGateHosts(decisions []gate.Decision) (full []string) {
 				seenFull[decision.Hostname] = true
 				full = append(full, decision.Hostname)
 			}
-		case gate.ActionRecord, gate.ActionNothing:
-			// recorded only
+		case gate.ActionRecord, gate.ActionNothing, gate.ActionOutOfScope:
+			// recorded only; out-of-scope never crawls
 		}
 	}
 	return full
@@ -1997,13 +2157,16 @@ func writeCrawlHealth(
 	}
 }
 
-func classOfHost(host string, decisions []gate.Decision) gate.Class {
+// decisionOfHost finds the gate decision for a host,
+// case-insensitively; not found is a typed bool, and callers treat a
+// missing decision as unknown-class with no allowed action.
+func decisionOfHost(host string, decisions []gate.Decision) (gate.Decision, bool) {
 	for _, decision := range decisions {
 		if strings.EqualFold(decision.Hostname, host) {
-			return decision.Class
+			return decision, true
 		}
 	}
-	return gate.ClassUnknown
+	return gate.Decision{}, false
 }
 
 // dropDormant filters hostnames carrying the dormant marker.

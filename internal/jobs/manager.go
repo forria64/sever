@@ -20,8 +20,27 @@ import (
 	"golang.org/x/net/publicsuffix"
 
 	"github.com/forria/sever/internal/config"
+	"github.com/forria/sever/internal/scope"
 	"github.com/forria/sever/internal/store"
 )
+
+// scopeEntriesToStore parses the run's scope entries into store rows.
+// Entries are validated upstream; a parse failure here fails loudly.
+func scopeEntriesToStore(includes, excludes []string, apex string, runID int64) ([]store.ScopeEntry, error) {
+	matcher, err := scope.Parse(includes, excludes, apex)
+	if err != nil {
+		return nil, err
+	}
+	parsed := matcher.Entries()
+	out := make([]store.ScopeEntry, 0, len(parsed))
+	for _, entry := range parsed {
+		out = append(out, store.ScopeEntry{
+			Entry: entry.Text, Kind: string(entry.Kind), Mode: string(entry.Mode),
+			SetRunID: runID,
+		})
+	}
+	return out, nil
+}
 
 // Domain is the validated, normalized target identity.
 type Domain string
@@ -81,6 +100,9 @@ type Manager struct {
 	store  *store.Store
 	cfg    *config.Config
 	logger *slog.Logger
+	// TargetApexes feeds the shared fetch client's header predicate.
+	// The composition root wires it; nil disables registration.
+	TargetApexes TargetApexes
 
 	mu      sync.Mutex
 	running map[Domain]*runHandle
@@ -105,13 +127,41 @@ func NewManager(targetStore *store.Store, cfg *config.Config, logger *slog.Logge
 
 // Runner builds and drives one run's stages. The jobs package defines
 // the seam; the composition wires the real stage implementations.
+// scope carries the run's include entries and scopeExclude the
+// exclusions; both empty means the apex default or, when the target
+// database carries a previous run's scope, that stored set.
 type Runner interface {
-	Run(ctx context.Context, db *store.DB, domain Domain, runID int64, progress Progress) error
+	Run(
+		ctx context.Context, db *store.DB, domain Domain, runID int64,
+		scopeIncludes, scopeExclude []string, progress Progress,
+	) error
 }
 
-// Spawn starts a background run for the domain. A duplicate probe call
-// on an active run returns the existing run id, never a second run.
-func (m *Manager) Spawn(ctx context.Context, runner Runner, input string) (Domain, int64, error) {
+// TargetApexes registers the live target apexes with the shared fetch
+// client's header predicate. Nil (the test harness default) disables
+// the registration and no identity headers fire.
+type TargetApexes interface {
+	Add(apex string)
+	Remove(apex string)
+}
+
+// failSpawn closes out a run that died between StartRun and the
+// registry insert: the run row already reads running, so without the
+// interrupted mark it would stay a phantom until the next restart.
+func (m *Manager) failSpawn(ctx context.Context, db *store.DB, runID int64) {
+	if err := db.MarkRunInterrupted(ctx, runID); err != nil {
+		m.logger.Error("interrupted mark failed", "run_id", runID, "error", err)
+	}
+	_ = db.Close()
+}
+
+// Spawn starts a background run for the domain with the given scope:
+// includes restrict the default, excludes carve holes out of whatever
+// remains, and an exclusion always wins. A duplicate probe call on an
+// active run returns the existing run id, never a second run.
+func (m *Manager) Spawn(
+	ctx context.Context, runner Runner, input string, scopeIncludes, scopeExclude []string,
+) (Domain, int64, error) {
 	domain, err := NormalizeDomain(input)
 	if err != nil {
 		return "", 0, err
@@ -139,6 +189,24 @@ func (m *Manager) Spawn(ctx context.Context, runner Runner, input string) (Domai
 		_ = db.Close()
 		m.mu.Unlock()
 		return domain, 0, err
+	}
+	// The scope is run configuration, not stage work: the spawning
+	// call persists it so the view layer and every resume read the
+	// accepted set, whether or not the runner does anything with it.
+	// The server validated the entries before Spawn, so a parse error
+	// here is a bug and fails the spawn loudly.
+	if len(scopeIncludes) > 0 || len(scopeExclude) > 0 {
+		entries, err := scopeEntriesToStore(scopeIncludes, scopeExclude, string(domain), runID)
+		if err != nil {
+			m.failSpawn(ctx, db, runID)
+			m.mu.Unlock()
+			return domain, 0, err
+		}
+		if err := db.SetScope(ctx, entries, runID); err != nil {
+			m.failSpawn(ctx, db, runID)
+			m.mu.Unlock()
+			return domain, 0, err
+		}
 	}
 
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
@@ -169,7 +237,15 @@ func (m *Manager) Spawn(ctx context.Context, runner Runner, input string) (Domai
 		}
 
 		m.logger.Info("run started", "domain", string(domain), "run_id", runID)
-		err := runner.Run(runCtx, db, domain, runID, Progress{
+		// The apex registers for the run's lifetime so the shared
+		// client's header predicate carries identity headers on this
+		// target's hosts only. NormalizeDomain already promoted the
+		// domain to its apex.
+		if m.TargetApexes != nil {
+			m.TargetApexes.Add(string(domain))
+			defer m.TargetApexes.Remove(string(domain))
+		}
+		err := runner.Run(runCtx, db, domain, runID, scopeIncludes, scopeExclude, Progress{
 			Store: db, RunID: runID, Logger: m.logger,
 		})
 		if err != nil {

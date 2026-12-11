@@ -132,7 +132,116 @@ func TestRedirectHopsCapped(t *testing.T) {
 	}
 }
 
-// TestSameHostSchemeDowngradeRefused pins the redirect policy's scheme
+// TestSetIdentityHeadersAppliesAndGates pins the helper directly: the
+// headers attach when the predicate passes the URL's hostname and are
+// absent otherwise, with a nil predicate or empty header list inert.
+func TestSetIdentityHeadersAppliesAndGates(t *testing.T) {
+	newClient := func(headers []Header, predicate func(string) bool) *Client {
+		return &Client{headers: headers, hostPredicate: predicate}
+	}
+	build := func(host string) *http.Request {
+		req, err := http.NewRequest(http.MethodGet, "https://"+host+"/", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return req
+	}
+
+	client := newClient([]Header{{Name: "X-HackerOne-Research", Value: "h1username"}},
+		func(host string) bool { return host == "target.example.com" })
+	req := build("target.example.com")
+	client.setIdentityHeaders(req)
+	if req.Header.Get("X-HackerOne-Research") != "h1username" {
+		t.Fatal("in-scope host must carry the header")
+	}
+
+	req = build("nvd.example.org")
+	client.setIdentityHeaders(req)
+	if req.Header.Get("X-HackerOne-Research") != "" {
+		t.Fatal("third-party host must not carry the header")
+	}
+
+	inert := newClient([]Header{{Name: "X-HackerOne-Research", Value: "h1username"}}, nil)
+	req = build("target.example.com")
+	inert.setIdentityHeaders(req)
+	if req.Header.Get("X-HackerOne-Research") != "" {
+		t.Fatal("nil predicate must stay inert")
+	}
+
+	noHeaders := newClient(nil, func(string) bool { return true })
+	req = build("target.example.com")
+	noHeaders.setIdentityHeaders(req)
+	if req.Header.Get("X-HackerOne-Research") != "" {
+		t.Fatal("empty header list must stay inert")
+	}
+}
+
+// TestIdentityHeadersRideThroughNew pins the production wiring: a
+// client built by New attaches the configured header on a predicate
+// pass, so a New that drops the headers or hostPredicate fields fails
+// here instead of silencing identity traffic in production.
+func TestIdentityHeadersRideThroughNew(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(r.Header.Get("X-HackerOne-Research")))
+	}))
+	t.Cleanup(server.Close)
+	echo := func(client *Client) string {
+		result, err := client.Get(context.Background(), server.URL+"/")
+		if err != nil {
+			t.Fatalf("Get: %v", err)
+		}
+		return string(result.Body)
+	}
+	ride := New(Config{
+		UserAgent: "sever-test", Timeout: 5 * time.Second, MaxBodyBytes: 4096,
+		Headers:             []Header{{Name: "X-HackerOne-Research", Value: "h1username"}},
+		HeaderHostPredicate: func(string) bool { return true },
+	})
+	if got := echo(ride); got != "h1username" {
+		t.Fatalf("New must wire identity headers onto requests: got %q", got)
+	}
+	bare := New(Config{UserAgent: "sever-test", Timeout: 5 * time.Second, MaxBodyBytes: 4096})
+	if got := echo(bare); got != "" {
+		t.Fatalf("client without headers must send none: got %q", got)
+	}
+}
+
+// TestTargetSetCoversHost pins the apex membership: a live target's
+// apex and subdomains pass, foreign hosts and unparseable hosts fail,
+// and removal clears membership.
+func TestTargetSetCoversHost(t *testing.T) {
+	targets := NewTargetSet()
+	targets.Add("example.com")
+	for _, host := range []string{"example.com", "shop.example.com"} {
+		if !targets.CoversHost(host) {
+			t.Fatalf("live target must cover %q", host)
+		}
+	}
+	for _, host := range []string{"other.org", "notexample.com"} {
+		if targets.CoversHost(host) {
+			t.Fatalf("foreign host %q must not be covered", host)
+		}
+	}
+	// An IP literal yields a pseudo-apex ("2.9" under the PSL implicit
+	// star rule) that no target registers, so it never qualifies.
+	if targets.CoversHost("192.0.2.9") {
+		t.Fatal("IP literal must never be covered")
+	}
+	// Case preservation in the derived apex must not break the lookup.
+	if !targets.CoversHost("SHOP.example.com") {
+		t.Fatal("uppercase host must still resolve to the registered apex")
+	}
+	// A mixed-case apex must find the register too: the caller
+	// lowercases the host before deriving the apex.
+	if !targets.CoversHost("shop.EXAMPLE.com") {
+		t.Fatal("mixed-case apex must still resolve to the registered apex")
+	}
+	targets.Remove("example.com")
+	if targets.CoversHost("shop.example.com") {
+		t.Fatal("removed apex must no longer be covered")
+	}
+}
+
 // check: an https-to-http redirect on the same host is a downgrade and
 // is recorded, never followed. The policy function runs directly with
 // synthetic URLs because a test server cannot serve https.
