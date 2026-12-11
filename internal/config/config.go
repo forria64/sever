@@ -197,6 +197,18 @@ type CatchallConfig struct {
 	Burst                int     `toml:"burst"`
 }
 
+// HeaderConfig is one identity header: a name and value pair attached
+// to in-scope test traffic.
+type HeaderConfig struct {
+	Name  string `toml:"name"`
+	Value string `toml:"value"`
+}
+
+// IdentityConfig carries the operator-configured identity headers.
+type IdentityConfig struct {
+	Headers []HeaderConfig `toml:"headers"`
+}
+
 // Rate ceilings (hardcoded law).
 const (
 	maxRateCeiling  = 50.0
@@ -222,6 +234,7 @@ type Config struct {
 	Logs       LogsConfig       `toml:"logs"`
 	Storage    StorageConfig    `toml:"storage"`
 	Nmap       NmapConfig       `toml:"nmap"`
+	Identity   IdentityConfig   `toml:"identity"`
 }
 
 // LoadDefault decodes the embedded template alone; the server layer's
@@ -498,6 +511,22 @@ func (c *Config) Validate() error {
 		errs = append(errs, fmt.Errorf("dns.upstream %q is not a host or host:port", u))
 	}
 
+	for i, header := range c.Identity.Headers {
+		if err := validateHeaderName(header.Name); err != nil {
+			errs = append(errs, fmt.Errorf("identity.headers[%d].name: %w", i, err))
+		}
+		if err := validateHeaderValue(header.Value); err != nil {
+			errs = append(errs, fmt.Errorf("identity.headers[%d].value: %w", i, err))
+		}
+		for j := 0; j < i; j++ {
+			if strings.EqualFold(c.Identity.Headers[j].Name, header.Name) {
+				errs = append(errs, fmt.Errorf(
+					"identity.headers[%d].name %q repeats identity.headers[%d] (field names are case-insensitive)",
+					i, header.Name, j))
+			}
+		}
+	}
+
 	if len(errs) > 0 {
 		return errors.Join(errs...)
 	}
@@ -534,4 +563,46 @@ func validateHostnames(section string, hostnames []string) error {
 		return errors.Join(errs...)
 	}
 	return nil
+}
+
+// validateHeaderName enforces the RFC 7230 token grammar for a header
+// field name: an empty name or any byte outside the token set fails
+// startup, so a broken entry never reaches a request mid-run. The
+// error names the offending byte, like the value-side sibling.
+func validateHeaderName(name string) error {
+	if name == "" {
+		return fmt.Errorf("must not be empty")
+	}
+	for i, r := range name {
+		if isRFC7230TokenChar(r) {
+			continue
+		}
+		return fmt.Errorf(
+			"byte %d (%q) is not a header field name token (RFC 7230)", i, r)
+	}
+	return nil
+}
+
+// validateHeaderValue enforces the RFC 7230 field-content grammar for
+// a header field value: printable ASCII plus space and horizontal tab.
+// Control characters and CR/LF anywhere in the value would terminate
+// or rewrite the request line, so they fail startup. The error names
+// the offending byte so a mangled operator file is diagnosable.
+func validateHeaderValue(value string) error {
+	for i, r := range value {
+		if r == '\t' || (r >= 0x20 && r <= 0x7e) {
+			continue
+		}
+		return fmt.Errorf(
+			"byte %d (%q) is not field content (printable ASCII, space, or tab)", i, r)
+	}
+	return nil
+}
+
+func isRFC7230TokenChar(r rune) bool {
+	switch {
+	case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		return true
+	}
+	return strings.ContainsRune("!#$%&'*+-.^_`|~", r)
 }

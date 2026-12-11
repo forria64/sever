@@ -17,7 +17,9 @@ import (
 
 	"github.com/forria/sever/internal/config"
 	"github.com/forria/sever/internal/jobs"
+	"github.com/forria/sever/internal/scope"
 	"github.com/forria/sever/internal/store"
+	"github.com/forria/sever/internal/surface"
 )
 
 // Preamble is the RECON TARGET ONLY scope note carried in every tool
@@ -43,7 +45,13 @@ func (s *Server) Register(mcpServer *mcp.Server) {
 		Description: Preamble + " Start a background recon run for one " +
 			"target domain. Returns the run id immediately; results " +
 			"accumulate in the target database. A duplicate call on an " +
-			"active run returns the existing run id.",
+			"active run returns the existing run id and ignores new " +
+			"scope arguments. in_scope optionally carries the in-scope " +
+			"allowlist (hostnames and *.wildcard subdomains within the " +
+			"target apex, CIDR ranges unrestricted): out-of-scope hosts " +
+			"are recorded but never touched, and out_of_scope carves " +
+			"exclusions. Both arrays empty reuses the target's last " +
+			"accepted scope, or the apex default when none is stored.",
 	}, s.probe)
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
@@ -66,7 +74,8 @@ func (s *Server) Register(mcpServer *mcp.Server) {
 			"the slice (summary, subdomains, urls, dns, ips, pages, " +
 			"docs, bundles, endpoints, secrets, maps, routes, deps, " +
 			"forms, fields, versions, pulse, takeover, ports, mail, " +
-			"mail_records, cves, source_health, catch_all, crawl_health, delta); query filters, " +
+			"mail_records, cves, scope, source_health, catch_all, " +
+			"crawl_health, delta); query filters, " +
 			"limit caps the rows. delta reports what is new or changed in the " +
 			"latest run; kind narrows it to one kind.",
 	}, s.viewTarget)
@@ -98,6 +107,15 @@ func (s *Server) Register(mcpServer *mcp.Server) {
 // probeInput is the probe tool's argument type.
 type probeInput struct {
 	Domain string `json:"domain" jsonschema:"the target domain"`
+	// InScope is the optional in-scope allowlist: exact hostnames,
+	// *.wildcard subdomains of the target, or CIDR ranges. Missing or
+	// empty means the apex default (the target apex and all its
+	// subdomains), narrowed by out_of_scope.
+	InScope []string `json:"in_scope,omitempty" jsonschema:"optional in-scope allowlist; empty means the apex default"`
+	// OutOfScope carves out-of-scope holes from the allowlist or
+	// the apex default: excluded hostnames, wildcard patterns, or
+	// CIDR ranges. Exclusion always wins over inclusion.
+	OutOfScope []string `json:"out_of_scope,omitempty" jsonschema:"optional out-of-scope exclusions; exclusion wins"`
 }
 
 // probeOutput reports the accepted run.
@@ -114,7 +132,26 @@ func (s *Server) probe(
 	if err != nil {
 		return refusedResult(ReasonInvalidDomain, input.Domain, err.Error()), probeOutput{}, nil
 	}
-	domain, runID, err := s.Manager.Spawn(ctx, s.Runner, string(normalized))
+	// Scope validation runs before the run starts: an include entry
+	// outside the apex, a malformed entry, or an exclude naming the
+	// apex itself is a refusal, never a half-scoped run. Two empty
+	// lists skip the parse entirely. An active run short-circuits
+	// first, so the documented duplicate behavior (existing run id,
+	// new scope arguments ignored) holds even for a duplicate with
+	// malformed scope; the tiny exit-between-checks race fails loudly
+	// in Spawn's own parse, never spawning an unvalidated run.
+	if !s.Manager.IsActive(normalized) {
+		if len(input.InScope) > 0 || len(input.OutOfScope) > 0 {
+			apex, apexErr := surface.ApexDomain(string(normalized))
+			if apexErr != nil {
+				return failedResult(apexErr, string(normalized)), probeOutput{}, nil
+			}
+			if _, parseErr := scope.Parse(input.InScope, input.OutOfScope, apex); parseErr != nil {
+				return refusedResult(ReasonInvalidScope, input.Domain, parseErr.Error()), probeOutput{}, nil
+			}
+		}
+	}
+	domain, runID, err := s.Manager.Spawn(ctx, s.Runner, string(normalized), input.InScope, input.OutOfScope)
 	if err != nil {
 		return failedResult(err, string(domain)), probeOutput{}, nil
 	}
@@ -211,7 +248,7 @@ type viewTargetInput struct {
 	// Section values: summary, subdomains, urls, dns, ips, pages,
 	// docs, bundles, endpoints, secrets, maps, routes, deps, forms,
 	// fields, versions, pulse, takeover, ports, mail, mail_records,
-	// cves, source_health, crawl_health, catch_all, delta.
+	// cves, scope, source_health, crawl_health, catch_all, delta.
 	Section string `json:"section" jsonschema:"section slice to read"`
 	// Kind is delta-only: one delta kind (subdomain, live, page_new,
 	// page_changed, bundle_new, bundle_changed, secret, endpoint,
@@ -314,6 +351,9 @@ func (s *Server) viewTarget(
 			return result, nil, nil
 		}
 		rows, err := db.ListSourceHealth(ctx, runID, input.Query, limit)
+		return rowsOf(rows, err, string(domain))
+	case "scope":
+		rows, err := db.ListScope(ctx, input.Query, limit)
 		return rowsOf(rows, err, string(domain))
 	case "crawl_health":
 		runID, result := s.latestRunID(ctx, db, domain)

@@ -346,6 +346,111 @@ func TestValidateRejectsMalformedUpstream(t *testing.T) {
 	}
 }
 
+// TestValidateIdentityHeaders pins the identity-header boundary:
+// valid RFC 7230 name/value pairs pass, and an empty name, a
+// non-token name character, or a control character or newline in the
+// value fails startup.
+func TestValidateIdentityHeaders(t *testing.T) {
+	tests := []struct {
+		name    string
+		headers []HeaderConfig
+		wantErr bool
+	}{
+		{
+			name:    "empty list passes",
+			headers: nil,
+			wantErr: false,
+		},
+		{
+			name:    "valid research header",
+			headers: []HeaderConfig{{Name: "X-HackerOne-Research", Value: "h1username"}},
+			wantErr: false,
+		},
+		{
+			name:    "empty value allowed, name checked",
+			headers: []HeaderConfig{{Name: "X-Empty", Value: ""}},
+			wantErr: false,
+		},
+		{
+			name:    "empty name rejected",
+			headers: []HeaderConfig{{Name: "", Value: "x"}},
+			wantErr: true,
+		},
+		{
+			name:    "space in name rejected",
+			headers: []HeaderConfig{{Name: "Bad Header", Value: "x"}},
+			wantErr: true,
+		},
+		{
+			name:    "newline in value rejected",
+			headers: []HeaderConfig{{Name: "X-Ok", Value: "line\ninjected"}},
+			wantErr: true,
+		},
+		{
+			name:    "carriage return in value rejected",
+			headers: []HeaderConfig{{Name: "X-Ok", Value: "line\rinjected"}},
+			wantErr: true,
+		},
+		{
+			name:    "control character in value rejected",
+			headers: []HeaderConfig{{Name: "X-Ok", Value: "x\x00y"}},
+			wantErr: true,
+		},
+		{
+			name:    "tab in value allowed",
+			headers: []HeaderConfig{{Name: "X-Ok", Value: "a\tb"}},
+			wantErr: false,
+		},
+		{
+			name: "case-differing duplicate name rejected",
+			headers: []HeaderConfig{
+				{Name: "X-HackerOne-Research", Value: "one"},
+				{Name: "x-hackerone-research", Value: "two"},
+			},
+			wantErr: true,
+		},
+		{
+			name:    "non-ascii in value rejected",
+			headers: []HeaderConfig{{Name: "X-Ok", Value: "café"}},
+			wantErr: true,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			cfg, err := LoadDefault()
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg.Identity.Headers = test.headers
+			err = cfg.Validate()
+			if (err != nil) != test.wantErr {
+				t.Fatalf("Validate(headers=%+v) err = %v, wantErr %v", test.headers, err, test.wantErr)
+			}
+			if err != nil && !strings.Contains(err.Error(), "identity.headers") {
+				t.Fatalf("error must name the offending key: %v", err)
+			}
+		})
+	}
+}
+
+// TestIdentityHeadersDecodeFromOperatorFile pins the wire shape: an
+// operator file feeding an array of inline tables decodes into the
+// Identity section.
+func TestIdentityHeadersDecodeFromOperatorFile(t *testing.T) {
+	dir := writeConfigDir(t, strings.Replace(defaultConfigTOML,
+		"headers = []",
+		"headers = [{ name = \"X-HackerOne-Research\", value = \"h1username\" }]", 1))
+	cfg, err := Load(dir)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if len(cfg.Identity.Headers) != 1 ||
+		cfg.Identity.Headers[0].Name != "X-HackerOne-Research" ||
+		cfg.Identity.Headers[0].Value != "h1username" {
+		t.Fatalf("headers wrong: %+v", cfg.Identity.Headers)
+	}
+}
+
 func TestNewTunableKeysLoad(t *testing.T) {
 	cfg, err := LoadDefault()
 	if err != nil {

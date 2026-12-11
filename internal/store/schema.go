@@ -219,6 +219,13 @@ CREATE TABLE IF NOT EXISTS mail_records (
 	PRIMARY KEY (protocol, detail_key, detail_value)
 );
 
+CREATE TABLE IF NOT EXISTS scope (
+	entry       TEXT PRIMARY KEY,
+	kind        TEXT NOT NULL,
+	mode        TEXT NOT NULL DEFAULT 'include',
+	set_run_id  INTEGER NOT NULL DEFAULT 0
+);
+
 CREATE TABLE IF NOT EXISTS cves (
 	cve_id           TEXT NOT NULL,
 	sources          TEXT NOT NULL,

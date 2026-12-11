@@ -1079,3 +1079,89 @@ func TestHealthStatusDerivation(t *testing.T) {
 		}
 	}
 }
+
+// TestScopeReplaceAndList pins the scope table contract: SetScope
+// replaces the whole set transactionally, entries land with the
+// setting run id, and a clear restores the apex default (no rows).
+func TestScopeReplaceAndList(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+
+	entries := []ScopeEntry{
+		{Entry: "merchant.example.com", Kind: "exact", Mode: "include", SetRunID: 7},
+		{Entry: "*.shop.example.com", Kind: "wildcard", Mode: "include", SetRunID: 7},
+		{Entry: "192.0.2.0/24", Kind: "cidr", Mode: "include", SetRunID: 7},
+		{Entry: "blog.example.com", Kind: "exact", Mode: "exclude", SetRunID: 7},
+	}
+	if err := db.SetScope(ctx, entries, 7); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := db.ListScope(ctx, "", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 4 {
+		t.Fatalf("scope rows %d, want 4: %+v", len(rows), rows)
+	}
+	modes := map[string]string{}
+	for _, row := range rows {
+		modes[row.Entry] = row.Mode
+	}
+	for entry, wantMode := range map[string]string{
+		"merchant.example.com": "include",
+		"*.shop.example.com":   "include",
+		"192.0.2.0/24":         "include",
+		"blog.example.com":     "exclude",
+	} {
+		if modes[entry] != wantMode {
+			t.Fatalf("mode lost for %q: got %q, want %q", entry, modes[entry], wantMode)
+		}
+	}
+	// The query filter matches entry substrings literally: a percent
+	// in the query must not act as a LIKE wildcard.
+	rows, err = db.ListScope(ctx, "merchant", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].Entry != "merchant.example.com" {
+		t.Fatalf("query filter wrong: %+v", rows)
+	}
+	if rows, err = db.ListScope(ctx, "merchant.example%com", 10); err != nil {
+		t.Fatal(err)
+	} else if len(rows) != 0 {
+		t.Fatalf("percent in query must match literally, not as a wildcard: %+v", rows)
+	}
+	// Replacement: the second set drops the stale entries.
+	replacement := []ScopeEntry{
+		{Entry: "ops.example.com", Kind: "exact", SetRunID: 8},
+		{Entry: "qa.example.com", Kind: "exact", SetRunID: 8},
+		{Entry: "www.example.com", Kind: "exact", SetRunID: 8},
+	}
+	if err := db.SetScope(ctx, replacement, 8); err != nil {
+		t.Fatal(err)
+	}
+	rows, err = db.ListScope(ctx, "", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 3 || rows[0].Entry != "ops.example.com" || rows[0].SetRunID != 8 {
+		t.Fatalf("replacement wrong: %+v", rows)
+	}
+	// The limit caps the rows while keeping entry order.
+	if rows, err = db.ListScope(ctx, "", 2); err != nil {
+		t.Fatal(err)
+	} else if len(rows) != 2 || rows[0].Entry != "ops.example.com" || rows[1].Entry != "qa.example.com" {
+		t.Fatalf("limit cap wrong: %+v", rows)
+	}
+	// Clear: the apex default reads as an empty scope table.
+	if err := db.SetScope(ctx, nil, 9); err != nil {
+		t.Fatal(err)
+	}
+	rows, err = db.ListScope(ctx, "", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 0 {
+		t.Fatalf("clear left rows: %+v", rows)
+	}
+}

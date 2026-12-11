@@ -1,9 +1,18 @@
 package jobs
 
 import (
+	"context"
+	"net"
+	"path/filepath"
 	"testing"
+	"time"
 
+	"github.com/forria/sever/internal/config"
+	"github.com/forria/sever/internal/fetch"
 	"github.com/forria/sever/internal/gate"
+	"github.com/forria/sever/internal/scout"
+	"github.com/forria/sever/internal/signatures"
+	"github.com/forria/sever/internal/store"
 )
 
 func TestNormalizeDomain(t *testing.T) {
@@ -105,15 +114,16 @@ func TestIsNXDomainErrorText(t *testing.T) {
 	}
 }
 
-func TestClassOfHost(t *testing.T) {
+func TestDecisionOfHost(t *testing.T) {
 	decisions := []gate.Decision{
-		{Hostname: "Shop.Example.com", Class: gate.ClassCustomer},
+		{Hostname: "Shop.Example.com", Class: gate.ClassCustomer, Action: gate.ActionFull},
 	}
-	if classOfHost("shop.example.com", decisions) != gate.ClassCustomer {
-		t.Fatal("hostname match must be case-insensitive")
+	decision, found := decisionOfHost("shop.example.com", decisions)
+	if !found || decision.Class != gate.ClassCustomer || decision.Action != gate.ActionFull {
+		t.Fatal("hostname match must be case-insensitive and carry the action")
 	}
-	if classOfHost("other.example.com", decisions) != gate.ClassUnknown {
-		t.Fatal("unknown host must classify unknown")
+	if _, found = decisionOfHost("other.example.com", decisions); found {
+		t.Fatal("unknown host must report not found")
 	}
 }
 
@@ -144,5 +154,70 @@ func TestPulseEligibleHost(t *testing.T) {
 			t.Fatalf("pulseEligibleHost(%s, %v) = %v, want %v",
 				tc.class, tc.crawlFailed, got, tc.want)
 		}
+	}
+}
+
+// nxdomainResolver embeds the no-op resolver and answers every host
+// lookup with a typed NXDOMAIN: the takeover re-resolve reads DNS
+// absence without touching the network.
+type nxdomainResolver struct {
+	catchAllResolver
+}
+
+func (nxdomainResolver) LookupHost(_ context.Context, name string) ([]net.IPAddr, error) {
+	return nil, &scout.ResolveError{Kind: scout.ErrorNXDomain, Name: name}
+}
+
+// TestTakeoverSkipsOutOfScope pins the candidate filter: a host whose
+// gate action is out_of_scope never becomes a takeover candidate, so
+// the confirmation GET never touches it.
+func TestTakeoverSkipsOutOfScope(t *testing.T) {
+	cfg, err := config.LoadDefault()
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.New(filepath.Join(t.TempDir(), "targets"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := st.Open(context.Background(), "example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	ctx := context.Background()
+	now := time.Now()
+	runID, err := db.StartRun(ctx, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, host := range []string{"live.example.com", "out.example.com"} {
+		if err := db.UpsertSubdomain(ctx, host, []string{"test"}, now, runID); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.UpsertDNS(ctx, host, "CNAME", "dangling.azurewebsites.net", 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	decisions := []gate.Decision{
+		{Hostname: "live.example.com", Class: gate.ClassCustomer, Action: gate.ActionFull},
+		{Hostname: "out.example.com", Class: gate.ClassCustomer, Action: gate.ActionOutOfScope},
+	}
+	blackHole := fetch.New(fetch.Config{})
+	blackHole.HTTP.Transport = failingRoundTripper{}
+	r := &StageRunner{Deps: StageDeps{
+		Config: cfg, Sigs: &signatures.Sets{}, Fetch: blackHole,
+		Resolver: nxdomainResolver{},
+	}}
+	progress := Progress{Store: db, RunID: runID}
+	if err := r.stageTakeover(ctx, db, runID, progress, decisions); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := db.ListTakeover(ctx, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].Hostname != "live.example.com" {
+		t.Fatalf("takeover rows wrong: %+v", rows)
 	}
 }

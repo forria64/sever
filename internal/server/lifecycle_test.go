@@ -75,7 +75,9 @@ func (h *harness) runOp(test op) error {
 	h.lastOutcome = nil
 	switch test.Tool {
 	case "probe":
-		res, out, err := h.server.probe(context.Background(), nil, probeInput{Domain: test.Domain})
+		res, out, err := h.server.probe(context.Background(), nil, probeInput{
+			Domain: test.Domain, InScope: test.InScope, OutOfScope: test.OutScope,
+		})
 		if err != nil {
 			return err
 		}

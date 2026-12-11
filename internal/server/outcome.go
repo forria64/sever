@@ -20,6 +20,7 @@ const (
 // free-text message for behavior.
 const (
 	ReasonInvalidDomain   = "invalid_domain"
+	ReasonInvalidScope    = "invalid_scope"
 	ReasonUnknownSection  = "unknown_section"
 	ReasonConfirmRequired = "confirm_required"
 	ReasonNoRuns          = "no_runs"

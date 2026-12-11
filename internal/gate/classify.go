@@ -1,7 +1,8 @@
 // Package gate classifies hosts into the five scope classes and maps
 // each class to the actions the pipeline may take. The classifier is
-// pure and fail-closed; the policy layer is a pure function of class
-// plus config, so policy changes never touch classification logic.
+// pure and fail-closed; the policy layer is a pure function of class,
+// config, and the run's scope, so policy changes never touch
+// classification logic.
 package gate
 
 import (
@@ -34,6 +35,12 @@ const (
 	ActionFull    Action = "full"
 	ActionRecord  Action = "record"
 	ActionNothing Action = "nothing"
+	// ActionOutOfScope marks a host the run's scope allowlist rejects.
+	// Storage treats it like record, but the view and the classified
+	// log event name it distinctly so an operator sees why a host was
+	// never touched. The classifier never produces it: the policy
+	// layer does, from the run's scope input.
+	ActionOutOfScope Action = "out_of_scope"
 )
 
 // Input is everything the classifier sees. IPs are pre-parsed.

@@ -3,36 +3,52 @@
     "name": "probe_starts_run",
     "tool": "probe",
     "domain": "example.com",
-    "want": {"status": "started"}
+    "want": {
+      "status": "started"
+    }
   },
   {
     "name": "probe_duplicate_returns_same_run",
     "tool": "probe",
     "domain": "example.com",
-    "want": {"status": "started"}
+    "want": {
+      "status": "started"
+    }
   },
   {
     "name": "list_targets_reports_running",
     "tool": "list_targets",
-    "want": {"state": "running", "count": 1}
+    "want": {
+      "state": "running",
+      "count": 1
+    }
   },
   {
     "name": "target_status_reports_running",
     "tool": "target_status",
     "domain": "example.com",
-    "want": {"state": "running", "stage": "scout", "total": 0}
+    "want": {
+      "state": "running",
+      "stage": "scout",
+      "total": 0
+    }
   },
   {
     "name": "target_status_missing_run_refused",
     "tool": "target_status",
     "domain": "nosuch.example.org",
-    "want": {"outcome_status": "refused", "outcome_reason": "no_runs"}
+    "want": {
+      "outcome_status": "refused",
+      "outcome_reason": "no_runs"
+    }
   },
   {
     "name": "view_summary_default",
     "tool": "view_target",
     "domain": "example.com",
-    "want": {"domain": "example.com"}
+    "want": {
+      "domain": "example.com"
+    }
   },
   {
     "name": "view_subdomains_slice",
@@ -40,33 +56,46 @@
     "domain": "example.com",
     "section": "subdomains",
     "limit": 10,
-    "want": {"rows": 0}
+    "want": {
+      "rows": 0
+    }
   },
   {
     "name": "view_unknown_section_refused",
     "tool": "view_target",
     "domain": "example.com",
     "section": "nonsense",
-    "want": {"outcome_status": "refused", "outcome_reason": "unknown_section"}
+    "want": {
+      "outcome_status": "refused",
+      "outcome_reason": "unknown_section"
+    }
   },
   {
     "name": "view_bad_domain_refused",
     "tool": "view_target",
     "domain": "bad//domain",
-    "want": {"outcome_status": "refused", "outcome_reason": "invalid_domain"}
+    "want": {
+      "outcome_status": "refused",
+      "outcome_reason": "invalid_domain"
+    }
   },
   {
     "name": "logs_latest_run",
     "tool": "logs",
     "domain": "example.com",
     "tail": 10,
-    "want": {"events": 0}
+    "want": {
+      "events": 0
+    }
   },
   {
     "name": "logs_missing_run_refused",
     "tool": "logs",
     "domain": "nosuch.example.org",
-    "want": {"outcome_status": "refused", "outcome_reason": "no_runs"}
+    "want": {
+      "outcome_status": "refused",
+      "outcome_reason": "no_runs"
+    }
   },
   {
     "name": "view_source_health_slice",
@@ -74,7 +103,9 @@
     "domain": "example.com",
     "section": "source_health",
     "limit": 20,
-    "want": {"rows": 0}
+    "want": {
+      "rows": 0
+    }
   },
   {
     "name": "view_catch_all_slice",
@@ -82,7 +113,9 @@
     "domain": "example.com",
     "section": "catch_all",
     "limit": 20,
-    "want": {"rows": 0}
+    "want": {
+      "rows": 0
+    }
   },
   {
     "name": "view_delta_slice",
@@ -90,25 +123,102 @@
     "domain": "example.com",
     "section": "delta",
     "limit": 20,
-    "want": {"rows": 0}
+    "want": {
+      "rows": 0
+    }
+  },
+  {
+    "name": "probe_scoped_starts_run",
+    "tool": "probe",
+    "domain": "example.com",
+    "in_scope": [
+      "shop.example.com",
+      "192.0.2.0/24"
+    ],
+    "want": {
+      "status": "started"
+    }
+  },
+  {
+    "name": "view_scope_slice",
+    "tool": "view_target",
+    "domain": "example.com",
+    "section": "scope",
+    "want": {
+      "rows": 2
+    }
+  },
+  {
+    "name": "probe_invalid_scope_refused",
+    "tool": "probe",
+    "domain": "example.com",
+    "in_scope": [
+      "merchant.other.org"
+    ],
+    "want": {
+      "outcome_status": "refused",
+      "outcome_reason": "invalid_scope"
+    }
+  },
+  {
+    "name": "probe_scoped_excludes_start",
+    "tool": "probe",
+    "domain": "example.com",
+    "in_scope": [
+      "*.example.com"
+    ],
+    "out_of_scope": [
+      "blog.example.com"
+    ],
+    "want": {
+      "status": "started"
+    }
+  },
+  {
+    "name": "view_scope_slice_with_exclude",
+    "tool": "view_target",
+    "domain": "example.com",
+    "section": "scope",
+    "want": {
+      "rows": 2
+    }
+  },
+  {
+    "name": "probe_apex_exclude_refused",
+    "tool": "probe",
+    "domain": "example.com",
+    "out_of_scope": [
+      "example.com"
+    ],
+    "want": {
+      "outcome_status": "refused",
+      "outcome_reason": "invalid_scope"
+    }
   },
   {
     "name": "clear_requires_confirm",
     "tool": "clear_targets",
     "domain": "example.com",
     "confirm": false,
-    "want": {"outcome_status": "refused", "outcome_reason": "confirm_required"}
+    "want": {
+      "outcome_status": "refused",
+      "outcome_reason": "confirm_required"
+    }
   },
   {
     "name": "clear_with_confirm_deletes",
     "tool": "clear_targets",
     "domain": "example.com",
     "confirm": true,
-    "want": {"deleted": "example.com"}
+    "want": {
+      "deleted": "example.com"
+    }
   },
   {
     "name": "list_after_clear",
     "tool": "list_targets",
-    "want": {"count": 0}
+    "want": {
+      "count": 0
+    }
   }
 ]

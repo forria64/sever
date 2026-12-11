@@ -63,11 +63,34 @@ build your own automation instead.
 Everything you will ever need. Nothing else exists. Six is a
 feature; the tools your agent can't remember are the tools it will not use.
 
-- `probe(domain)`: starts a background run for the target and returns
-  the run id immediately, before a single result exists. That is the
-  design, not a malfunction: results accumulate while you do something
-  else. A duplicate call on an active run returns the existing run id,
-  never a second run.
+- `probe(domain)`: one call and the thing is already moving. The run
+  id comes back before a single result exists, which reads like a con
+  the first time. It is not a con. Results pile up in the dark while
+  you do something that pays better, and the machine does not care
+  whether you are watching. A duplicate call on an active run returns
+  the run id you already had, and its scope arguments go in the bin;
+  scope is fixed when the run starts, so cancel it first if you want
+  it different. Both scope arguments are optional, and both empty
+  reuses the target's last accepted scope, or the apex default (the
+  target apex and all its subdomains) when nothing is stored.
+
+- `probe(domain, in_scope)`: the allowlist. Exact hostnames and
+  `*.wildcard` patterns must live under the target apex, because an
+  allowlist that can widen past the target is not an allowlist, it is
+  a rumor with a wildcard in it. CIDR ranges may name any range. A
+  narrow include trades breadth for precision: everything under the
+  apex that you did not name stops existing as far as touching goes,
+  and the record keeps the receipt.
+
+- `probe(domain, out_of_scope)`: the carve-out. Holes punched out of
+  the allowlist or the apex default, and exclusion always wins - the
+  shape every real program publishes is a wildcard on the scope line
+  and six subdomains scratched off it by hand. Anything out-of-scope
+  is recorded and never touched: no crawl, no pulse, no takeover
+  test, no port scan, and no synthesized probe under an excluded
+  wildcard branch. Excludes accept any shape, because they can only
+  shrink the blast radius; trust that the way you trust a locked
+  door you have tested yourself: once, hard, and then stop worrying.
 
 - `list_targets()`: every stored target with its latest run state
   (`running`, `interrupted`, `completed`) and freshness. The glance
@@ -82,9 +105,14 @@ feature; the tools your agent can't remember are the tools it will not use.
   the target database: `summary` (default), `subdomains`, `urls`,
   `dns`, `ips`, `pages`, `docs`, `bundles`, `endpoints`, `secrets`,
   `maps`, `routes`, `deps`, `forms`, `fields`, `versions`, `pulse`,
-  `takeover`, `ports`, `mail`, `mail_records`, `cves`,
-  `source_health`, `catch_all`, `crawl_health`. Start with the
-  summary; drill when it earns it.
+  `takeover`, `ports`, `mail`, `mail_records`, `cves`, `scope`,
+  `source_health`, `catch_all`, `crawl_health`, `delta`. The `scope`
+  section lists the accepted allowlist entries with their mode
+  (`include`, `exclude`) and the run that set them; no rows means the
+  apex default was running, which is worth knowing before you
+  promise anybody the sweep was scoped. `delta` reports what appeared
+  or changed in the latest run, with an optional `kind` narrowing it
+  to one kind. Start with the summary; drill when it earns it.
 
 - `logs(domain, run, stage, level, tail)`: run log events with
   filters. The gate decisions, the degradations, the stalls, all in
@@ -187,6 +215,21 @@ Every limit is a config key, shipped with its default and a comment in
 the base `config/default.toml`. Non-finite values (`nan`, `inf`) fail
 startup.
 
+Identity headers are an operator concern, and the honest kind: some
+platforms mandate researcher identification (HackerOne's
+`X-HackerOne-Research` is the one everybody meets first), and the
+config takes an array of `{ name, value }` tables under
+`[identity] headers` in a separate operator file. The base
+`config/default.toml` is rewritten at every startup, so an operator
+file placed at `config/default.toml` is silently overwritten; name
+yours anything else. The headers ride only traffic whose host belongs
+to a live target apex, never a third-party API read. Your name
+follows your own probes and nothing else, which is the entire point
+of the arrangement. A malformed name or value, control characters in
+the value, a non-token name, fails startup, loudly, because a header
+that corrupts a request line is the sort of thing you want to find
+out about before the run, not during it.
+
 Hardcoded laws stay out of config: the RFC 7208 10-lookup cap, the 20
 DKIM selector probes, the 12-character secret preview truncation, the
 wildcard baseline label length, the pinned nmap port set and NSE
@@ -221,13 +264,14 @@ sever/
     ├── jobs/            Lifecycle: one run per target, cancel/resume/recovery.
     ├── scout/           Stage 1: subdomains, archives, DNS, mail, RDAP, search dorks. Ears.
     ├── ip/              Stage 2: PTR, ASN, fronting, InternetDB, RIPEstat.
-    ├── gate/            Stage 3: the classifier. Six classes, zero guessing.
+    ├── gate/            Stage 3: the classifier. Six classes, scope overlay on the action.
     ├── catchall/        Stage 4: per-zone catch-all baselines; hall of mirrors filtered.
     ├── surface/         Stage 5: mine bundles, secrets, forms; pulse archives.
     ├── takeover/        Stage 6: one GET per candidate; dangling CNAMEs skip.
     ├── nmap/            Optional lane C: 18 pinned ports, three NSE scripts.
     ├── cve/             Stage 7: NVD, OSV, KEV-first. Where the bodies are.
     ├── fetch/           The one door for outbound HTTP. No side doors. Ever.
+    ├── scope/           The pure scope matcher. The bouncer does not take bribes.
     ├── cidrs/           Proxy-edge CIDR feeds, cached, fail-soft to last-good.
     ├── signatures/      The data layer: patterns, secrets, attribution.
     ├── config/          Paths, seeding, layered decode. Unknown keys fail loud.
@@ -249,7 +293,7 @@ Design also draws on the ProjectDiscovery toolset
 since no verbatim upstream material is knowingly included from it.
 See LICENSE and NOTICE for the attribution details.
 
-## Roadmap to 3.0.0
+## Roadmap
 
 Got a few tricks left up my sleeve. :b
 

@@ -15,7 +15,10 @@ import (
 // exercises the tool layer, not the network stages.
 type noopRunner struct{}
 
-func (noopRunner) Run(_ context.Context, _ *store.DB, _ jobs.Domain, _ int64, _ jobs.Progress) error {
+func (noopRunner) Run(
+	_ context.Context, _ *store.DB, _ jobs.Domain, _ int64,
+	_ []string, _ []string, _ jobs.Progress,
+) error {
 	return nil
 }
 
@@ -64,14 +67,16 @@ func newHarness(t *testing.T) *harness {
 
 // op describes one tool operation: name, inputs, expected shape keys.
 type op struct {
-	Name    string         `json:"name"`
-	Tool    string         `json:"tool"`
-	Domain  string         `json:"domain"`
-	Section string         `json:"section,omitempty"`
-	Query   string         `json:"query,omitempty"`
-	Limit   int            `json:"limit,omitempty"`
-	Level   string         `json:"level,omitempty"`
-	Tail    int            `json:"tail,omitempty"`
-	Confirm bool           `json:"confirm,omitempty"`
-	Want    map[string]any `json:"want"`
+	Name     string         `json:"name"`
+	Tool     string         `json:"tool"`
+	Domain   string         `json:"domain"`
+	InScope  []string       `json:"in_scope,omitempty"`
+	OutScope []string       `json:"out_of_scope,omitempty"`
+	Section  string         `json:"section,omitempty"`
+	Query    string         `json:"query,omitempty"`
+	Limit    int            `json:"limit,omitempty"`
+	Level    string         `json:"level,omitempty"`
+	Tail     int            `json:"tail,omitempty"`
+	Confirm  bool           `json:"confirm,omitempty"`
+	Want     map[string]any `json:"want"`
 }

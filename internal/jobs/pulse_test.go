@@ -56,10 +56,12 @@ func pulseTestHarness(t *testing.T, handler http.Handler) (*store.DB, *StageRunn
 }
 
 // TestPulseQueuesConstruction pins the queue composition: archive URLs
-// scoped to customer/proxy classes only, unknown-class hosts as
+// scoped to full-action hosts plus force-inactive record hosts (protected
+// classes never pulse regardless of action), unknown-class hosts as
 // https://host/ targets, crawl-failed hosts filtered through the
-// eligibility matrix, dormant and protected classes excluded, and
-// dedup between an archived https://host/ URL and the host target.
+// eligibility matrix, out-of-scope hosts excluded, dormant and
+// protected classes excluded, and dedup between an archived
+// https://host/ URL and the host target.
 func TestPulseQueuesConstruction(t *testing.T) {
 	db, runner, _ := pulseTestHarness(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -78,6 +80,7 @@ func TestPulseQueuesConstruction(t *testing.T) {
 		{"https://edge.example.com/x", "edge.example.com"},
 		{"https://docs.example.com/y", "docs.example.com"},
 		{"https://internal.example.com/z", "internal.example.com"},
+		{"https://inactive.example.com/a", "inactive.example.com"},
 		{"https://shop.example.com/deep/path", "shop.example.com"},
 	} {
 		if err := db.UpsertURL(ctx, row.url, []string{"wayback"}); err != nil {
@@ -91,13 +94,15 @@ func TestPulseQueuesConstruction(t *testing.T) {
 	}
 
 	decisions := []gate.Decision{
-		{Hostname: "shop.example.com", Class: gate.ClassCustomer},
-		{Hostname: "edge.example.com", Class: gate.ClassProxy},
-		{Hostname: "docs.example.com", Class: gate.ClassPlatform},
-		{Hostname: "internal.example.com", Class: gate.ClassPrivate},
-		{Hostname: "mystery.example.com", Class: gate.ClassUnknown},
-		{Hostname: "mystery2.example.com.", Class: gate.ClassUnknown},
-		{Hostname: "oldshop.example.com", Class: gate.ClassCustomer},
+		{Hostname: "shop.example.com", Class: gate.ClassCustomer, Action: gate.ActionFull},
+		{Hostname: "edge.example.com", Class: gate.ClassProxy, Action: gate.ActionFull},
+		{Hostname: "docs.example.com", Class: gate.ClassPlatform, Action: gate.ActionFull},
+		{Hostname: "internal.example.com", Class: gate.ClassPrivate, Action: gate.ActionRecord},
+		{Hostname: "mystery.example.com", Class: gate.ClassUnknown, Action: gate.ActionNothing},
+		{Hostname: "mystery2.example.com.", Class: gate.ClassUnknown, Action: gate.ActionNothing},
+		{Hostname: "oldshop.example.com", Class: gate.ClassCustomer, Action: gate.ActionFull},
+		// force_inactive demotes to record; the archived URL still pulses.
+		{Hostname: "inactive.example.com", Class: gate.ClassCustomer, Action: gate.ActionRecord},
 	}
 	crawlFailed := map[string]bool{
 		"shop.example.com":    true,
@@ -112,9 +117,23 @@ func TestPulseQueuesConstruction(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if urlCount != 3 {
-		t.Fatalf("url queue = %d, want 3 (customer, proxy, archived-customer root): %+v",
+	// Full-and-policy-record URL queue: every full-action host's URL
+	// qualifies (customer, proxy, platform) and so does the
+	// force-inactive host's archived URL, because record-only governs
+	// the crawl, not the liveness check; the private host's record URL
+	// does not, because protected classes are never probed regardless
+	// of action; unknown (nothing) does not qualify either. The
+	// archived https://oldshop.example.com/ root URL is one of the
+	// full-action customer's URLs already counted by dedup. 7 archived
+	// rows minus 1 duplicate minus the private URL.
+	if urlCount != 5 {
+		t.Fatalf("url queue = %d, want 5 (full 4 + inactive record): %+v",
 			urlCount, targets)
+	}
+	for _, target := range targets {
+		if target.host == "internal.example.com" {
+			t.Fatalf("private host's archived URL must stay out of the pulse queue: %+v", target)
+		}
 	}
 	// unknown: mystery + mystery2 = 2; crawl-failed: shop only
 	// (docs is platform, mystery already queued as unknown). The
@@ -171,7 +190,8 @@ func TestPulseQueuesHonorsCapsAndSwitch(t *testing.T) {
 	var decisions []gate.Decision
 	for i := range 5 {
 		decisions = append(decisions, gate.Decision{
-			Hostname: fmt.Sprintf("u%d.example.com", i), Class: gate.ClassUnknown,
+			Hostname: fmt.Sprintf("u%d.example.com", i),
+			Class:    gate.ClassUnknown, Action: gate.ActionNothing,
 		})
 	}
 	progress := Progress{Store: db, RunID: runID}
@@ -244,12 +264,12 @@ func TestPulseHostWithFallback(t *testing.T) {
 	}
 }
 
-// TestPulseDormancyFeedback pins the stage's dormancy branch against
+// TestPulseDormancyFeedback pins the dormancy decision helper against
 // a real store: a host-queue customer failure with typed NXDOMAIN text
 // marks the subdomain dormant, a non-failed classification does not,
 // and unknown-class hosts are exempt. The gate under test is the
-// production pulseMarksDormant helper, so deleting or weakening the
-// branch in stagePulse turns this test red.
+// production pulseMarksDormant helper, the same decision the stage
+// applies per target.
 func TestPulseDormancyFeedback(t *testing.T) {
 	db, runner, server := pulseTestHarness(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -310,5 +330,49 @@ func TestPulseDormancyFeedback(t *testing.T) {
 	}
 	if dormant["mystery.example.com"] {
 		t.Fatal("unknown-class host is exempt from dormancy marking")
+	}
+}
+
+// TestPulseQueuesExcludeOutOfScope pins the scope overlay end to end:
+// an out_of_scope decision keeps its URL out of the URL queue, its
+// unknown-class host out of the host queue, and its crawl-failed host
+// out of the resurrection queue.
+func TestPulseQueuesExcludeOutOfScope(t *testing.T) {
+	db, runner, _ := pulseTestHarness(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	ctx := context.Background()
+	runID, err := db.StartRun(ctx, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, url := range []string{
+		"https://shop.example.com/page", "https://blobs.example.com/asset",
+	} {
+		if err := db.UpsertURL(ctx, url, []string{"wayback"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	decisions := []gate.Decision{
+		{Hostname: "shop.example.com", Class: gate.ClassCustomer, Action: gate.ActionFull},
+		{Hostname: "blobs.example.com", Class: gate.ClassCustomer, Action: gate.ActionOutOfScope},
+		// Scope beats force lists: out_of_scope even on a record action
+		// never pulses, unlike a force-inactive record host.
+		{Hostname: "forcedout.example.com", Class: gate.ClassCustomer, Action: gate.ActionOutOfScope},
+		{Hostname: "mystery.example.com", Class: gate.ClassUnknown, Action: gate.ActionOutOfScope},
+		{Hostname: "resurrect.example.com", Class: gate.ClassCustomer, Action: gate.ActionOutOfScope},
+	}
+	crawlFailed := map[string]bool{"resurrect.example.com": true}
+	progress := Progress{Store: db, RunID: runID}
+	targets, urlCount, hostCount, err := pulseQueues(
+		ctx, runner.Deps, db, progress, decisions, crawlFailed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if urlCount != 1 || hostCount != 0 {
+		t.Fatalf("queues = %d urls %d hosts, want 1 and 0: %+v", urlCount, hostCount, targets)
+	}
+	if targets[0].url != "https://shop.example.com/page" {
+		t.Fatalf("only the in-scope URL qualifies: %+v", targets[0])
 	}
 }

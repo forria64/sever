@@ -36,6 +36,18 @@ type Client struct {
 	userAgent    string
 	maxBodyBytes int64
 	timeout      time.Duration
+	// headers are the identity headers and hostPredicate decides
+	// which request hosts they ride. Both come from the composition
+	// root; an empty list or nil predicate preserves the bare header
+	// set.
+	headers       []Header
+	hostPredicate func(host string) bool
+}
+
+// Header is one configured identity header.
+type Header struct {
+	Name  string
+	Value string
 }
 
 // Config captures what varies between stages.
@@ -45,6 +57,12 @@ type Config struct {
 	MaxBodyBytes int64
 	// MaxRedirectHops bounds same-host redirect following.
 	MaxRedirectHops int
+	// Headers are identity headers attached to in-scope requests.
+	Headers []Header
+	// HeaderHostPredicate decides which request hosts carry the
+	// identity headers. Nil or empty Headers means the headers never
+	// fire.
+	HeaderHostPredicate func(host string) bool
 }
 
 // New builds one client. The redirect policy follows redirects within
@@ -73,9 +91,11 @@ func New(cfg Config) *Client {
 				return http.ErrUseLastResponse
 			},
 		},
-		userAgent:    cfg.UserAgent,
-		maxBodyBytes: cfg.MaxBodyBytes,
-		timeout:      cfg.Timeout,
+		userAgent:     cfg.UserAgent,
+		maxBodyBytes:  cfg.MaxBodyBytes,
+		timeout:       cfg.Timeout,
+		headers:       cfg.Headers,
+		hostPredicate: cfg.HeaderHostPredicate,
 	}
 	return client
 }
@@ -135,6 +155,7 @@ func (c *Client) GetWithCap(ctx context.Context, rawURL string, maxBytes int64) 
 	}
 	req.Header.Set("User-Agent", c.userAgent)
 	req.Header.Set("Accept", "*/*")
+	c.setIdentityHeaders(req)
 
 	res, err := c.HTTP.Do(req)
 	if err != nil {
@@ -179,6 +200,7 @@ func (c *Client) GetNoFollow(ctx context.Context, rawURL string) (Result, error)
 	}
 	req.Header.Set("User-Agent", c.userAgent)
 	req.Header.Set("Accept", "*/*")
+	c.setIdentityHeaders(req)
 
 	res, err := c.noFollowHTTP.Do(req)
 	if err != nil {
@@ -241,6 +263,8 @@ func statusCodeFrom(err error) int {
 	return 0
 }
 
+// isRedirectStatus reports whether the status is one the redirect
+// policies act on.
 func isRedirectStatus(status int) bool {
 	switch status {
 	case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther,
@@ -250,8 +274,22 @@ func isRedirectStatus(status int) bool {
 	return false
 }
 
-// readBody drains the body up to max bytes. Truncation at the cap is
-// silent: callers read the capped body, and no consumer needs a note.
+// setIdentityHeaders attaches the configured identity headers when
+// the request host satisfies the predicate. Same-host redirect chains
+// carry request headers automatically; cross-host redirects are never
+// followed, so a header cannot leak past its host through a hop.
+func (c *Client) setIdentityHeaders(req *http.Request) {
+	if len(c.headers) == 0 || c.hostPredicate == nil {
+		return
+	}
+	if !c.hostPredicate(req.URL.Hostname()) {
+		return
+	}
+	for _, header := range c.headers {
+		req.Header.Set(header.Name, header.Value)
+	}
+}
+
 func readBody(body io.Reader, max int64) ([]byte, error) {
 	if max <= 0 {
 		return nil, errors.New("max body bytes must be positive")

@@ -12,7 +12,17 @@ config.
 - `probe` - start a background recon run for one target domain.
   Returns the run id immediately; results accumulate in the target
   database. A duplicate call on an active run returns the existing
-  run id.
+  run id and ignores new scope arguments. An optional `in_scope`
+  array carries the in-scope allowlist
+  (hostnames and `*.wildcard` subdomains must be within the target
+  apex; CIDR ranges may name any range), and an optional
+  `out_of_scope` array carves out-of-scope holes out of the allowlist
+  or the apex default: exclusion always wins over inclusion.
+  Out-of-scope hosts are recorded but never touched: no crawl, pulse,
+  takeover, scan, and no synthesized catch-all probes under an
+  excluded wildcard branch; a force list cannot override scope. Both
+  arrays empty reuses the target's last accepted scope, or the apex
+  default when none is stored.
 - `list_targets` - list stored target databases with the latest run's
   state (running, interrupted, completed) and freshness. The glance
   that says which targets exist and which are running.
@@ -56,14 +66,18 @@ config.
 `section` takes one of: `summary`, `subdomains`, `urls`, `dns`,
 `ips`, `pages`, `docs`, `bundles`, `endpoints`, `secrets`, `maps`,
 `routes`, `deps`, `forms`, `fields`, `versions`, `pulse`,
-`takeover`, `ports`, `mail`, `mail_records`, `cves`,
-`source_health`, `catch_all`, `crawl_health`, `delta`. The `query`
+`takeover`, `ports`, `mail`, `mail_records`, `cves`, `scope`,
+`source_health`, `catch_all`, `crawl_health`,
+`delta`. The `query`
 parameter is a substring filter applied to the section's natural
 key; `limit` caps the rows. Column notes: `endpoints` rows carry an
 `in_scope` flag; `secrets` rows carry a `confidence` grade; `docs`
 attribute to the doc's own host, never the containing page;
 `bundles` attribute to the bundle URL's own host; `dns` includes
-rtype `redirect` rows carrying cross-host redirect targets. Counters
+rtype `redirect` rows carrying cross-host redirect targets. The
+`scope` section lists the accepted allowlist entries with their
+mode (`include`, `exclude`) and the run that set them; no rows means
+the apex default. Counters
 read zero before their stage has run: that means not reported yet,
 not a verified absence.
 
@@ -117,15 +131,19 @@ the cancel survives.
 A refused or failed call returns one shape: `status` (`refused` when
 the server understood the call and declined it, `failed` when it
 tried and something broke), `reason` (`invalid_domain`,
-`unknown_section`, `confirm_required`, `no_runs`, `transport`), and
-a human-readable `message`. Branch on the fields; never parse the
-message.
+`invalid_scope`, `unknown_section`, `confirm_required`, `no_runs`,
+`transport`), and a human-readable `message`. Branch on the fields;
+never parse the message.
 
 ## Boundaries
 
 - The server never takes API keys and has no exploit behavior.
 - Config and signature edits require a server restart.
 - The crawler never fetches an attacker-chosen URL.
+- Out-of-scope hosts are recorded, never crawled, probed,
+  takeover-tested, or scanned; exclusion also follows the resolved
+  addresses, so a host inside an excluded CIDR range stays untouched.
+  Identity headers (operator config) ride in-scope traffic only.
 - Port scanning only runs when nmap is present and enabled.
 - A multi-hour run is normal: poll `target_status` rather than
   re-probing or spin-waiting.
