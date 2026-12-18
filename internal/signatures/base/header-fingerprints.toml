@@ -1,0 +1,120 @@
+schema_version = 1
+
+# Binary-owned base: technology fingerprints from response headers,
+# grounded in the Wappalyzer upstream "headers" lanes (enthec
+# webappanalyzer). The header name is canonical (case-insensitive);
+# the optional pattern matches the header value, with group one as the
+# version when present. An empty pattern means header presence alone.
+# Operator overlays add or override by name.
+
+[[header_fingerprint]]
+name = "x-aspnet-version"
+pattern = '^(.+)$'
+product = "microsoft-asp.net"
+
+[[header_fingerprint]]
+name = "x-jenkins"
+pattern = '^([\d.]+)$'
+product = "jenkins"
+
+[[header_fingerprint]]
+name = "server-jetty"
+pattern = 'Jetty(?:\(?([\d.]*\d+))?\)?'
+product = "jetty"
+
+[[header_fingerprint]]
+name = "server-glassfish"
+pattern = 'GlassFish(?: Server)?(?: Open Source Edition)?(?: ?/?([\d.]+))?'
+product = "glassfish"
+
+[[header_fingerprint]]
+name = "server-gunicorn"
+pattern = 'gunicorn(?:/([\d.]+))?'
+product = "gunicorn"
+
+[[header_fingerprint]]
+name = "server-python"
+pattern = '(?:^|\s)Python(?:/([\d.]+))?'
+product = "python"
+
+[[header_fingerprint]]
+name = "x-powered-by-express"
+pattern = '^Express(?:$|,)'
+product = "express"
+
+[[header_fingerprint]]
+name = "x-vercel-id"
+product = "vercel"
+
+[[header_fingerprint]]
+name = "x-vercel-cache"
+product = "vercel"
+
+[[header_fingerprint]]
+name = "server-vercel"
+pattern = '^(?:now|Vercel)$'
+product = "vercel"
+
+[[header_fingerprint]]
+name = "x-shopify-stage"
+product = "shopify"
+
+[[header_fingerprint]]
+name = "x-shopid"
+product = "shopify"
+
+[[header_fingerprint]]
+name = "x-drupal-cache"
+product = "drupal"
+
+[[header_fingerprint]]
+name = "x-generator-drupal"
+pattern = '^Drupal(?:\s([\d.]+))?'
+product = "drupal"
+
+[[header_fingerprint]]
+name = "x-zendesk-user-id"
+product = "zendesk"
+
+[[header_fingerprint]]
+name = "x-hs-hub-id"
+product = "hubspot-cms"
+
+[[header_fingerprint]]
+name = "server-github-pages"
+pattern = '^GitHub\.com$'
+product = "github-pages"
+
+[[header_fingerprint]]
+name = "server-google-frontend"
+pattern = '^Google Frontend$'
+product = "google-cloud-load-balancing"
+
+[[header_fingerprint]]
+name = "via-google-cdn"
+pattern = '^1\.1 google$'
+product = "google-cloud-cdn"
+
+[[header_fingerprint]]
+name = "via-heroku"
+pattern = '[\d.-]+ vegur$'
+product = "heroku"
+
+[[header_fingerprint]]
+name = "server-pantheon"
+pattern = '^Pantheon'
+product = "pantheon"
+
+[[header_fingerprint]]
+name = "sentry-trace"
+product = "sentry"
+
+[[header_fingerprint]]
+name = "server-datadome"
+pattern = '^DataDome$'
+product = "datadome"
+
+[[header_fingerprint]]
+name = "server-ddos-guard"
+pattern = '^ddos-guard$'
+product = "ddos-guard"

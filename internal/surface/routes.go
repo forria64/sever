@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/forria/sever/internal/signatures"
 )
 
 // RouteHit is one framework route with parameter shapes.
@@ -13,16 +15,6 @@ type RouteHit struct {
 	Params    string
 	Framework string
 }
-
-// Framework route parsers over the regex fallback. Each parser returns
-// hits or nothing; the first match's framework wins.
-var reactRouterPattern = regexp.MustCompile(
-	`path:\s*["']([^"']*(?:\*|:[a-zA-Z_][a-zA-Z0-9_]*)[^"']*)["']`)
-var vueRouterPattern = regexp.MustCompile(
-	`path:\s*["']([^"']*(?::[a-zA-Z_][a-zA-Z0-9_]*|\([^)]+\)[^"']*)?)["']`)
-var nuxtPattern = regexp.MustCompile(`["'](/_nuxt/routes/[a-zA-Z0-9_\-./]+)["']`)
-var angularPattern = regexp.MustCompile(
-	`path:\s*["']([^"']*(?::[a-zA-Z_][a-zA-Z0-9_]*|\*\*)?)["']`)
 
 // maxRouteLength caps an accepted route string; longer captures are
 // code fragments, not routes (hardcoded law).
@@ -38,11 +30,13 @@ func routeShaped(route string) bool {
 	return !strings.ContainsAny(route, " \t\n\r")
 }
 
-// ExtractRoutes tries framework parsers in order, each gated on its
-// own framework evidence, then the Next.js JSON build manifests (a
-// non-JSON body is one cheap unmarshal failure away from a no-op).
-// max caps the output.
-func ExtractRoutes(body []byte, max int) []RouteHit {
+// ExtractRoutes pulls client-side framework routes out of a bundle
+// body through the signature route parsers: priority-ordered cascade,
+// the first parser whose gate (if any) matches and whose pattern
+// produces route-shaped hits wins. The Next.js JSON build manifest is
+// the structural fallback in code - a JSON object whose keys are page
+// routes, not a regex-shaped literal. max caps the output.
+func ExtractRoutes(body []byte, sets *signatures.Sets, max int) []RouteHit {
 	text := string(body)
 	var hits []RouteHit
 	seen := map[string]bool{}
@@ -53,40 +47,49 @@ func ExtractRoutes(body []byte, max int) []RouteHit {
 		seen[route+framework] = true
 		hits = append(hits, RouteHit{Route: route, Params: params, Framework: framework})
 	}
-
-	if reactRouterPattern.MatchString(text) {
-		for _, match := range reactRouterPattern.FindAllStringSubmatch(text, max) {
-			params := routeParams(match[1])
-			add(match[1], params, "react-router")
-		}
-	}
-	if len(hits) == 0 && vueRouterPattern.MatchString(text) &&
-		// The vue branch needs vue-router evidence of its own: the
-		// path-literal shape alone is shared with every bundler.
-		(strings.Contains(text, "createRouter") || strings.Contains(text, "vue-router")) {
-		for _, match := range vueRouterPattern.FindAllStringSubmatch(text, max) {
-			params := routeParams(match[1])
-			add(match[1], params, "vue-router")
-		}
-	}
-	if len(hits) == 0 && strings.Contains(text, "__NUXT__") {
-		for _, match := range nuxtPattern.FindAllStringSubmatch(text, max) {
-			add(match[1], "", "nuxt")
-		}
-	}
-	if len(hits) == 0 && angularPattern.MatchString(text) &&
-		(strings.Contains(text, "@angular") || strings.Contains(text, "ngModule")) {
-		for _, match := range angularPattern.FindAllStringSubmatch(text, max) {
-			params := routeParams(match[1])
-			add(match[1], params, "angular")
-		}
-	}
-	if len(hits) == 0 {
+	if sets == nil {
 		if manifest := nextManifestRoutes(body, max); manifest != nil {
 			hits = append(hits, manifest...)
 		}
+		return hits
+	}
+	for _, parser := range sets.RouteParsers {
+		if parser.Gate != nil && !parser.Gate.MatchString(text) {
+			continue
+		}
+		for _, match := range parser.Pattern.FindAllStringSubmatch(text, max) {
+			if len(match) < 2 {
+				continue
+			}
+			route, params := routeFromCapture(match[1], parser.Style)
+			add(route, params, parser.Name)
+		}
+		if len(hits) > 0 {
+			return hits
+		}
+	}
+	if manifest := nextManifestRoutes(body, max); manifest != nil {
+		hits = append(hits, manifest...)
 	}
 	return hits
+}
+
+// routeFromCapture applies the parser's param style: the summarizer
+// for the route's parameter markers, plus the name-style rewrite that
+// turns a DSL route name into its conventional URL path.
+func routeFromCapture(capture string, style signatures.ParamStyle) (string, string) {
+	switch style {
+	case signatures.ParamStyleName:
+		return "/" + strings.Trim(capture, "/"), ""
+	case signatures.ParamStyleDollar:
+		return capture, dollarParams(capture)
+	case signatures.ParamStyleBracket:
+		return capture, bracketParams(capture)
+	case signatures.ParamStyleColon:
+		return capture, routeParams(capture)
+	default:
+		return capture, ""
+	}
 }
 
 // nextManifestRoutes parses Next.js build manifests: JSON objects whose
@@ -120,5 +123,30 @@ var routeParamsPattern = regexp.MustCompile(`:[a-zA-Z_][a-zA-Z0-9_]*|\*\*|\*`)
 
 func routeParams(route string) string {
 	params := routeParamsPattern.FindAllString(route, -1)
+	return strings.Join(params, ",")
+}
+
+// bracketParams summarizes SvelteKit bracket parameters, including
+// the optional [[param]] and rest [...param] spellings.
+var bracketParamsPattern = regexp.MustCompile(
+	`\[{1,2}([a-zA-Z_][a-zA-Z0-9_]*)\]{1,2}|\[\.\.\.([a-zA-Z_][a-zA-Z0-9_]*)\]`)
+
+func bracketParams(route string) string {
+	var params []string
+	for _, match := range bracketParamsPattern.FindAllStringSubmatch(route, -1) {
+		name := match[1]
+		if name == "" {
+			name = "..." + match[2]
+		}
+		params = append(params, name)
+	}
+	return strings.Join(params, ",")
+}
+
+// dollarParams summarizes TanStack Router $param segments.
+var dollarParamsPattern = regexp.MustCompile(`\$[a-zA-Z_][a-zA-Z0-9_]*`)
+
+func dollarParams(route string) string {
+	params := dollarParamsPattern.FindAllString(route, -1)
 	return strings.Join(params, ",")
 }

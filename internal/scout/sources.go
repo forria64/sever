@@ -466,14 +466,28 @@ func fetchCrtName(ctx context.Context, httpClient *http.Client, target string) (
 
 func fetchShodanCT(ctx context.Context, httpClient *http.Client, target string) ([]string, int, error) {
 	endpoint := fmt.Sprintf("https://ctl.shodan.io/api/v1/domain/%s/hostnames", url.PathEscape(target))
-	var payload struct {
-		Hostnames []string `json:"hostnames"`
-	}
-	if err := fetchJSON(ctx, httpClient, endpoint, &payload); err != nil {
+	// The endpoint has answered both shapes in the wild: an object
+	// {"hostnames":[...]} and a bare JSON array [...]. Decode into
+	// json.RawMessage and try the object shape first, the array shape
+	// second.
+	var raw json.RawMessage
+	if err := fetchJSON(ctx, httpClient, endpoint, &raw); err != nil {
 		return nil, 0, err
 	}
+	var entries []string
+	var object struct {
+		Hostnames []string `json:"hostnames"`
+	}
+	if objErr := json.Unmarshal(raw, &object); objErr == nil && len(object.Hostnames) > 0 {
+		entries = object.Hostnames
+	} else if objErr == nil {
+		// Empty object: a valid answer carrying no hostnames.
+		return nil, 0, nil
+	} else if arrErr := json.Unmarshal(raw, &entries); arrErr != nil {
+		return nil, 0, fmt.Errorf("shodanct: unexpected response shape: %w", arrErr)
+	}
 	var hostnames []string
-	for _, entry := range payload.Hostnames {
+	for _, entry := range entries {
 		if validHostname(entry) {
 			hostnames = append(hostnames, entry)
 		}

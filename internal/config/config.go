@@ -72,6 +72,9 @@ type ScoutConfig struct {
 	YandexPaceSeconds  float64  `toml:"yandex_pace_seconds"`
 	DorkMaxPages       int      `toml:"dork_max_pages"`
 	MaxDorkRequests    int      `toml:"max_dork_requests"`
+	// ScopeSeedResolution seeds exact in-scope hostnames into the
+	// subdomain table so the IP stage resolves them.
+	ScopeSeedResolution bool `toml:"scope_seed_resolution"`
 }
 
 // DNSConfig selects the resolver upstream.
@@ -126,6 +129,21 @@ type SurfaceConfig struct {
 	PulseMaxWorkers           int     `toml:"pulse_max_workers"`
 	PulseUnknownHosts         bool    `toml:"pulse_unknown_hosts"`
 	PulseHostCap              int     `toml:"pulse_host_cap"`
+	MaxHeadersPerPage         int     `toml:"max_headers_per_page"`
+	MaxHeaderValueBytes       int     `toml:"max_header_value_bytes"`
+	MaxCookiesPerPage         int     `toml:"max_cookies_per_page"`
+	MaxParamsPerSource        int     `toml:"max_params_per_source"`
+	MaxIDShapesPerSource      int     `toml:"max_id_shapes_per_source"`
+	MaxAuthHeadersPerSource   int     `toml:"max_auth_headers_per_source"`
+	MaxHostTagPathsPerHost    int     `toml:"max_host_tag_paths_per_host"`
+	SpecProbeEnabled          bool    `toml:"spec_probe_enabled"`
+	SpecProbeMaxHosts         int     `toml:"spec_probe_max_hosts"`
+	SpecProbePathsPerHost     int     `toml:"spec_probe_paths_per_host"`
+	SpecBodyMaxBytes          int64   `toml:"spec_body_max_bytes"`
+	MaxSpecRoutes             int     `toml:"max_spec_routes"`
+	MaxSpecParamsPerRoute     int     `toml:"max_spec_params_per_route"`
+	MaxSinksPerSource         int     `toml:"max_sinks_per_source"`
+	MaxSinkSnippetBytes       int     `toml:"max_sink_snippet_bytes"`
 }
 
 // FetchConfig bounds single HTTP requests.
@@ -436,6 +454,22 @@ func (c *Config) Validate() error {
 	positiveFloat("surface", "pulse_requests_per_second", c.Surface.PulseRequestsPerSecond)
 	positiveInt("surface", "pulse_max_workers", c.Surface.PulseMaxWorkers)
 	positiveInt("surface", "pulse_host_cap", c.Surface.PulseHostCap)
+	positiveInt("surface", "max_headers_per_page", c.Surface.MaxHeadersPerPage)
+	positiveInt("surface", "max_header_value_bytes", c.Surface.MaxHeaderValueBytes)
+	positiveInt("surface", "max_cookies_per_page", c.Surface.MaxCookiesPerPage)
+	positiveInt("surface", "max_params_per_source", c.Surface.MaxParamsPerSource)
+	positiveInt("surface", "max_id_shapes_per_source", c.Surface.MaxIDShapesPerSource)
+	positiveInt("surface", "max_auth_headers_per_source", c.Surface.MaxAuthHeadersPerSource)
+	positiveInt("surface", "max_host_tag_paths_per_host", c.Surface.MaxHostTagPathsPerHost)
+	positiveInt("surface", "spec_probe_max_hosts", c.Surface.SpecProbeMaxHosts)
+	positiveInt("surface", "spec_probe_paths_per_host", c.Surface.SpecProbePathsPerHost)
+	positiveInt("surface", "max_spec_routes", c.Surface.MaxSpecRoutes)
+	positiveInt("surface", "max_spec_params_per_route", c.Surface.MaxSpecParamsPerRoute)
+	positiveInt("surface", "max_sinks_per_source", c.Surface.MaxSinksPerSource)
+	positiveInt("surface", "max_sink_snippet_bytes", c.Surface.MaxSinkSnippetBytes)
+	if c.Surface.SpecBodyMaxBytes <= 0 {
+		errs = append(errs, fmt.Errorf("surface.spec_body_max_bytes must be positive, got %d", c.Surface.SpecBodyMaxBytes))
+	}
 
 	positiveFloat("fetch", "timeout_seconds", c.Fetch.TimeoutSeconds)
 	positiveInt("fetch", "max_redirect_hops", c.Fetch.MaxRedirectHops)

@@ -36,6 +36,10 @@ archive_workers = 4
 # Permutation resolution worker count.
 resolution_workers = 8
 
+# Seed exact in-scope hostnames into the subdomain table so the IP
+# stage resolves ROE-named hosts even when enumeration misses them.
+scope_seed_resolution = true
+
 # Timeout for one DNS exchange.
 dns_query_timeout_seconds = 5.0
 
@@ -133,6 +137,24 @@ max_custom_field_matches = 100
 max_asset_versions_per_source = 100
 max_map_fetches_per_run = 5
 max_tech_labels_per_page = 40
+max_headers_per_page = 40
+max_header_value_bytes = 512
+max_cookies_per_page = 30
+max_params_per_source = 100
+max_id_shapes_per_source = 100
+max_auth_headers_per_source = 25
+max_host_tag_paths_per_host = 200
+spec_probe_enabled = true
+spec_probe_max_hosts = 100
+spec_probe_paths_per_host = 16
+spec_body_max_bytes = 2097152
+max_spec_routes = 500
+max_spec_params_per_route = 20
+
+# Bundle sink detection: dangerous receivers (eval, innerHTML, ...)
+# matched on the parsed AST, per source cap and truncated preview cap.
+max_sinks_per_source = 25
+max_sink_snippet_bytes = 160
 
 # Concurrent crawl lane width (hosts crawled in parallel).
 crawl_lanes = 4

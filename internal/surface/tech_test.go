@@ -2,6 +2,7 @@ package surface
 
 import (
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -63,7 +64,7 @@ func TestDetectTechEmitsVersions(t *testing.T) {
 	sets := setsForTechTest(t)
 
 	body := []byte(`<html><h1>autobahnpython 1.2.3</h1></html>`)
-	hits := detectTech(body, nil, sets, 40)
+	hits := detectTech(body, nil, nil, nil, sets, 40)
 	label := findHit(hits, "autobahn-python")
 	if label == nil {
 		t.Fatalf("autobahn label missing: %+v", hits)
@@ -77,7 +78,7 @@ func TestDetectTechEmitsVersions(t *testing.T) {
 	// version arrives only where no earlier branch matches first. The
 	// corpus entry gates on the bare title branch.
 	body = []byte(`<html>caobox v2.1<title>caobox cms</title></html>`)
-	hits = detectTech(body, nil, sets, 40)
+	hits = detectTech(body, nil, nil, nil, sets, 40)
 	label = findHit(hits, "caobox-cms")
 	if label == nil {
 		t.Fatalf("caobox label missing: %+v", hits)
@@ -86,7 +87,7 @@ func TestDetectTechEmitsVersions(t *testing.T) {
 		t.Fatalf("leftmost title branch leaves group 1 empty: %+v", label)
 	}
 	body = []byte(`<html><title>caobox cms</title> plain page</html>`)
-	hits = detectTech(body, nil, sets, 40)
+	hits = detectTech(body, nil, nil, nil, sets, 40)
 	label = findHit(hits, "caobox-cms")
 	if label == nil || label.Version != "" {
 		t.Fatalf("bare-branch match must keep the version empty: %+v", label)
@@ -96,7 +97,7 @@ func TestDetectTechEmitsVersions(t *testing.T) {
 	// before matching, so the pattern's gate carries the lowercase
 	// shape and the capture still yields the full version.
 	body = []byte(`x-sample: 4.2.7`)
-	hits = detectTech(body, nil, sets, 40)
+	hits = detectTech(body, nil, nil, nil, sets, 40)
 	label = findHit(hits, "samplecms")
 	if label == nil || label.Product != "sample_cms" || label.Version != "4.2.7" {
 		t.Fatalf("inline product decomposition: %+v", label)
@@ -105,11 +106,122 @@ func TestDetectTechEmitsVersions(t *testing.T) {
 
 func TestDetectTechHeaderSource(t *testing.T) {
 	sets := setsForTechTest(t)
-	hits := detectTech(nil, []string{"Server: Apache"}, sets, 40)
+	hits := detectTech(nil, []string{"Server: Apache"}, nil, nil, sets, 40)
 	if label := findHit(hits, "apache"); label == nil {
 		t.Fatalf("header label missing: %+v", hits)
 	} else if label.Version != "" {
 		t.Fatalf("versionless header entry captured %q", label.Version)
+	}
+}
+
+// TestDetectTechCookieAndHeaderFingerprints pins the structured-value
+// lanes: cookie names fire exact compound fingerprints (never values),
+// header fingerprints match by canonical name with an optional value
+// regex whose group one is the version, and an empty pattern is
+// presence-only.
+func TestDetectTechCookieAndHeaderFingerprints(t *testing.T) {
+	dir := t.TempDir()
+	baseDir := filepath.Join(dir, "base")
+	if err := os.MkdirAll(baseDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(baseDir, "cookie-fingerprints.toml"), []byte(`
+schema_version = 1
+
+[[cookie_fingerprint]]
+name = "laravel"
+pattern = 'laravel_session'
+
+[[cookie_fingerprint]]
+name = "php"
+pattern = 'PHPSESSID'
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(baseDir, "header-fingerprints.toml"), []byte(`
+schema_version = 1
+
+[[header_fingerprint]]
+name = "x-aspnet-version"
+pattern = '^(.+)$'
+product = "microsoft-asp.net"
+
+[[header_fingerprint]]
+name = "x-vercel-id"
+product = "vercel"
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sets, err := signatures.Load(filepath.Join(dir, "base"), dir, io.Discard)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+
+	hits := detectTech(nil, nil,
+		[]string{"laravel_session", "PHPSESSID", "unrelated"},
+		nil, sets, 40)
+	labels := map[string]int{}
+	for _, hit := range hits {
+		labels[hit.Label]++
+	}
+	if labels["laravel"] != 1 || labels["php"] != 1 {
+		t.Fatalf("cookie hits wrong: %+v", hits)
+	}
+
+	hits = detectTech(nil, nil, nil, nil, sets, 40)
+	if len(hits) != 0 {
+		t.Fatalf("no evidence produced hits: %+v", hits)
+	}
+}
+
+func TestDetectTechHeaderFingerprintValues(t *testing.T) {
+	dir := t.TempDir()
+	baseDir := filepath.Join(dir, "base")
+	if err := os.MkdirAll(baseDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(baseDir, "header-fingerprints.toml"), []byte(`
+schema_version = 1
+
+[[header_fingerprint]]
+name = "x-aspnet-version"
+pattern = '^(.+)$'
+product = "microsoft-asp.net"
+
+[[header_fingerprint]]
+name = "x-vercel-id"
+product = "vercel"
+
+[[header_fingerprint]]
+name = "server-wrong-value"
+pattern = '^nginx$'
+product = "nginx"
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sets, err := signatures.Load(filepath.Join(dir, "base"), dir, io.Discard)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+
+	headers := http.Header{}
+	headers.Set("X-AspNet-Version", "4.0.30319")
+	headers.Set("X-Vercel-Id", "fra1::abc")
+	headers.Set("Server", "Apache")
+	hits := detectTech(nil, nil, nil, headers, sets, 40)
+
+	found := map[string]string{}
+	for _, hit := range hits {
+		found[hit.Label] = hit.Version
+	}
+	if found["microsoft-asp.net"] != "4.0.30319" {
+		t.Fatalf("version not extracted from value: %+v", hits)
+	}
+	if _, ok := found["vercel"]; !ok {
+		t.Fatalf("presence-only fingerprint missed: %+v", hits)
+	}
+	if _, ok := found["nginx"]; ok {
+		t.Fatalf("value pattern fired on wrong value: %+v", hits)
 	}
 }
 
@@ -118,7 +230,7 @@ func TestDetectTechModeAllCountsBareMatches(t *testing.T) {
 	// autobahn-python is ModeAll with one pattern: a match without a
 	// usable version (only spaces captured) still satisfies the mode.
 	body := []byte(`<html><h1>autobahnpython  </h1></html>`)
-	hits := detectTech(body, nil, sets, 40)
+	hits := detectTech(body, nil, nil, nil, sets, 40)
 	if label := findHit(hits, "autobahn-python"); label == nil {
 		t.Fatalf("ModeAll bare match must still label: %+v", hits)
 	}

@@ -1,0 +1,164 @@
+schema_version = 1
+
+# Binary-owned base: technology fingerprints from cookie names,
+# grounded in the Wappalyzer upstream "cookies" lanes (enthec
+# webappanalyzer). Patterns are RE2 matched case-insensitively against
+# parsed cookie names; distinctive vendor compounds only - a bare
+# "session" or "id" fires on every stack and stays out. Operator
+# overlays add or override by name.
+
+[[cookie_fingerprint]]
+name = "php"
+pattern = 'PHPSESSID'
+
+[[cookie_fingerprint]]
+name = "java"
+pattern = 'JSESSIONID'
+
+[[cookie_fingerprint]]
+name = "microsoft-asp.net"
+pattern = 'ASPSESSION'
+
+[[cookie_fingerprint]]
+name = "microsoft-asp.net-session-id"
+pattern = 'ASP\.NET_SessionId'
+
+[[cookie_fingerprint]]
+name = "microsoft-asp.net-auth"
+pattern = '\.ASPXAUTH'
+
+[[cookie_fingerprint]]
+name = "azure-affinity"
+pattern = 'ARRAffinity'
+
+[[cookie_fingerprint]]
+name = "express"
+pattern = 'connect\.sid'
+
+[[cookie_fingerprint]]
+name = "laravel"
+pattern = 'laravel_session'
+
+[[cookie_fingerprint]]
+name = "codeigniter"
+pattern = 'ci_session|ci_csrf_token'
+
+[[cookie_fingerprint]]
+name = "cakephp"
+pattern = 'cakephp'
+
+[[cookie_fingerprint]]
+name = "django"
+pattern = 'django_language'
+
+[[cookie_fingerprint]]
+name = "drupal"
+pattern = 'SESS[a-f0-9]{32}'
+
+[[cookie_fingerprint]]
+name = "craft-cms"
+pattern = 'CRAFT_CSRF_TOKEN|CraftSessionId'
+
+[[cookie_fingerprint]]
+name = "cms-made-simple"
+pattern = 'CMSSESSID'
+
+[[cookie_fingerprint]]
+name = "concrete-cms"
+pattern = 'CONCRETE5'
+
+[[cookie_fingerprint]]
+name = "dnn"
+pattern = 'DotNetNukeAnonymous'
+
+[[cookie_fingerprint]]
+name = "dokuwiki"
+pattern = 'DokuWiki'
+
+[[cookie_fingerprint]]
+name = "prestashop"
+pattern = 'PrestaShop'
+
+[[cookie_fingerprint]]
+name = "simple-saml-php"
+pattern = 'SimpleSAMLSessionID'
+
+[[cookie_fingerprint]]
+name = "symfony"
+pattern = 'sf_redirect'
+
+[[cookie_fingerprint]]
+name = "cpanel"
+pattern = 'cprelogin|cpsession'
+
+[[cookie_fingerprint]]
+name = "gitlab"
+pattern = '_gitlab_session'
+
+[[cookie_fingerprint]]
+name = "gitea"
+pattern = 'i_like_gitea'
+
+[[cookie_fingerprint]]
+name = "cloudflare"
+pattern = '__cfduid'
+
+[[cookie_fingerprint]]
+name = "cloudflare-bot-management"
+pattern = '__cf_bm'
+
+[[cookie_fingerprint]]
+name = "perimeterx"
+pattern = '_px3|_pxhd|_pxvid'
+
+[[cookie_fingerprint]]
+name = "datadome"
+pattern = 'datadome'
+
+[[cookie_fingerprint]]
+name = "azure-tilmix"
+pattern = 'TiPMix'
+
+[[cookie_fingerprint]]
+name = "google-analytics"
+pattern = '_ga$|_ga_[a-f0-9]|__utma|_gat'
+
+[[cookie_fingerprint]]
+name = "shopify"
+pattern = '_shopify_s|_shopify_y|_shopify_sa_p|_shopify_sa_t|_shopify_essential'
+
+[[cookie_fingerprint]]
+name = "woocommerce"
+pattern = 'woocommerce_recently_viewed'
+
+[[cookie_fingerprint]]
+name = "marketo"
+pattern = '_mkto_trk'
+
+[[cookie_fingerprint]]
+name = "zendesk"
+pattern = '_zendesk_cookie|_zendesk_shared_session|_help_center_session'
+
+[[cookie_fingerprint]]
+name = "stripe"
+pattern = '__stripe_mid|__stripe_sid'
+
+[[cookie_fingerprint]]
+name = "dynatrace"
+pattern = 'dtCookie'
+
+[[cookie_fingerprint]]
+name = "salesforce"
+pattern = 'com\.salesforce'
+
+[[cookie_fingerprint]]
+name = "sitecore"
+pattern = 'SC_ANALYTICS_GLOBAL_COOKIE'
+
+[[cookie_fingerprint]]
+name = "sap-commerce-cloud"
+pattern = '_hybris'
+
+[[cookie_fingerprint]]
+name = "websphere"
+pattern = 'LTPAToken'

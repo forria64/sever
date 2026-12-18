@@ -85,6 +85,36 @@ func (d *DB) ListDelta(ctx context.Context, runID int64, kind, query string, lim
 			                      AND previous_classification <> ''
 			                      AND previous_classification <> classification`,
 			"url", 2},
+		{"spec_new",
+			`SELECT 'spec_new' AS kind, url AS key, specs.kind || ' ' || title AS detail
+			 FROM specs WHERE first_run_id = ?`,
+			"url", 1},
+		{"param_new",
+			`SELECT 'param_new' AS kind, name || ' ' || location AS key,
+			        source_url AS detail
+			 FROM params WHERE first_run_id = ?`,
+			"name", 1},
+		{"id_shape_new",
+			`SELECT 'id_shape_new' AS kind, shape || ' ' || prefix AS key,
+			        source_url AS detail
+			 FROM id_shapes WHERE first_run_id = ?`,
+			"shape", 1},
+		{"tag_new",
+			`SELECT 'tag_new' AS kind, hostname AS key, tag || ' ' || source AS detail
+			 FROM host_tags WHERE first_run_id = ?`,
+			"hostname", 1},
+		{"auth_header_new",
+			`SELECT 'auth_header_new' AS kind, name AS key, bundle_url AS detail
+			 FROM auth_headers WHERE first_run_id = ?`,
+			"name", 1},
+		{"sink_new",
+			`SELECT 'sink_new' AS kind, name AS key, receiver || ' ' || preview AS detail
+			 FROM sinks WHERE first_run_id = ?`,
+			"name", 1},
+		{"cat_new",
+			`SELECT 'cat_new' AS kind, name AS key, url AS detail
+			 FROM cats WHERE first_run_id = ?`,
+			"name", 1},
 	}
 
 	var parts []string

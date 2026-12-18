@@ -20,55 +20,54 @@ type ChunkRef struct {
 	URL string
 }
 
-// bundlerPatterns pairs a bundler name with its registration pattern.
-// Fingerprints are distinctive library identifiers, not bare product
-// words: a substring pattern like rollup matches scrollup, so weak
-// shapes stay out.
-var bundlerPatterns = []struct {
-	Name    string
-	Pattern *regexp.Regexp
-}{
-	{"webpack", regexp.MustCompile(`webpackChunk|webpackJsonp`)},
-	{"vite", regexp.MustCompile(`__vite__|import\.meta\.hot`)},
-	{"esbuild", regexp.MustCompile(`__esbuild`)},
-	{"parcel", regexp.MustCompile(`parcelRequire`)},
-	{"turbopack", regexp.MustCompile(`__turbopack`)},
-}
-
-// DetectBundler names the bundler that produced a bundle, empty when
-// none matches.
-func DetectBundler(body []byte) string {
+// DetectBundler names the bundler that produced a bundle through the
+// signature bundler fingerprints, empty when none matches. A nil set
+// detects nothing.
+func DetectBundler(body []byte, sets *signatures.Sets) string {
+	if sets == nil {
+		return ""
+	}
 	text := string(body)
-	for _, fingerprint := range bundlerPatterns {
-		if fingerprint.Pattern.MatchString(text) {
+	for _, fingerprint := range sets.Bundlers {
+		if fingerprint.Pattern != nil && fingerprint.Pattern.MatchString(text) {
 			return fingerprint.Name
 		}
 	}
 	return ""
 }
 
-// endpointPatterns pull string literals that look like API endpoints
-// out of a bundle body; compiled once, the package convention for the
-// crawl's hottest loop.
-var endpointPatterns = []*regexp.Regexp{
-	regexp.MustCompile(`["'](/(?:api|v[0-9]|graphql|rest|service)/[a-zA-Z0-9_\-./]{2,120})["']`),
-	regexp.MustCompile(`["'](https?://[a-zA-Z0-9_.\-]+(?:\.[a-z]{2,})(?:/[a-zA-Z0-9_\-./]{0,120})?)["']`),
-}
-
 // ExtractEndpoints pulls string literals that look like API endpoints
-// out of a bundle body. max caps the output; scopeCheck flags in-scope.
-// The noise filter consults sets.NonEndpointHosts: documentation, CDN,
-// and sandbox hosts are references, never endpoint rows. A nil set or
-// nil map filters nothing.
+// out of a bundle body through the signature endpoint patterns. max
+// caps the output; scopeCheck flags in-scope. The noise filter consults
+// sets.NonEndpointHosts: documentation, CDN, and sandbox hosts are
+// references, never endpoint rows. A nil set or nil map filters nothing.
 func ExtractEndpoints(body []byte, sets *signatures.Sets, max int, scopeCheck func(string) bool) []EndpointHit {
+	if sets == nil || len(sets.EndpointPatterns) == 0 {
+		return nil
+	}
 	text := string(body)
 	var hits []EndpointHit
 	seen := map[string]bool{}
 
-	for _, pattern := range endpointPatterns {
-		for _, match := range pattern.FindAllStringSubmatch(text, max*2) {
+	for _, entry := range sets.EndpointPatterns {
+		if entry.Pattern == nil {
+			continue
+		}
+		if entry.Gate != "" && !strings.Contains(text, entry.Gate) {
+			continue
+		}
+		for _, match := range entry.Pattern.FindAllStringSubmatch(text, max*2) {
+			if len(match) < 2 {
+				continue
+			}
 			endpoint := match[1]
 			if seen[endpoint] || len(hits) >= max {
+				continue
+			}
+			if strings.HasPrefix(endpoint, "//") {
+				// Protocol-relative URL: a host reference, not a
+				// path-shaped endpoint on this bundle's host.
+				seen[endpoint] = true
 				continue
 			}
 			if isNoiseEndpoint(endpoint, sets) {
@@ -80,6 +79,37 @@ func ExtractEndpoints(body []byte, sets *signatures.Sets, max int, scopeCheck fu
 		}
 	}
 	return hits
+}
+
+// ExtractAuthHeaderHints pulls custom auth-related header names from a
+// bundle body through the signature auth header hints.
+func ExtractAuthHeaderHints(body []byte, sets *signatures.Sets, max int) []string {
+	if sets == nil || len(sets.AuthHeaderHints) == 0 {
+		return nil
+	}
+	text := string(body)
+	var names []string
+	seen := map[string]bool{}
+	for _, entry := range sets.AuthHeaderHints {
+		if entry.Pattern == nil {
+			continue
+		}
+		if entry.Gate != "" && !strings.Contains(text, entry.Gate) {
+			continue
+		}
+		for _, match := range entry.Pattern.FindAllStringSubmatch(text, max*2) {
+			if len(match) < 2 {
+				continue
+			}
+			name := strings.ToLower(strings.TrimSpace(match[1]))
+			if name == "" || seen[name] || len(names) >= max {
+				continue
+			}
+			seen[name] = true
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 // isNoiseEndpoint reports whether an endpoint's host is an XML namespace

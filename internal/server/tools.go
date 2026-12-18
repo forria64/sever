@@ -75,7 +75,9 @@ func (s *Server) Register(mcpServer *mcp.Server) {
 			"docs, bundles, endpoints, secrets, maps, routes, deps, " +
 			"forms, fields, versions, pulse, takeover, ports, mail, " +
 			"mail_records, cves, scope, source_health, catch_all, " +
-			"crawl_health, delta); query filters, " +
+			"crawl_health, delta, specs, spec_routes, api_versions, " +
+			"params, id_shapes, host_tags, grammar, resolution, " +
+			"headers, cookies, auth_headers, sinks, cats); query filters, " +
 			"limit caps the rows. delta reports what is new or changed in the " +
 			"latest run; kind narrows it to one kind.",
 	}, s.viewTarget)
@@ -248,7 +250,9 @@ type viewTargetInput struct {
 	// Section values: summary, subdomains, urls, dns, ips, pages,
 	// docs, bundles, endpoints, secrets, maps, routes, deps, forms,
 	// fields, versions, pulse, takeover, ports, mail, mail_records,
-	// cves, scope, source_health, crawl_health, catch_all, delta.
+	// cves, scope, source_health, crawl_health, catch_all, delta,
+	// specs, spec_routes, api_versions, params, id_shapes, host_tags,
+	// grammar, resolution, headers, cookies, auth_headers, sinks, cats.
 	Section string `json:"section" jsonschema:"section slice to read"`
 	// Kind is delta-only: one delta kind (subdomain, live, page_new,
 	// page_changed, bundle_new, bundle_changed, secret, endpoint,
@@ -375,6 +379,53 @@ func (s *Server) viewTarget(
 			return result, nil, nil
 		}
 		rows, err := db.ListDelta(ctx, runID, input.Kind, input.Query, limit)
+		return rowsOf(rows, err, string(domain))
+	case "specs":
+		rows, err := db.ListSpecs(ctx, input.Query, limit)
+		return rowsOf(rows, err, string(domain))
+	case "spec_routes":
+		rows, err := db.ListSpecRoutes(ctx, input.Query, limit)
+		return rowsOf(rows, err, string(domain))
+	case "api_versions":
+		rows, err := db.APIVersions(ctx)
+		return rowsOf(rows, err, string(domain))
+	case "params":
+		rows, err := db.ListParams(ctx, input.Query, limit)
+		return rowsOf(rows, err, string(domain))
+	case "id_shapes":
+		rows, err := db.ListIDShapes(ctx, input.Query, limit)
+		return rowsOf(rows, err, string(domain))
+	case "host_tags":
+		rows, err := db.ListHostTags(ctx, input.Query, limit)
+		return rowsOf(rows, err, string(domain))
+	case "grammar":
+		grammar, err := db.Grammar(ctx, string(domain))
+		if err != nil {
+			return failedResult(err, string(domain)), nil, nil
+		}
+		return nil, map[string]any{
+			"host_tokens":   grammar.HostTokens,
+			"path_prefixes": grammar.PathPrefixes,
+			"params":        grammar.Params,
+			"id_shapes":     grammar.IDShapes,
+		}, nil
+	case "resolution":
+		rows, err := db.ListResolution(ctx, input.Query, limit)
+		return rowsOf(rows, err, string(domain))
+	case "headers":
+		rows, err := db.ListPageHeaders(ctx, input.Query, limit)
+		return rowsOf(rows, err, string(domain))
+	case "cookies":
+		rows, err := db.ListPageCookies(ctx, input.Query, limit)
+		return rowsOf(rows, err, string(domain))
+	case "auth_headers":
+		rows, err := db.ListAuthHeaders(ctx, input.Query, limit)
+		return rowsOf(rows, err, string(domain))
+	case "sinks":
+		rows, err := db.ListSinks(ctx, input.Query, limit)
+		return rowsOf(rows, err, string(domain))
+	case "cats":
+		rows, err := db.ListCats(ctx, input.Query, limit)
 		return rowsOf(rows, err, string(domain))
 	default:
 		return refusedResult(ReasonUnknownSection, string(domain),

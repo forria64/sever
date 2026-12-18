@@ -298,6 +298,117 @@ CREATE TABLE IF NOT EXISTS crawl_health (
 	outcome          TEXT NOT NULL DEFAULT '',
 	PRIMARY KEY (run_id, ip)
 );
+
+CREATE TABLE IF NOT EXISTS specs (
+	hostname     TEXT NOT NULL,
+	url          TEXT NOT NULL,
+	kind         TEXT NOT NULL,
+	format       TEXT NOT NULL DEFAULT '',
+	spec_version TEXT NOT NULL DEFAULT '',
+	api_version  TEXT NOT NULL DEFAULT '',
+	status_code  INTEGER NOT NULL DEFAULT 0,
+	title        TEXT NOT NULL DEFAULT '',
+	route_count  INTEGER NOT NULL DEFAULT 0,
+	server_count INTEGER NOT NULL DEFAULT 0,
+	first_run_id INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (url)
+);
+
+CREATE TABLE IF NOT EXISTS spec_routes (
+	spec_url     TEXT NOT NULL,
+	route        TEXT NOT NULL,
+	method       TEXT NOT NULL,
+	params       TEXT NOT NULL DEFAULT '',
+	auth         TEXT NOT NULL DEFAULT '',
+	first_run_id INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (spec_url, route, method)
+);
+
+CREATE TABLE IF NOT EXISTS params (
+	name         TEXT NOT NULL,
+	location     TEXT NOT NULL,
+	hostname     TEXT NOT NULL DEFAULT '',
+	source_url   TEXT NOT NULL,
+	first_run_id INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (name, location, source_url)
+);
+
+CREATE TABLE IF NOT EXISTS id_shapes (
+	shape        TEXT NOT NULL,
+	prefix       TEXT NOT NULL DEFAULT '',
+	hostname     TEXT NOT NULL DEFAULT '',
+	source_url   TEXT NOT NULL,
+	first_run_id INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (shape, prefix, source_url)
+);
+
+CREATE TABLE IF NOT EXISTS host_tags (
+	hostname     TEXT NOT NULL,
+	tag          TEXT NOT NULL,
+	source       TEXT NOT NULL,
+	first_run_id INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (hostname, tag, source)
+);
+
+CREATE TABLE IF NOT EXISTS page_headers (
+	url          TEXT NOT NULL,
+	hostname     TEXT NOT NULL DEFAULT '',
+	name         TEXT NOT NULL,
+	value        TEXT NOT NULL DEFAULT '',
+	first_run_id INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (url, name)
+);
+
+CREATE TABLE IF NOT EXISTS page_cookies (
+	url          TEXT NOT NULL,
+	hostname     TEXT NOT NULL DEFAULT '',
+	name         TEXT NOT NULL,
+	http_only    INTEGER NOT NULL DEFAULT 0,
+	secure       INTEGER NOT NULL DEFAULT 0,
+	same_site    TEXT NOT NULL DEFAULT '',
+	path         TEXT NOT NULL DEFAULT '',
+	domain       TEXT NOT NULL DEFAULT '',
+	max_age      INTEGER NOT NULL DEFAULT 0,
+	first_run_id INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (url, name, path, domain)
+);
+
+CREATE TABLE IF NOT EXISTS auth_headers (
+	name         TEXT NOT NULL,
+	bundle_url   TEXT NOT NULL,
+	hostname     TEXT NOT NULL DEFAULT '',
+	first_run_id INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (name, bundle_url)
+);
+
+CREATE TABLE IF NOT EXISTS sinks (
+	bundle_url   TEXT NOT NULL,
+	name         TEXT NOT NULL,
+	receiver     TEXT NOT NULL DEFAULT '',
+	preview      TEXT NOT NULL DEFAULT '',
+	offset       INTEGER NOT NULL DEFAULT 0,
+	hostname     TEXT NOT NULL DEFAULT '',
+	first_run_id INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (bundle_url, name, offset)
+);
+
+CREATE TABLE IF NOT EXISTS cats (
+	url          TEXT NOT NULL,
+	name         TEXT NOT NULL,
+	count        INTEGER NOT NULL DEFAULT 0,
+	hostname     TEXT NOT NULL DEFAULT '',
+	first_run_id INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (url, name)
+);
+
+CREATE INDEX IF NOT EXISTS idx_specs_hostname ON specs (hostname);
+CREATE INDEX IF NOT EXISTS idx_params_hostname ON params (hostname);
+CREATE INDEX IF NOT EXISTS idx_host_tags_hostname ON host_tags (hostname);
+CREATE INDEX IF NOT EXISTS idx_page_headers_hostname ON page_headers (hostname);
+CREATE INDEX IF NOT EXISTS idx_page_cookies_hostname ON page_cookies (hostname);
+CREATE INDEX IF NOT EXISTS idx_id_shapes_hostname ON id_shapes (hostname);
+CREATE INDEX IF NOT EXISTS idx_sinks_hostname ON sinks (hostname);
+CREATE INDEX IF NOT EXISTS idx_cats_hostname ON cats (hostname);
 `
 
 // migrate applies the schema idempotently. A database written by a newer
@@ -355,6 +466,18 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	}
 	if err := ensureColumn(ctx, db, "pulse_results", "previous_classification",
 		`ALTER TABLE pulse_results ADD COLUMN previous_classification TEXT NOT NULL DEFAULT ''`); err != nil {
+		return err
+	}
+	if err := ensureColumn(ctx, db, "subdomains", "resolution",
+		`ALTER TABLE subdomains ADD COLUMN resolution TEXT NOT NULL DEFAULT ''`); err != nil {
+		return err
+	}
+	if err := ensureColumn(ctx, db, "pages", "denial_shape",
+		`ALTER TABLE pages ADD COLUMN denial_shape TEXT NOT NULL DEFAULT ''`); err != nil {
+		return err
+	}
+	if err := ensureColumn(ctx, db, "pulse_results", "denial_shape",
+		`ALTER TABLE pulse_results ADD COLUMN denial_shape TEXT NOT NULL DEFAULT ''`); err != nil {
 		return err
 	}
 

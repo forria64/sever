@@ -19,22 +19,27 @@ import (
 
 // Limits captures the crawl knobs from config.
 type Limits struct {
-	MaxDepth           int
-	MaxPagesPerHost    int
-	MaxLinksPerPage    int
-	MaxFormsPerPage    int
-	MaxBundles         int
-	MaxSitemaps        int
-	MaxChunksPerBundle int
-	MaxTechLabels      int
-	MaxDocPaths        int
-	MaxSecrets         int
-	MaxCustomFields    int
-	MaxAssetVersions   int
-	BundleBodyMaxBytes int64
-	RatePerSecond      float64
-	Burst              int
-	Jitter             float64
+	MaxDepth            int
+	MaxPagesPerHost     int
+	MaxLinksPerPage     int
+	MaxFormsPerPage     int
+	MaxBundles          int
+	MaxSitemaps         int
+	MaxChunksPerBundle  int
+	MaxTechLabels       int
+	MaxDocPaths         int
+	MaxSecrets          int
+	MaxCustomFields     int
+	MaxAssetVersions    int
+	MaxHeaders          int
+	MaxHeaderValueBytes int
+	MaxCookies          int
+	MaxParams           int
+	MaxIDShapes         int
+	BundleBodyMaxBytes  int64
+	RatePerSecond       float64
+	Burst               int
+	Jitter              float64
 }
 
 // CrawlStats is the per-host outcome of one crawl.
@@ -45,6 +50,10 @@ type CrawlStats struct {
 	Elapsed time.Duration
 }
 
+// maxCatMatchesPerPage bounds one pattern's count per body: a page
+// with ten thousand paw emoji is one page, not a denial on the miner.
+const maxCatMatchesPerPage = 100
+
 // Miner is the callback set the crawl feeds: the jobs layer supplies
 // implementations that write records and run mining passes.
 type Miner interface {
@@ -53,6 +62,7 @@ type Miner interface {
 	SourceMap(ctx context.Context, record store.SourceMap)
 	Doc(ctx context.Context, record store.Doc)
 	TechVersion(ctx context.Context, record store.TechVersion)
+	Cat(ctx context.Context, row store.CatRow)
 }
 
 // Crawler is the per-host BFS engine.
@@ -131,7 +141,7 @@ func (c *Crawler) Crawl(ctx context.Context, host, seed string) error {
 	for len(queue) > 0 && fetched < c.Limits.MaxPagesPerHost {
 		current := queue[0]
 		queue = queue[1:]
-		key := dedupKey(current.url)
+		key := dedupKey(current.url, c.Sigs)
 		if visited[key] {
 			continue
 		}
@@ -149,6 +159,7 @@ func (c *Crawler) Crawl(ctx context.Context, host, seed string) error {
 			c.fetchFailed(host, err.Error())
 			c.Miner.Page(ctx, store.Page{
 				Hostname: host, URL: current.url, Error: err.Error(),
+				DenialShape: ClassifyDenial(0, nil, nil, err.Error(), c.Sigs),
 			}, Harvested{})
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -156,9 +167,12 @@ func (c *Crawler) Crawl(ctx context.Context, host, seed string) error {
 			continue
 		}
 		if result.StatusCode != http.StatusOK {
-			c.Miner.Page(ctx, store.Page{
+			page := store.Page{
 				Hostname: host, URL: current.url, StatusCode: result.StatusCode,
-			}, Harvested{})
+				DenialShape: ClassifyDenial(result.StatusCode, result.Headers, result.Body, "", c.Sigs),
+			}
+			c.fillPageHeaders(&page, result.Headers)
+			c.Miner.Page(ctx, page, Harvested{})
 			continue
 		}
 		bodyHash := HashBody(result.Body)
@@ -173,7 +187,9 @@ func (c *Crawler) Crawl(ctx context.Context, host, seed string) error {
 			StatusCode:  result.StatusCode,
 			ContentType: result.ContentType,
 			BodyHash:    bodyHash,
+			DenialShape: ClassifyDenial(result.StatusCode, result.Headers, result.Body, "", c.Sigs),
 		}
+		c.fillPageHeaders(&page, result.Headers)
 		harvested := Harvested{}
 		var techHits []TechHit
 		var fieldHits []CustomFieldHit
@@ -182,7 +198,12 @@ func (c *Crawler) Crawl(ctx context.Context, host, seed string) error {
 			if parseErr == nil {
 				harvested = Harvest(doc, current.url, c.Limits.MaxLinksPerPage, c.Limits.MaxFormsPerPage)
 				page.Title = harvested.Title
-				techHits = detectTech(result.Body, nil, c.Sigs, c.Limits.MaxTechLabels)
+				var cookieNames []string
+				for _, cookie := range page.Cookies {
+					cookieNames = append(cookieNames, cookie.Name)
+				}
+				techHits = detectTech(result.Body, HeaderLines(result.Headers, 0),
+					cookieNames, result.Headers, c.Sigs, c.Limits.MaxTechLabels)
 				page.Tech = techLabels(techHits)
 				fieldHits = FindCustomFields(result.Body, c.Sigs, c.Limits.MaxCustomFields, c.Limits.MaxCustomFields*5)
 				page.CustomFields = customFieldLabels(fieldHits)
@@ -190,7 +211,15 @@ func (c *Crawler) Crawl(ctx context.Context, host, seed string) error {
 				page.Error = fmt.Sprintf("html parse: %v", parseErr)
 			}
 		}
+		c.fillPageParams(&page, current.url, harvested.Links)
 		c.Miner.Page(ctx, page, harvested)
+		// Cat sightings ride every fetched body, HTML or not: the
+		// count is per body and the miner accumulates per page.
+		for _, cat := range DetectCats(result.Body, c.Sigs, maxCatMatchesPerPage) {
+			c.Miner.Cat(ctx, store.CatRow{
+				URL: current.url, Name: cat.Name, Count: cat.Count, Hostname: host,
+			})
+		}
 		c.harvestVersions(ctx, current.url, result.Body, techHits, fieldHits)
 		pages++
 
@@ -215,7 +244,7 @@ func (c *Crawler) Crawl(ctx context.Context, host, seed string) error {
 			continue
 		}
 		for _, link := range harvested.Links {
-			if visited[dedupKey(link)] || !SameHost(link, host) {
+			if visited[dedupKey(link, c.Sigs)] || !SameHost(link, host) {
 				continue
 			}
 			queue = append(queue, item{url: link, depth: current.depth + 1})
@@ -228,21 +257,11 @@ func (c *Crawler) Crawl(ctx context.Context, host, seed string) error {
 	return nil
 }
 
-// dedupQueryParams are the query parameters excluded from the crawl
-// dedup key: locale switchers and tracking tags produce real fetches
-// whose content duplicates the canonical page.
-var dedupQueryParams = map[string]bool{
-	"cmplz_region_redirect": true,
-	"fbclid":                true,
-	"gclid":                 true,
-	"lang":                  true,
-	"locale":                true,
-}
-
 // dedupKey strips locale and tracking query parameters from a URL.
 // The visited set hangs off the key, so parameter permutations of one
-// page collapse to the first fetch.
-func dedupKey(rawURL string) string {
+// page collapse to the first fetch. The parameter set is the signature
+// dedup_param table; the utm_ prefix rule is hardcoded law.
+func dedupKey(rawURL string, sets *signatures.Sets) string {
 	parsed, err := url.Parse(rawURL)
 	if err != nil || parsed.RawQuery == "" {
 		return rawURL
@@ -250,7 +269,7 @@ func dedupKey(rawURL string) string {
 	query := parsed.Query()
 	changed := false
 	for name := range query {
-		if isDedupParam(name) {
+		if isDedupParam(name, sets) {
 			query.Del(name)
 			changed = true
 		}
@@ -262,12 +281,64 @@ func dedupKey(rawURL string) string {
 	return parsed.String()
 }
 
-func isDedupParam(name string) bool {
+func isDedupParam(name string, sets *signatures.Sets) bool {
 	lower := strings.ToLower(name)
 	if strings.HasPrefix(lower, "utm_") {
 		return true
 	}
-	return dedupQueryParams[lower]
+	return sets != nil && sets.DedupParams[lower]
+}
+
+// fillPageHeaders populates header, cookie, security-header, and
+// cookie-issue evidence from one response.
+func (c *Crawler) fillPageHeaders(page *store.Page, headers http.Header) {
+	page.Headers = ExtractPageHeaders(page.URL, page.Hostname, headers,
+		c.Limits.MaxHeaders, c.Limits.MaxHeaderValueBytes)
+	page.Cookies = ExtractCookies(page.URL, page.Hostname, headers, c.Limits.MaxCookies)
+	page.MissingSecurityHeaders = SecurityHeaderIssues(headers)
+	page.CookieIssues = CookieIssues(page.Cookies)
+}
+
+// fillPageParams extracts query parameters and ID shapes from the page
+// URL and harvested same-host links.
+func (c *Crawler) fillPageParams(page *store.Page, pageURL string, links []string) {
+	seenParams := map[string]bool{}
+	seenShapes := map[string]bool{}
+	addParams := func(rawURL string) {
+		for _, hit := range ExtractURLParams(rawURL) {
+			key := hit.Name + "\x00" + hit.Location
+			if seenParams[key] || (c.Limits.MaxParams > 0 && len(page.Params) >= c.Limits.MaxParams) {
+				continue
+			}
+			seenParams[key] = true
+			page.Params = append(page.Params, store.PageParam{
+				Name: hit.Name, Location: hit.Location,
+				Hostname: page.Hostname, SourceURL: pageURL,
+			})
+		}
+	}
+	addShapes := func(text string) {
+		for _, hit := range ExtractIDShapes(text) {
+			key := hit.Shape + "\x00" + hit.Prefix
+			if seenShapes[key] || (c.Limits.MaxIDShapes > 0 && len(page.IDShapes) >= c.Limits.MaxIDShapes) {
+				continue
+			}
+			seenShapes[key] = true
+			page.IDShapes = append(page.IDShapes, store.PageIDShape{
+				Shape: hit.Shape, Prefix: hit.Prefix,
+				Hostname: page.Hostname, SourceURL: pageURL,
+			})
+		}
+	}
+	addParams(pageURL)
+	addShapes(pageURL)
+	for _, link := range links {
+		if !SameHost(link, page.Hostname) {
+			continue
+		}
+		addParams(link)
+		addShapes(link)
+	}
 }
 
 // reportStats hands the host summary to the jobs layer when wired;
@@ -367,7 +438,7 @@ func (c *Crawler) mineBundle(
 	}
 	c.Miner.Bundle(ctx, bundleURL, bundleHost, result.Body, result.StatusCode, "")
 
-	bundler := DetectBundler(result.Body)
+	bundler := DetectBundler(result.Body, c.Sigs)
 	if bundler == "" && !strings.HasSuffix(bundleURL, ".js") &&
 		!strings.HasSuffix(bundleURL, ".mjs") {
 		return

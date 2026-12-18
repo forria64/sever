@@ -1,0 +1,92 @@
+schema_version = 1
+
+# Binary-owned base: mail provider fingerprints from MX exchange host
+# suffixes, verified against provider documentation (Google Workspace,
+# Microsoft 365, Proofpoint, Mimecast, Cisco, Trend Micro, Sophos,
+# Barracuda, and friends). Patterns are RE2 matched case-insensitively
+# against the MX host; suffix-anchored shapes only. Operator overlays
+# add or override by name.
+
+[[mail_fingerprint]]
+name = "google-workspace"
+pattern = '(\.|^)google\.com$|(\.|^)googlemail\.com$'
+
+[[mail_fingerprint]]
+name = "microsoft-365"
+pattern = '(\.|^)mail\.protection\.outlook\.com$|(\.|^)mx\.microsoft$'
+
+[[mail_fingerprint]]
+name = "proofpoint"
+pattern = '(\.|^)pphosted\.com$|(\.|^)pphosted\.net$'
+
+[[mail_fingerprint]]
+name = "mimecast"
+pattern = '(\.|^)mimecast\.com$|(\.|^)mimecast\.co\.za$|(\.|^)mimecast-offshore\.com$'
+
+[[mail_fingerprint]]
+name = "cisco-email-security"
+pattern = '(\.|^)iphmx\.com$'
+
+[[mail_fingerprint]]
+name = "trend-micro-email-security"
+pattern = '(\.|^)tmes\.trendmicro\.com$'
+
+[[mail_fingerprint]]
+name = "sophos-email"
+pattern = '(\.|^)prod\.hydra\.sophos\.com$|(\.|^)ctr\.sophos\.com$'
+
+[[mail_fingerprint]]
+name = "forcepoint-email"
+pattern = '(\.|^)mailcontrol\.com$'
+
+[[mail_fingerprint]]
+name = "barracuda-email-protection"
+pattern = '(\.|^)ess\.barracudanetworks\.com$'
+
+[[mail_fingerprint]]
+name = "n-able-mail-assure"
+pattern = '(\.|^)mtaroutes\.com$'
+
+[[mail_fingerprint]]
+name = "spamexperts"
+pattern = '(\.|^)spamexperts\.(com|eu|net)$|(\.|^)antispamcloud\.com$'
+
+[[mail_fingerprint]]
+name = "zoho-mail"
+pattern = '(\.|^)zoho\.(com|eu|jp)$'
+
+[[mail_fingerprint]]
+name = "yahoo-mail"
+pattern = '(\.|^)yahoodns\.net$'
+
+[[mail_fingerprint]]
+name = "proton-mail"
+pattern = '(\.|^)protonmail\.ch$|(\.|^)proton\.me$'
+
+[[mail_fingerprint]]
+name = "fastmail"
+pattern = '(\.|^)messagingengine\.com$'
+
+[[mail_fingerprint]]
+name = "yandex-mail"
+pattern = '(\.|^)yandex\.(net|ru)$'
+
+[[mail_fingerprint]]
+name = "sendgrid"
+pattern = '(\.|^)sendgrid\.net$'
+
+[[mail_fingerprint]]
+name = "mailgun"
+pattern = '(\.|^)mailgun\.org$'
+
+[[mail_fingerprint]]
+name = "mandrill"
+pattern = '(\.|^)mandrillapp\.com$|(\.|^)mandrill\.com$'
+
+[[mail_fingerprint]]
+name = "amazon-ses"
+pattern = '(\.|^)amazonaws\.com$'
+
+[[mail_fingerprint]]
+name = "salesforce"
+pattern = '(\.|^)salesforce\.com$'

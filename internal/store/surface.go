@@ -13,8 +13,8 @@ func (d *DB) UpsertPage(ctx context.Context, page Page, runID int64) error {
 	_, err := d.db.ExecContext(ctx,
 		`INSERT INTO pages (hostname, url, status_code, title, content_type,
 		                    tech, body_hash, missing_security_headers,
-		                    cookie_issues, private_range, error, first_run_id)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		                    cookie_issues, private_range, error, denial_shape, first_run_id)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT (url) DO UPDATE SET
 		   hostname = excluded.hostname,
 		   status_code = excluded.status_code,
@@ -26,15 +26,36 @@ func (d *DB) UpsertPage(ctx context.Context, page Page, runID int64) error {
 		   cookie_issues = excluded.cookie_issues,
 		   private_range = excluded.private_range,
 		   error = excluded.error,
+		   denial_shape = excluded.denial_shape,
 		   last_changed_run_id = CASE WHEN pages.body_hash <> excluded.body_hash
 		                              OR pages.status_code <> excluded.status_code
 		                             THEN ? ELSE pages.last_changed_run_id END`,
 		page.Hostname, page.URL, page.StatusCode, page.Title, page.ContentType,
 		joinPack(page.Tech), page.BodyHash, joinPack(page.MissingSecurityHeaders),
-		joinPack(page.CookieIssues), boolToInt(page.PrivateRange), page.Error, runID,
-		runID)
+		joinPack(page.CookieIssues), boolToInt(page.PrivateRange), page.Error,
+		page.DenialShape, runID, runID)
 	if err != nil {
 		return wrap("upsert page", err)
+	}
+	for _, header := range page.Headers {
+		if err := d.UpsertPageHeader(ctx, header, runID); err != nil {
+			return err
+		}
+	}
+	for _, cookie := range page.Cookies {
+		if err := d.UpsertPageCookie(ctx, cookie, runID); err != nil {
+			return err
+		}
+	}
+	for _, param := range page.Params {
+		if err := d.UpsertParam(ctx, param, runID); err != nil {
+			return err
+		}
+	}
+	for _, shape := range page.IDShapes {
+		if err := d.UpsertIDShape(ctx, shape, runID); err != nil {
+			return err
+		}
 	}
 	// Custom fields land in their own table with provenance.
 	for _, field := range page.CustomFields {
@@ -63,14 +84,22 @@ type Page struct {
 	CookieIssues           []string
 	PrivateRange           bool
 	Error                  string
+	DenialShape            string
+	Headers                []PageHeader
+	Cookies                []PageCookie
+	Params                 []PageParam
+	IDShapes               []PageIDShape
 }
 
 // ListPages returns page rows (query matches a hostname substring,
-// per the view_target substring contract).
+// per the view_target substring contract). The per-page header, cookie,
+// param, and ID-shape evidence lives in its own tables read through
+// the dedicated list functions; this reader never joins it, and the
+// matching Page fields stay zero on these rows by design.
 func (d *DB) ListPages(ctx context.Context, query string, limit int) ([]Page, error) {
 	sqlQuery := `SELECT hostname, url, status_code, title, content_type, tech,
 	                 body_hash, missing_security_headers, cookie_issues,
-	                 private_range, error
+	                 private_range, error, denial_shape
 	          FROM pages`
 	args := []any{}
 	if query != "" {
@@ -93,7 +122,7 @@ func (d *DB) ListPages(ctx context.Context, query string, limit int) ([]Page, er
 		var private int
 		if err := rows.Scan(&row.Hostname, &row.URL, &row.StatusCode, &row.Title,
 			&row.ContentType, &tech, &row.BodyHash, &headers, &cookies,
-			&private, &row.Error); err != nil {
+			&private, &row.Error, &row.DenialShape); err != nil {
 			return nil, wrap("scan page", err)
 		}
 		row.Tech = splitPack(tech)
@@ -594,8 +623,8 @@ func (d *DB) UpsertPulseResult(
 	_, err := d.db.ExecContext(ctx,
 		`INSERT INTO pulse_results (url, classification, status_code, title,
 		                            final_url, checked_at, checked_run_id,
-		                            first_checked_run_id, previous_classification)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, '')
+		                            first_checked_run_id, previous_classification, denial_shape)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?)
 		 ON CONFLICT (url) DO UPDATE SET
 		   classification = excluded.classification,
 		   status_code = excluded.status_code,
@@ -603,9 +632,11 @@ func (d *DB) UpsertPulseResult(
 		   final_url = excluded.final_url,
 		   checked_at = excluded.checked_at,
 		   checked_run_id = excluded.checked_run_id,
+		   denial_shape = excluded.denial_shape,
 		   previous_classification = pulse_results.classification`,
 		result.URL, result.Classification, result.StatusCode, result.Title,
-		result.FinalURL, checkedAt.UTC().Format(time.RFC3339), runID, runID)
+		result.FinalURL, checkedAt.UTC().Format(time.RFC3339), runID, runID,
+		result.DenialShape)
 	return wrap("upsert pulse result", err)
 }
 
@@ -616,6 +647,7 @@ type PulseResult struct {
 	StatusCode     int
 	Title          string
 	FinalURL       string
+	DenialShape    string
 }
 
 // HostPageErrorState reports a crawl host's page-error shape: how many
@@ -639,7 +671,7 @@ func (d *DB) HostPageErrorState(ctx context.Context, host string) (errored int, 
 // ListPulseResults returns pulse rows (query matches a URL substring,
 // per the view_target substring contract).
 func (d *DB) ListPulseResults(ctx context.Context, query string, limit int) ([]PulseResult, error) {
-	sqlQuery := `SELECT url, classification, status_code, title, final_url, checked_at
+	sqlQuery := `SELECT url, classification, status_code, title, final_url, checked_at, denial_shape
 	          FROM pulse_results`
 	args := []any{}
 	if query != "" {
@@ -660,7 +692,7 @@ func (d *DB) ListPulseResults(ctx context.Context, query string, limit int) ([]P
 		var row PulseResult
 		var checkedAt string
 		if err := rows.Scan(&row.URL, &row.Classification, &row.StatusCode,
-			&row.Title, &row.FinalURL, &checkedAt); err != nil {
+			&row.Title, &row.FinalURL, &checkedAt, &row.DenialShape); err != nil {
 			return nil, wrap("scan pulse result", err)
 		}
 		out = append(out, row)

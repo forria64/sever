@@ -1,0 +1,13 @@
+schema_version = 1
+
+# Binary-owned base: custom auth header name hints mined from bundles.
+# Capture group one is the header name.
+
+[[auth_header_hint]]
+name = "set-request-header"
+gate = "setRequestHeader("
+pattern = '''(?i)setRequestHeader\(\s*["']([a-z0-9-]*(?:auth|token|session|csrf|key|api|jwt|bearer|credential)[a-z0-9-]*)["']'''
+
+[[auth_header_hint]]
+name = "auth-header-literal"
+pattern = "[\"']([Xx]-[A-Za-z0-9-]*(?:auth|token|api-key|apikey|session|csrf)[A-Za-z0-9-]*)[\"']"

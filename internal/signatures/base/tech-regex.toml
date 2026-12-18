@@ -2481,3 +2481,45 @@ pattern = [
   { regex = 'name="generator" content="hexo(?: v?([\d.]+))?', gate = 'name="generator"' },
   { regex = 'powered by <a href="https://hexo\.io/[^>]*>hexo', gate = "powered by <a href=\"https://hexo.io/" },
 ]
+
+[[tech_regex]]
+name = "keycloak-idp"
+source = "header"
+mode = "any"
+pattern = [{ regex = '(?i)set-cookie:\s*(?:keycloak_identity|kc_state_checker|auth_session_id)', gate = "keycloak_" }]
+
+[[tech_regex]]
+name = "keycloak-idp"
+source = "body"
+mode = "any"
+pattern = [{ regex = '(?i)/realms/[a-z0-9._\-]+/protocol/openid-connect', gate = "/realms/" }]
+
+[[tech_regex]]
+name = "envoy-edge"
+source = "header"
+mode = "any"
+pattern = [
+  { regex = '(?i)x-envoy-[a-z-]+:', gate = "x-envoy-" },
+  { regex = '(?i)server:\s*envoy', gate = "server: envoy" },
+]
+
+[[tech_regex]]
+name = "aws-cloudfront-edge"
+source = "header"
+mode = "any"
+pattern = [
+  { regex = '(?i)x-amz-cf-id:', gate = "x-amz-cf-id:" },
+  { regex = '(?i)x-cache:\s*error from cloudfront', gate = "error from cloudfront" },
+]
+
+[[tech_regex]]
+name = "aws-api-gateway"
+source = "header"
+mode = "any"
+pattern = [{ regex = '(?i)x-amzn-errortype:', gate = "x-amzn-errortype:" }]
+
+[[tech_regex]]
+name = "graphql-endpoint"
+source = "body"
+mode = "any"
+pattern = [{ regex = '["\x27]/graphql(?:/|["\x27?])', gate = "/graphql" }]

@@ -1,0 +1,26 @@
+schema_version = 1
+
+# Binary-owned base: JavaScript bundler fingerprints. Patterns match
+# distinctive build-registration identifiers, not bare product words:
+# a substring pattern like rollup matches scrollup, so weak shapes
+# stay out. Operator overlays add or override by name.
+
+[[bundler]]
+name = "webpack"
+pattern = 'webpackChunk|webpackJsonp'
+
+[[bundler]]
+name = "vite"
+pattern = '__vite__|import\.meta\.hot'
+
+[[bundler]]
+name = "esbuild"
+pattern = '__esbuild'
+
+[[bundler]]
+name = "parcel"
+pattern = 'parcelRequire'
+
+[[bundler]]
+name = "turbopack"
+pattern = '__turbopack'

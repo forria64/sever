@@ -1,15 +1,32 @@
 package surface
 
 import (
+	"regexp"
 	"testing"
 
 	"github.com/forria/sever/internal/signatures"
 )
 
+func testEndpointPatterns() []signatures.EndpointPattern {
+	return []signatures.EndpointPattern{
+		{
+			Name: "api-path",
+			Pattern: regexp.MustCompile(
+				`["'](/(?:api|v[0-9]|graphql|rest|service)/[a-zA-Z0-9_\-./]{2,120})["']`),
+		},
+		{
+			Name: "absolute-url",
+			Pattern: regexp.MustCompile(
+				`["'](https?://[a-zA-Z0-9_.\-]+(?:\.[a-z]{2,})(?:/[a-zA-Z0-9_\-./]{0,120})?)["']`),
+		},
+	}
+}
+
 // noiseSets builds a signature set whose non-endpoint host map carries
 // the shipped defaults the extraction tests exercise.
 func noiseSets() *signatures.Sets {
 	return &signatures.Sets{
+		EndpointPatterns: testEndpointPatterns(),
 		NonEndpointHosts: map[string]bool{
 			"www.w3.org":                true,
 			"example.com":               true,
@@ -96,6 +113,29 @@ func TestExtractEndpointsKeepsUnlistedHosts(t *testing.T) {
 	}
 }
 
+// TestExtractEndpointsSkipsProtocolRelativeURLs pins the live-target
+// case: a quoted protocol-relative legal-footer link
+// ("//host.example/info/page.jsp?q=1") matches the query-bearing-path
+// pattern because its character class includes slashes, but a
+// protocol-relative URL is a host reference, never a path-shaped
+// endpoint on the bundle's own host.
+func TestExtractEndpointsSkipsProtocolRelativeURLs(t *testing.T) {
+	queryBearing := signatures.EndpointPattern{
+		Name: "query-bearing-path",
+		Pattern: regexp.MustCompile(
+			`["'](/[a-zA-Z0-9_\-./]{2,120}\?[a-zA-Z0-9_\-]+=[^"'\s]{0,200})["']`),
+	}
+	sets := noiseSets()
+	sets.EndpointPatterns = append(sets.EndpointPatterns, queryBearing)
+	body := []byte(`legal="//www.ftc.example/info/popup.jsp?wrkr_no=120"` +
+		` route="/api/v1/orders?limit=10"`)
+	hits := ExtractEndpoints(body, sets, 100, func(string) bool { return true })
+
+	if len(hits) != 1 || hits[0].Endpoint != "/api/v1/orders?limit=10" {
+		t.Fatalf("hits = %+v, want only the real API path", hits)
+	}
+}
+
 // TestExtractEndpointsSkipsVideoAndSandboxNoise pins the live-target
 // additions: embedded-player CDNs and Firebase sandbox/test endpoints
 // are library constants, while production Firebase auth endpoints stay
@@ -118,13 +158,21 @@ func TestExtractEndpointsSkipsVideoAndSandboxNoise(t *testing.T) {
 
 // TestExtractEndpointsNilSetFiltersNothing pins the nil-safety rule: a
 // caller without the signature set (or a nil map) sees no filtering,
-// never a panic.
+// never a panic. A nil set carries no endpoint patterns, so extraction
+// returns nothing; a populated pattern set with a nil noise map keeps
+// every endpoint.
 func TestExtractEndpointsNilSetFiltersNothing(t *testing.T) {
 	body := []byte(`a="http://www.w3.org/2000/svg" b="https://api.example.com/v1/x"`)
-	for _, sets := range []*signatures.Sets{nil, {}} {
+	if hits := ExtractEndpoints(body, nil, 100, func(string) bool { return false }); hits != nil {
+		t.Fatalf("nil sets: hits = %+v, want nil", hits)
+	}
+	for _, sets := range []*signatures.Sets{
+		{EndpointPatterns: testEndpointPatterns()},
+		{EndpointPatterns: testEndpointPatterns(), NonEndpointHosts: map[string]bool{}},
+	} {
 		hits := ExtractEndpoints(body, sets, 100, func(string) bool { return false })
 		if len(hits) != 2 {
-			t.Fatalf("sets=%v: hits = %+v, want both kept", sets, hits)
+			t.Fatalf("hits = %+v, want both kept", hits)
 		}
 	}
 }

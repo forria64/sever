@@ -150,3 +150,44 @@ func TestFetchMnemonicPaginatesAndFilters(t *testing.T) {
 		t.Fatalf("mnemonic count %d, want %d", count, mnemonicPageSize+1)
 	}
 }
+
+// TestFetchShodanCTAcceptsBothShapes pins the live-target defect: the
+// ctl.shodan.io hostnames endpoint has answered both an object
+// {"hostnames":[...]} and a bare JSON array [...], and the decoder
+// that expected only the object shape failed the whole source.
+func TestFetchShodanCTAcceptsBothShapes(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		want []string
+	}{
+		{"object shape", `{"hostnames":["www.example.com","mail.example.com","*.example.com"]}`,
+			[]string{"www.example.com", "mail.example.com"}},
+		{"bare array shape", `["www.example.com","mail.example.com","*.example.com"]`,
+			[]string{"www.example.com", "mail.example.com"}},
+		{"empty object", `{}`, nil},
+		{"empty array", `[]`, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = fmt.Fprint(w, tc.body)
+			}))
+			defer server.Close()
+			client := swapEnumEndpoint(t, &http.Client{Timeout: 5 * time.Second},
+				"ctl.shodan.io", server.URL)
+			hostnames, _, err := fetchShodanCT(context.Background(), client, "example.com")
+			if err != nil {
+				t.Fatalf("fetchShodanCT: %v", err)
+			}
+			if len(hostnames) != len(tc.want) {
+				t.Fatalf("shodanct hostnames %v, want %v", hostnames, tc.want)
+			}
+			for i := range tc.want {
+				if hostnames[i] != tc.want[i] {
+					t.Fatalf("shodanct hostnames %v, want %v", hostnames, tc.want)
+				}
+			}
+		})
+	}
+}

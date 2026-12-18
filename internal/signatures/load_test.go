@@ -191,6 +191,56 @@ func isBareHexBranch(branch string) bool {
 	return strings.TrimSpace(stripped) == ""
 }
 
+// TestVaultLegacyTokenEntropy pins the signature-improvement contract
+// from the live-target case: the legacy Vault service-token branch
+// once matched minified dictionary-word constants of the shape
+// s.<24 PascalCase characters> as fixed-confidence secrets. The
+// legacy branch now lives in its own entry, requires at least one
+// digit inside the 24-character run (random base62 tokens carry one
+// with ~98.5% probability; word constants almost never do), and
+// grades likely instead of fixed. The hvs. service-token entry keeps
+// its distinctive prefix anchor and fixed confidence.
+func TestVaultLegacyTokenEntropy(t *testing.T) {
+	dir := writeBaseFiles(t, t.TempDir())
+	sets, err := loadFrom(t, dir)
+	if err != nil {
+		t.Fatalf("Load shipped defaults: %v", err)
+	}
+	var legacy, service *Secret
+	for i := range sets.Secrets {
+		switch sets.Secrets[i].Name {
+		case "vault-legacy-service-token":
+			legacy = &sets.Secrets[i]
+		case "vault-service-token":
+			service = &sets.Secrets[i]
+		}
+	}
+	if legacy == nil {
+		t.Fatal("vault-legacy-service-token entry missing from shipped defaults")
+	}
+	if service == nil {
+		t.Fatal("vault-service-token entry missing from shipped defaults")
+	}
+	if legacy.Confidence != "likely" {
+		t.Errorf("legacy confidence = %q, want likely", legacy.Confidence)
+	}
+	if service.Confidence != "fixed" {
+		t.Errorf("service confidence = %q, want fixed", service.Confidence)
+	}
+	if !legacy.Pattern.MatchString(`token: "s.aB3dEf6hIj9kLm2nOp5qRs8t"`) {
+		t.Error("legacy pattern rejects a well-shaped synthetic legacy token")
+	}
+	if legacy.Pattern.MatchString(`msg: "s.TooManyRequestsPerMinute"`) {
+		t.Error("legacy pattern matches a dictionary-word constant")
+	}
+	if legacy.Pattern.MatchString(`msg: "s.abcdefghijklmnopqrstuvwxyz"`) {
+		t.Error("legacy pattern matches an all-lowercase word run")
+	}
+	if !service.Pattern.MatchString(`token: "hvs.` + strings.Repeat("aB3", 31) + `a"`) {
+		t.Error("service pattern rejects a well-shaped synthetic hvs. token")
+	}
+}
+
 func TestOverlayOverridesBaseByName(t *testing.T) {
 	dir := writeBaseFiles(t, t.TempDir())
 	if err := os.WriteFile(filepath.Join(dir, "20-override.toml"), []byte(`

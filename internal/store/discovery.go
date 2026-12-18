@@ -132,13 +132,21 @@ type Subdomain struct {
 	GateClass  string
 	GateSignal string
 	FirstSeen  string
+	Resolution string
+}
+
+// SetSubdomainResolution records the last DNS resolution status for a host.
+func (d *DB) SetSubdomainResolution(ctx context.Context, hostname, resolution string) error {
+	_, err := d.db.ExecContext(ctx,
+		`UPDATE subdomains SET resolution = ? WHERE hostname = ?`, resolution, hostname)
+	return wrap("set subdomain resolution", err)
 }
 
 // ListSubdomains returns rows in hostname order (query matches a
 // hostname or gate-class substring, per the view_target substring
 // contract).
 func (d *DB) ListSubdomains(ctx context.Context, query string, limit int) ([]Subdomain, error) {
-	sqlQuery := `SELECT hostname, sources, ips, gate_class, gate_signal, first_seen
+	sqlQuery := `SELECT hostname, sources, ips, gate_class, gate_signal, first_seen, resolution
 	          FROM subdomains`
 	args := []any{}
 	if query != "" {
@@ -159,7 +167,7 @@ func (d *DB) ListSubdomains(ctx context.Context, query string, limit int) ([]Sub
 		var row Subdomain
 		var sources, ips string
 		if err := rows.Scan(&row.Hostname, &sources, &ips,
-			&row.GateClass, &row.GateSignal, &row.FirstSeen); err != nil {
+			&row.GateClass, &row.GateSignal, &row.FirstSeen, &row.Resolution); err != nil {
 			return nil, wrap("scan subdomain", err)
 		}
 		row.Sources = splitPack(sources)
@@ -188,7 +196,8 @@ func (d *DB) CountSubdomains(ctx context.Context, gateClass string) (int, error)
 // the attribution stage's resolve pass.
 func (d *DB) UnresolvedHostnames(ctx context.Context, limit int) ([]string, error) {
 	rows, err := d.db.QueryContext(ctx,
-		`SELECT hostname FROM subdomains WHERE ips = '' ORDER BY hostname LIMIT ?`,
+		`SELECT hostname FROM subdomains WHERE ips = ''
+		 ORDER BY CASE WHEN sources LIKE '%scope-seed%' THEN 0 ELSE 1 END, hostname LIMIT ?`,
 		limit)
 	if err != nil {
 		return nil, wrap("unresolved hostnames", err)

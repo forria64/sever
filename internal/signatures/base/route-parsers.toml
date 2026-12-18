@@ -1,0 +1,63 @@
+schema_version = 1
+
+# Binary-owned base: client-side framework route parsers. Capture group
+# one is the route string (or the route name for the "name" param
+# style). The optional gate regex is framework evidence a body must
+# carry before its route-shaped literals are believed; priorities order
+# the first-wins cascade, lower runs first. Operator overlays add or
+# override by name.
+
+[[route_parser]]
+name = "ember"
+priority = 10
+param_style = "name"
+gate = '@ember/|Ember\.'
+pattern = "\\.route\\(\\s*[\"']([a-zA-Z0-9_\\-./]+)[\"']"
+
+[[route_parser]]
+name = "react-router"
+priority = 20
+param_style = "colon"
+pattern = "path:\\s*[\"']([^\"']*(?:\\*|:[a-zA-Z_][a-zA-Z0-9_]*)[^\"']*)[\"']"
+
+[[route_parser]]
+name = "angular"
+priority = 30
+param_style = "colon"
+gate = '@angular|ngModule'
+pattern = "path:\\s*[\"']([^\"']*(?::[a-zA-Z_][a-zA-Z0-9_]*|\\*\\*)?)[\"']"
+
+[[route_parser]]
+name = "vue-router"
+priority = 40
+param_style = "colon"
+gate = 'createRouter|vue-router'
+pattern = "path:\\s*[\"']([^\"']*(?::[a-zA-Z_][a-zA-Z0-9_]*|\\([^)]+\\)[^\"']*)?)[\"']"
+
+[[route_parser]]
+name = "nuxt"
+priority = 50
+param_style = "none"
+gate = '__NUXT__'
+pattern = "[\"'](/_nuxt/routes/[a-zA-Z0-9_\\-./]+)[\"']"
+
+[[route_parser]]
+name = "sveltekit"
+priority = 60
+param_style = "bracket"
+gate = '__sveltekit|\.svelte-kit'
+pattern = "[\"'](/[a-zA-Z0-9_\\-./\\[\\]]*(?:\\[{1,2}[a-zA-Z_][a-zA-Z0-9_]*\\]{1,2}|\\[\\.\\.\\.[a-zA-Z_][a-zA-Z0-9_]*\\])[a-zA-Z0-9_\\-./\\[\\]]*)[\"']"
+
+[[route_parser]]
+name = "tanstack-router"
+priority = 70
+param_style = "dollar"
+gate = '@tanstack/router|createFileRoute'
+pattern = "[\"'](/[a-zA-Z0-9_\\-.$/]*\\$[a-zA-Z_][a-zA-Z0-9_]*[a-zA-Z0-9_\\-.$/]*)[\"']"
+
+[[route_parser]]
+name = "solid-router"
+priority = 80
+param_style = "colon"
+gate = '@solidjs/router'
+pattern = "path[=:]\\s*[\"']([^\"']*:[a-zA-Z_][a-zA-Z0-9_]*[^\"']*)[\"']"

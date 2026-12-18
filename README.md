@@ -106,7 +106,10 @@ feature; the tools your agent can't remember are the tools it will not use.
   `dns`, `ips`, `pages`, `docs`, `bundles`, `endpoints`, `secrets`,
   `maps`, `routes`, `deps`, `forms`, `fields`, `versions`, `pulse`,
   `takeover`, `ports`, `mail`, `mail_records`, `cves`, `scope`,
-  `source_health`, `catch_all`, `crawl_health`, `delta`. The `scope`
+  `source_health`, `catch_all`, `crawl_health`, `delta`, `specs`,
+  `spec_routes`, `api_versions`, `params`, `id_shapes`, `host_tags`,
+  `grammar`, `resolution`, `headers`, `cookies`, `auth_headers`,
+  `sinks`, `cats`. The `scope`
   section lists the accepted allowlist entries with their mode
   (`include`, `exclude`) and the run that set them; no rows means the
   apex default was running, which is worth knowing before you
@@ -233,10 +236,10 @@ out about before the run, not during it.
 Hardcoded laws stay out of config: the RFC 7208 10-lookup cap, the 20
 DKIM selector probes, the 12-character secret preview truncation, the
 wildcard baseline label length, the pinned nmap port set and NSE
-scripts, and the RE2-only regex rule (operator patterns cannot
-introduce catastrophic backtracking). These are physics, not
-preferences. Every hardcoded law in this file earned its place the
-same way: somebody measured the cost of not having it.
+scripts, the `utm_` dedup prefix, and the RE2-only regex rule
+(operator patterns cannot introduce catastrophic backtracking). These
+are physics, not preferences. Every hardcoded law in this file earned
+its place the same way: somebody measured the cost of not having it.
 
 ## Development
 
@@ -266,14 +269,14 @@ sever/
     ├── ip/              Stage 2: PTR, ASN, fronting, InternetDB, RIPEstat.
     ├── gate/            Stage 3: the classifier. Six classes, scope overlay on the action.
     ├── catchall/        Stage 4: per-zone catch-all baselines; hall of mirrors filtered.
-    ├── surface/         Stage 5: mine bundles, secrets, forms; pulse archives.
-    ├── takeover/        Stage 6: one GET per candidate; dangling CNAMEs skip.
+    ├── surface/         Stage 5: crawl, mine bundles, secrets, forms, specs, and tags; probe API specs; pulse archives.
+    ├── takeover/        Stage 7: one GET per candidate; dangling CNAMEs skip.
     ├── nmap/            Optional lane C: 18 pinned ports, three NSE scripts.
-    ├── cve/             Stage 7: NVD, OSV, KEV-first. Where the bodies are.
+    ├── cve/             Stage 8: NVD, OSV, KEV-first. Where the bodies are.
     ├── fetch/           The one door for outbound HTTP. No side doors. Ever.
     ├── scope/           The pure scope matcher. The bouncer does not take bribes.
     ├── cidrs/           Proxy-edge CIDR feeds, cached, fail-soft to last-good.
-    ├── signatures/      The data layer: patterns, secrets, attribution.
+    ├── signatures/      The data layer: patterns, secrets, attribution, spec paths, route parsers, bundler fingerprints, sink patterns, cat sightings.
     ├── config/          Paths, seeding, layered decode. Unknown keys fail loud.
     └── store/           One SQLite DB per target. Everything learned is kept.
 ```

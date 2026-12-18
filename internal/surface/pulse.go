@@ -13,6 +13,7 @@ import (
 	"golang.org/x/net/html"
 
 	"github.com/forria/sever/internal/fetch"
+	"github.com/forria/sever/internal/signatures"
 )
 
 // Pulse classifications (hardcoded law).
@@ -40,6 +41,7 @@ type PulseLimiter interface {
 // it must be safe for concurrent use.
 type PulseChecker struct {
 	Client   *fetch.Client
+	Sigs     *signatures.Sets
 	Limiter  PulseLimiter
 	Workers  int
 	Logger   *slog.Logger
@@ -56,7 +58,8 @@ type PulseResult struct {
 	// ErrorText carries the fetch error behind ClassificationFailed,
 	// empty otherwise. Callers gate follow-up work (scheme fallback,
 	// dormancy marking) on the failure's shape without re-probing.
-	ErrorText string
+	ErrorText   string
+	DenialShape string
 }
 
 // shuffle returns the URLs in randomized order: a pulse burst should
@@ -130,8 +133,11 @@ func (p *PulseChecker) check(ctx context.Context, rawURL string) PulseResult {
 		if keepsTitle {
 			out.Title = extractTitle(result.Body)
 		}
+		out.DenialShape = ClassifyDenial(result.StatusCode, result.Headers, result.Body, "", p.Sigs)
 	} else if result.Error != nil {
 		out.ErrorText = result.Error.Error()
+		out.DenialShape = ClassifyDenial(result.StatusCode, result.Headers, result.Body,
+			out.ErrorText, p.Sigs)
 	}
 	return out
 }

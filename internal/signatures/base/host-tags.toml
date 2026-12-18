@@ -1,0 +1,52 @@
+schema_version = 1
+
+# Binary-owned base: semantic host tags. Tokens match whole hostname
+# labels split on dots and hyphens, whole path segments, CNAME suffixes,
+# or exact port numbers. Tags never change gate classification.
+
+[[host_tag]]
+name = "dev"
+host_tokens = ["dev", "development"]
+
+[[host_tag]]
+name = "staging"
+host_tokens = ["stage", "staging", "preprod", "pre"]
+
+[[host_tag]]
+name = "test"
+host_tokens = ["test", "testing", "uat", "qa"]
+
+[[host_tag]]
+name = "sandbox"
+host_tokens = ["sandbox", "demo"]
+
+[[host_tag]]
+name = "legacy"
+host_tokens = ["legacy", "old", "archive"]
+
+[[host_tag]]
+name = "admin"
+host_tokens = ["admin", "administrator", "console", "panel"]
+path_tokens = ["admin", "administrator", "console"]
+
+[[host_tag]]
+name = "internal"
+host_tokens = ["internal", "intranet", "management", "corp"]
+path_tokens = ["internal", "management", "intranet"]
+
+[[host_tag]]
+name = "api"
+host_tokens = ["api", "apis", "gateway", "gw"]
+
+[[host_tag]]
+name = "graphql"
+host_tokens = ["graphql"]
+path_tokens = ["graphql"]
+
+[[host_tag]]
+name = "aws"
+cname_suffixes = ["cloudfront.net", "amazonaws.com", "elb.amazonaws.com"]
+
+[[host_tag]]
+name = "k8s"
+ports = [6443, 10250, 10255, 2379]
