@@ -77,3 +77,5 @@ func TestCrawlReportsPerHostStats(t *testing.T) {
 		t.Fatal("elapsed time not recorded")
 	}
 }
+
+func (m *statsMiner) Cat(_ context.Context, _ store.CatRow) {}

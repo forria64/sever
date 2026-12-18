@@ -73,3 +73,5 @@ func TestProbeDocPathsAttributesOffApexDoc(t *testing.T) {
 		t.Fatalf("doc type: got %q want pdf (from Content-Type)", doc.DocType)
 	}
 }
+
+func (m *fakeMiner) Cat(_ context.Context, _ store.CatRow) {}

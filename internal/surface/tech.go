@@ -1,6 +1,7 @@
 package surface
 
 import (
+	"net/http"
 	"strings"
 
 	"github.com/forria/sever/internal/signatures"
@@ -23,9 +24,12 @@ type TechHit struct {
 // counting: a ModeAll entry whose pattern captures a version on one
 // branch still satisfies its mode by the bare match.
 //
-// headerLines is nil in the current pipeline: the crawler does not
-// plumb response headers, so SourceHeader entries match in tests only.
-func detectTech(body []byte, headerLines []string, sets *signatures.Sets, maxLabels int) []TechHit {
+// headerLines is the "name: value" rendering of the response headers;
+// SourceHeader entries match against it.
+func detectTech(
+	body []byte, headerLines []string, cookieNames []string,
+	headers http.Header, sets *signatures.Sets, maxLabels int,
+) []TechHit {
 	bodyText := strings.ToLower(string(body))
 	headerText := strings.ToLower(strings.Join(headerLines, "\n"))
 
@@ -91,6 +95,44 @@ func detectTech(body []byte, headerLines []string, sets *signatures.Sets, maxLab
 			}
 		} else if matched > 0 {
 			add(techHit(regexEntry, captured))
+		}
+	}
+
+	for _, fingerprint := range sets.CookieFingerprints {
+		matched := false
+		for _, cookie := range cookieNames {
+			if fingerprint.Pattern.MatchString(cookie) {
+				matched = true
+				break
+			}
+		}
+		if matched {
+			add(TechHit{Label: fingerprint.Product, Product: fingerprint.Product})
+		}
+	}
+
+	for _, fingerprint := range sets.HeaderFingerprints {
+		values := headers.Values(fingerprint.Name)
+		if len(values) == 0 {
+			continue
+		}
+		if fingerprint.Pattern == nil {
+			add(TechHit{Label: fingerprint.Product, Product: fingerprint.Product})
+			continue
+		}
+		for _, value := range values {
+			match := fingerprint.Pattern.FindStringSubmatch(value)
+			if match == nil {
+				continue
+			}
+			hit := TechHit{Label: fingerprint.Product, Product: fingerprint.Product}
+			if len(match) > 1 && match[1] != "" {
+				if record, ok := DecomposeTechLabel(fingerprint.Product, fingerprint.Product, match[1]); ok {
+					hit.Version = record.Version
+				}
+			}
+			add(hit)
+			break
 		}
 	}
 	return hits

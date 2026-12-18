@@ -1,0 +1,11 @@
+schema_version = 1
+
+# Binary-owned base: cat sightings. The pattern runs RE2 over raw page
+# bodies and headers; a match records a cat row for the page. Sever is
+# a recon server, not a cat shelter, but the operator asked nicely and
+# the contract is the same as every evidence table: one row per match,
+# run provenance included. Operator overlays add patterns by name.
+
+[[cat]]
+name = "cat"
+pattern = '(?:🐱|🐈(?:‍⬛)?|😺|😸|😹|😻|😼|😽|🙀|😿|😾|🐾|🧶)'

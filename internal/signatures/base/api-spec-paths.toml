@@ -1,0 +1,65 @@
+schema_version = 1
+
+# Binary-owned base: well-known API documentation and specification
+# paths. The spec stage probes these paths on crawlable in-scope hosts.
+# An overlay may add entries or override one by name.
+
+[[api_spec_path]]
+name = "openapi-json"
+path = "/openapi.json"
+kind = "openapi"
+
+[[api_spec_path]]
+name = "openapi-yaml"
+path = "/openapi.yaml"
+kind = "openapi"
+
+[[api_spec_path]]
+name = "swagger-json"
+path = "/swagger.json"
+kind = "swagger"
+
+[[api_spec_path]]
+name = "swagger-yaml"
+path = "/swagger.yaml"
+kind = "swagger"
+
+[[api_spec_path]]
+name = "swagger-v2-api-docs"
+path = "/v2/api-docs"
+kind = "swagger"
+
+[[api_spec_path]]
+name = "swagger-v1-spec"
+path = "/swagger/v1/swagger.json"
+kind = "swagger"
+
+[[api_spec_path]]
+name = "redoc"
+path = "/redoc"
+kind = "redoc"
+
+[[api_spec_path]]
+name = "docs"
+path = "/docs"
+kind = "docs"
+
+[[api_spec_path]]
+name = "graphql"
+path = "/graphql"
+kind = "graphql"
+
+[[api_spec_path]]
+name = "oidc-discovery"
+path = "/.well-known/openid-configuration"
+kind = "oidc"
+
+[[api_spec_path]]
+name = "oid4vci-issuer-metadata"
+path = "/.well-known/openid-credential-issuer"
+kind = "oid4vci"
+
+[[api_spec_path]]
+name = "oauth-protected-resource"
+path = "/.well-known/oauth-protected-resource"
+kind = "oauth"

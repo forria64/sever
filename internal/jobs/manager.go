@@ -112,6 +112,7 @@ type Manager struct {
 type runHandle struct {
 	cancel context.CancelFunc
 	done   chan struct{}
+	runID  int64
 }
 
 // NewManager builds the registry.
@@ -211,7 +212,7 @@ func (m *Manager) Spawn(
 
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	done := make(chan struct{})
-	m.running[domain] = &runHandle{cancel: cancel, done: done}
+	m.running[domain] = &runHandle{cancel: cancel, done: done, runID: runID}
 	m.mu.Unlock()
 
 	go func() {
@@ -302,6 +303,18 @@ func (m *Manager) IsActive(domain Domain) bool {
 	defer m.mu.Unlock()
 	_, active := m.running[domain]
 	return active
+}
+
+// activeRunID reports the run id currently registered for the domain,
+// ok false when nothing is running.
+func (m *Manager) activeRunID(domain Domain) (int64, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	handle, active := m.running[domain]
+	if !active {
+		return 0, false
+	}
+	return handle.runID, true
 }
 
 // CancelAll stops every active run (used by clear-all).
@@ -396,7 +409,10 @@ func (m *Manager) StatusOf(domain Domain) (Status, error) {
 		Total:     run.Total,
 		StartedAt: run.StartedAt,
 	}
-	if m.IsActive(domain) {
+	if activeID, active := m.activeRunID(domain); active && activeID == run.ID {
+		// Only the registered run's own row reads as running; a
+		// just-cancelled run's lingering registry entry must not
+		// paint a completed replacement row as live.
 		status.State = "running"
 	}
 	return status, nil

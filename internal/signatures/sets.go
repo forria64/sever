@@ -97,6 +97,7 @@ const (
 	ConfidenceFixed       = "fixed"
 	ConfidenceLikely      = "likely"
 	ConfidenceSpeculative = "speculative"
+	ConfidencePublic      = "public"
 )
 
 // Secret is one compiled secret shape. Previews are truncated by the
@@ -134,6 +135,139 @@ type AssetPattern struct {
 	// Aliases carries the product spellings this entry's evidence may
 	// answer to; the pair's To token is the stored product.
 	Aliases []AliasRef
+}
+
+// APISpecPath names one well-known API documentation or spec path
+// probed on crawlable hosts.
+type APISpecPath struct {
+	Name string
+	Path string
+	Kind string
+}
+
+// HostTag names one semantic host tag and its match signals.
+type HostTag struct {
+	Name          string
+	HostTokens    []string
+	PathTokens    []string
+	CNAMESuffixes []string
+	Ports         []int
+}
+
+// EndpointPattern extracts an endpoint or URL literal from a bundle
+// body. Capture group one is the extracted endpoint.
+type EndpointPattern struct {
+	Name    string
+	Gate    string
+	Pattern *regexp.Regexp
+}
+
+// DenialShape is one denial-response fingerprint. Classifiers require
+// every populated signal class to match, with OR inside a class.
+type DenialShape struct {
+	Name         string
+	StatusCodes  []int
+	HeaderNames  []string
+	HeaderValues []string
+	BodyRegexes  []*regexp.Regexp
+	ErrorRegexes []*regexp.Regexp
+}
+
+// AuthHeaderHint extracts one custom auth-related header name from a
+// bundle body. Capture group one is the header name.
+type AuthHeaderHint struct {
+	Name    string
+	Gate    string
+	Pattern *regexp.Regexp
+}
+
+// ParamStyle selects the route-parameter summarizer a RouteParser's
+// captures go through.
+type ParamStyle string
+
+const (
+	// ParamStyleColon summarizes :param and * wildcard segments.
+	ParamStyleColon ParamStyle = "colon"
+	// ParamStyleDollar summarizes TanStack $param segments.
+	ParamStyleDollar ParamStyle = "dollar"
+	// ParamStyleBracket summarizes SvelteKit [param], [[param]], and
+	// [...rest] spellings.
+	ParamStyleBracket ParamStyle = "bracket"
+	// ParamStyleNone records no parameters.
+	ParamStyleNone ParamStyle = "none"
+	// ParamStyleName marks a DSL that names routes rather than
+	// paths: the capture becomes the conventional /name URL.
+	ParamStyleName ParamStyle = "name"
+)
+
+// RouteParser is one framework's client-side route extraction rule:
+// capture group one is the route (or route name for ParamStyleName),
+// the gate regex is framework evidence the body must carry, and
+// priority orders the first-wins cascade (lower runs first).
+type RouteParser struct {
+	Name     string
+	Pattern  *regexp.Regexp
+	Gate     *regexp.Regexp
+	Style    ParamStyle
+	Priority int
+}
+
+// Bundler is one JavaScript bundler fingerprint: distinctive build
+// registration identifiers, not bare product words.
+type Bundler struct {
+	Name    string
+	Pattern *regexp.Regexp
+}
+
+// CookieFingerprint matches a cookie name (case-insensitive regex) to
+// a technology. The struct name is the table entry key; Product is the
+// display/CVE name, normalized from the entry name when empty.
+type CookieFingerprint struct {
+	Name    string
+	Pattern *regexp.Regexp
+	Product string
+}
+
+// HeaderFingerprint matches one response header: presence when Pattern
+// is nil, a value regex when set, with group one as the version.
+type HeaderFingerprint struct {
+	Name    string
+	Pattern *regexp.Regexp
+	Product string
+}
+
+// MailFingerprint matches an MX exchange host suffix (case-insensitive
+// regex) to a mail provider or gateway.
+type MailFingerprint struct {
+	Name    string
+	Pattern *regexp.Regexp
+}
+
+// SinkKind enumerates the receiver shapes the AST walker matches.
+type SinkKind string
+
+const (
+	SinkPropertyAssignment SinkKind = "property-assignment"
+	SinkMethodCall         SinkKind = "method-call"
+	SinkGlobalCall         SinkKind = "global-call"
+	SinkConstructor        SinkKind = "constructor"
+)
+
+// SinkPattern is one dangerous receiver: the kind picks the AST node
+// shape, Property or Global names the receiver, and ReceiverObject
+// optionally narrows a property or method entry to one object.
+type SinkPattern struct {
+	Name           string
+	Kind           SinkKind
+	Property       string
+	Global         string
+	ReceiverObject string
+}
+
+// Cat is one cat sighting pattern: RE2 over page content.
+type Cat struct {
+	Name    string
+	Pattern *regexp.Regexp
 }
 
 // AttributionEntry is one row of the table the gate and takeover
@@ -184,6 +318,37 @@ type Sets struct {
 	// AssetPatterns mine version claims out of asset URLs; curated
 	// entries win over the generic fallback extractor.
 	AssetPatterns []AssetPattern
+	// APISpecPaths lists the well-known spec paths the spec stage
+	// probes on crawlable hosts.
+	APISpecPaths []APISpecPath
+	// HostTags carry the token, CNAME-suffix, and port signals that
+	// derive semantic host tags.
+	HostTags []HostTag
+	// EndpointPatterns extract endpoint literals from bundle bodies.
+	EndpointPatterns []EndpointPattern
+	// DenialShapes classify denial and edge-response shapes.
+	DenialShapes []DenialShape
+	// AuthHeaderHints extract custom auth header names from bundles.
+	AuthHeaderHints []AuthHeaderHint
+	// RouteParsers extract client-side framework routes from bundle
+	// bodies, first matching priority wins.
+	RouteParsers []RouteParser
+	// Bundlers fingerprint the bundler that produced a bundle.
+	Bundlers []Bundler
+	// DedupParams are the query parameter names the crawl dedup key
+	// strips, alongside the hardcoded utm_ prefix rule.
+	DedupParams map[string]bool
+	// CookieFingerprints detect technologies from cookie names.
+	CookieFingerprints []CookieFingerprint
+	// HeaderFingerprints detect technologies from response headers.
+	HeaderFingerprints []HeaderFingerprint
+	// MailFingerprints detect mail providers from MX host suffixes.
+	MailFingerprints []MailFingerprint
+	// SinkPatterns declare the dangerous receivers the bundle AST
+	// walker matches.
+	SinkPatterns []SinkPattern
+	// Cats carry the cat sighting patterns matched over page content.
+	Cats []Cat
 	// NonEndpointHosts carries the documentation/CDN/sandbox hosts
 	// string-literal extraction filters out of the endpoint table.
 	// Data, not logic: operator overlays extend it through

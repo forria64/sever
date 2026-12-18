@@ -76,6 +76,12 @@ func (r *StageRunner) Run(
 	if err != nil {
 		return fmt.Errorf("scope: %w", err)
 	}
+	if err := r.seedScopeHosts(ctx, db, matcher, domain, runID, progress); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		progress.Logf(ctx, "scout", "warn", string(domain), "scope seed failed", "%v", err)
+	}
 
 	// Stage 1: passive. Enum, archives, DNS sweep, wildcard, mail,
 	// RDAP concurrently; then IP attribution; then the gate.
@@ -122,6 +128,20 @@ func (r *StageRunner) Run(
 			return ctx.Err()
 		}
 		progress.Logf(ctx, "surface", "error", string(domain), "surface failed", "%v", err)
+	}
+	if err := r.refreshHostTags(ctx, db, runID); err != nil {
+		progress.Logf(ctx, "surface", "warn", string(domain), "host tag refresh failed", "%v", err)
+	}
+
+	progress.SetStage(ctx, "spec", 0, 0)
+	if err := r.stageSpec(ctx, db, domain, runID, progress, decisions, matcher); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		progress.Logf(ctx, "spec", "error", string(domain), "spec failed", "%v", err)
+	}
+	if err := r.refreshHostTags(ctx, db, runID); err != nil {
+		progress.Logf(ctx, "spec", "warn", string(domain), "host tag refresh failed", "%v", err)
 	}
 
 	progress.SetStage(ctx, "pulse", 0, 0)
@@ -358,6 +378,14 @@ func (r *StageRunner) stageScout(
 			return err
 		}
 	}
+	// Mail-provider fingerprints ride the MX sweep values: the data
+	// was already fetched, the labels cost nothing, and attribution
+	// (which SaaS stack this estate runs) is half the company profile.
+	for _, provider := range scout.FingerprintMailProviders(records, deps.Sigs) {
+		if err := db.SetMailRecord(ctx, "mx", "provider", provider); err != nil {
+			return err
+		}
+	}
 	for _, record := range archiveRecords {
 		if err := db.UpsertURL(ctx, record.URL, record.Sources); err != nil {
 			return err
@@ -465,6 +493,7 @@ func (r *StageRunner) stageIP(
 	type resolved struct {
 		hostname string
 		ips      []string
+		status   string
 	}
 	resolutions := make([]resolved, 0, len(hostnames))
 	var mu sync.Mutex
@@ -479,6 +508,13 @@ func (r *StageRunner) stageIP(
 				deps.Config.Gate.AttributionRetryCount,
 				secondsToDuration(deps.Config.Gate.AttributionRetryBackoffSeconds))
 			if err != nil || len(addrs) == 0 {
+				status := "error"
+				if err != nil && isNXDomainErrorText(err.Error()) {
+					status = "nxdomain"
+				}
+				mu.Lock()
+				resolutions = append(resolutions, resolved{hostname: hostname, status: status})
+				mu.Unlock()
 				return nil
 			}
 			values := make([]string, 0, len(addrs))
@@ -486,18 +522,31 @@ func (r *StageRunner) stageIP(
 				values = append(values, addr.String())
 			}
 			mu.Lock()
-			resolutions = append(resolutions, resolved{hostname: hostname, ips: values})
+			resolutions = append(resolutions, resolved{hostname: hostname, ips: values, status: "resolves"})
 			mu.Unlock()
 			return nil
 		})
 	}
 	_ = group.Wait()
+	resolvedCount := 0
 	for _, item := range resolutions {
-		if err := db.SetSubdomainIPs(ctx, item.hostname, item.ips, runID); err != nil {
+		if err := db.SetSubdomainResolution(ctx, item.hostname, item.status); err != nil {
 			return err
 		}
+		if len(item.ips) > 0 {
+			if err := db.SetSubdomainIPs(ctx, item.hostname, item.ips, runID); err != nil {
+				return err
+			}
+			resolvedCount++
+			continue
+		}
+		if item.status == "nxdomain" {
+			if err := db.MarkSubdomainDormant(ctx, item.hostname); err != nil {
+				return err
+			}
+		}
 	}
-	progress.SetStage(ctx, "ip", len(resolutions), len(hostnames))
+	progress.SetStage(ctx, "ip", resolvedCount, len(hostnames))
 
 	// Dedupe unique addresses, cap by config prioritized by subdomain
 	// count (simple first-come within the resolved set).
@@ -1078,22 +1127,27 @@ func (r *StageRunner) stageSurface(
 
 	// Lane A: crawl every crawlable host fully.
 	crawler := surface.NewCrawler(deps.Fetch, deps.Sigs, surface.Limits{
-		MaxDepth:           deps.Config.Surface.CrawlMaxDepth,
-		MaxPagesPerHost:    deps.Config.Surface.MaxPagesPerHost,
-		MaxLinksPerPage:    deps.Config.Surface.MaxLinksPerPage,
-		MaxFormsPerPage:    deps.Config.Surface.MaxFormsPerPage,
-		MaxBundles:         deps.Config.Surface.MaxBundlesPerHost,
-		MaxSitemaps:        deps.Config.Surface.MaxSitemapsPerHost,
-		MaxChunksPerBundle: deps.Config.Surface.MaxChunksPerBundle,
-		MaxTechLabels:      deps.Config.Surface.MaxTechLabelsPerPage,
-		MaxDocPaths:        deps.Config.Surface.MaxPagesPerHost,
-		MaxSecrets:         deps.Config.Surface.MaxSecretsPerSource,
-		MaxCustomFields:    deps.Config.Surface.MaxCustomFields,
-		MaxAssetVersions:   deps.Config.Surface.MaxAssetVersionsPerSource,
-		BundleBodyMaxBytes: deps.Config.Fetch.BundleBodyMaxBytes,
-		RatePerSecond:      deps.Config.Surface.MaxRequestsPerSecond,
-		Burst:              deps.Config.Surface.Burst,
-		Jitter:             deps.Config.Surface.CrawlJitter,
+		MaxDepth:            deps.Config.Surface.CrawlMaxDepth,
+		MaxPagesPerHost:     deps.Config.Surface.MaxPagesPerHost,
+		MaxLinksPerPage:     deps.Config.Surface.MaxLinksPerPage,
+		MaxFormsPerPage:     deps.Config.Surface.MaxFormsPerPage,
+		MaxBundles:          deps.Config.Surface.MaxBundlesPerHost,
+		MaxSitemaps:         deps.Config.Surface.MaxSitemapsPerHost,
+		MaxChunksPerBundle:  deps.Config.Surface.MaxChunksPerBundle,
+		MaxTechLabels:       deps.Config.Surface.MaxTechLabelsPerPage,
+		MaxDocPaths:         deps.Config.Surface.MaxPagesPerHost,
+		MaxSecrets:          deps.Config.Surface.MaxSecretsPerSource,
+		MaxCustomFields:     deps.Config.Surface.MaxCustomFields,
+		MaxAssetVersions:    deps.Config.Surface.MaxAssetVersionsPerSource,
+		MaxHeaders:          deps.Config.Surface.MaxHeadersPerPage,
+		MaxHeaderValueBytes: deps.Config.Surface.MaxHeaderValueBytes,
+		MaxCookies:          deps.Config.Surface.MaxCookiesPerPage,
+		MaxParams:           deps.Config.Surface.MaxParamsPerSource,
+		MaxIDShapes:         deps.Config.Surface.MaxIDShapesPerSource,
+		BundleBodyMaxBytes:  deps.Config.Fetch.BundleBodyMaxBytes,
+		RatePerSecond:       deps.Config.Surface.MaxRequestsPerSecond,
+		Burst:               deps.Config.Surface.Burst,
+		Jitter:              deps.Config.Surface.CrawlJitter,
 	}, miner, deps.Logger, deps.Config.Surface.MaxMapFetchesPerRun)
 	crawler.OnStats = func(ctx context.Context, stats surface.CrawlStats) {
 		progress.Logf(ctx, "surface", "info", stats.Host, "crawl stats",
@@ -1336,12 +1390,17 @@ func (m *recordingMiner) Page(ctx context.Context, page store.Page, harvested su
 	}
 }
 
+// Cat records one cat sighting: the smallest unit of joy in the vault.
+func (m *recordingMiner) Cat(ctx context.Context, row store.CatRow) {
+	_ = m.db.UpsertCat(ctx, row, m.runID)
+}
+
 func (m *recordingMiner) Bundle(
 	ctx context.Context, bundleURL, bundleHost string, body []byte, status int, fetchErr string,
 ) {
 	bundler := ""
 	if body != nil {
-		bundler = surface.DetectBundler(body)
+		bundler = surface.DetectBundler(body, m.sigs)
 	}
 	if err := m.db.UpsertBundle(ctx, store.Bundle{
 		URL: bundleURL, BundleHost: bundleHost, StatusCode: status,
@@ -1358,10 +1417,68 @@ func (m *recordingMiner) Bundle(
 		return
 	}
 	inScope := func(endpoint string) bool {
+		// A hostless endpoint string is relative to the bundle it
+		// was mined from; the bundle host already passed the scope
+		// check above, so inherit its decision instead of failing
+		// the endpoint for having no host of its own.
+		if surface.URLHost(endpoint) == "" {
+			return surface.InScope("https://"+bundleHost, m.apex)
+		}
 		return surface.InScope(endpoint, m.apex)
 	}
-	for _, hit := range surface.ExtractEndpoints(body, m.sigs, m.cfg.Surface.MaxEndpointsPerSource, inScope) {
+	endpointHits := surface.ExtractEndpoints(body, m.sigs, m.cfg.Surface.MaxEndpointsPerSource, inScope)
+	paramBudget := m.cfg.Surface.MaxParamsPerSource
+	shapeBudget := m.cfg.Surface.MaxIDShapesPerSource
+	sinkCap := m.cfg.Surface.MaxSinksPerSource
+	shapeCount := 0
+	sinksWritten := map[string]bool{}
+	writtenParams := map[string]bool{}
+	writeParam := func(name, location string) {
+		key := name + "\x00" + location
+		if writtenParams[key] || (paramBudget > 0 && len(writtenParams) >= paramBudget) {
+			return
+		}
+		writtenParams[key] = true
+		_ = m.db.UpsertParam(ctx, store.PageParam{
+			Name: name, Location: location,
+			Hostname: bundleHost, SourceURL: bundleURL,
+		}, m.runID)
+	}
+	writeShape := func(shape surface.IDShapeHit) {
+		if shapeBudget > 0 && shapeCount >= shapeBudget {
+			return
+		}
+		shapeCount++
+		_ = m.db.UpsertIDShape(ctx, store.PageIDShape{
+			Shape: shape.Shape, Prefix: shape.Prefix,
+			Hostname: bundleHost, SourceURL: bundleURL,
+		}, m.runID)
+	}
+	for _, hit := range endpointHits {
 		_ = m.db.UpsertEndpoint(ctx, hit.Endpoint, bundleURL, hit.InScope, m.runID)
+		for _, param := range surface.ExtractURLParams(hit.Endpoint) {
+			writeParam(param.Name, param.Location)
+		}
+		for _, name := range surface.ExtractPathParams(hit.Endpoint) {
+			writeParam(name, surface.ParamLocationPath)
+		}
+		for _, shape := range surface.ExtractIDShapes(hit.Endpoint) {
+			writeShape(shape)
+		}
+	}
+	for _, sink := range surface.DetectSinks(body, m.sigs, m.cfg.Surface.MaxSinkSnippetBytes) {
+		if sinkCap > 0 && len(sinksWritten) >= sinkCap {
+			break
+		}
+		sinkKey := sink.Name + "\x00" + fmt.Sprint(sink.Offset)
+		if sinksWritten[sinkKey] {
+			continue
+		}
+		sinksWritten[sinkKey] = true
+		_ = m.db.UpsertSink(ctx, store.SinkRow{
+			BundleURL: bundleURL, Name: sink.Name, Receiver: sink.Receiver,
+			Preview: sink.Preview, Offset: sink.Offset, Hostname: bundleHost,
+		}, m.runID)
 	}
 	for _, hit := range surface.FindSecrets(body, m.sigs, m.cfg.Surface.MaxSecretsPerSource) {
 		_ = m.db.UpsertSecret(ctx, hit.Label, hit.Preview, bundleURL, hit.Confidence, m.runID)
@@ -1370,8 +1487,20 @@ func (m *recordingMiner) Bundle(
 		_ = m.db.UpsertBundleDep(ctx, dep.Package, dep.Version, bundleURL, bundleHost,
 			bundleDepProvenance(dep.Source))
 	}
-	for _, route := range surface.ExtractRoutes(body, 100) {
+	for _, route := range surface.ExtractRoutes(body, m.sigs, 100) {
 		_ = m.db.UpsertRoute(ctx, route.Route, route.Params, bundleURL, route.Framework)
+		for _, name := range surface.ExtractPathParams(route.Params) {
+			writeParam(name, surface.ParamLocationPath)
+		}
+		for _, name := range surface.ExtractPathParams(route.Route) {
+			writeParam(name, surface.ParamLocationPath)
+		}
+	}
+	for _, name := range surface.ExtractAuthHeaderHints(
+		body, m.sigs, m.cfg.Surface.MaxAuthHeadersPerSource) {
+		_ = m.db.UpsertAuthHeader(ctx, store.AuthHeaderRow{
+			Name: name, BundleURL: bundleURL, Hostname: bundleHost,
+		}, m.runID)
 	}
 	// Client-rendered form reconstruction: forms the browser builds
 	// from JS are invisible to HTML harvest. The lead carries the
@@ -1602,6 +1731,7 @@ func (r *StageRunner) stagePulse(
 
 	checker := &surface.PulseChecker{
 		Client: deps.Fetch,
+		Sigs:   deps.Sigs,
 		Limiter: surface.NewThrottle(
 			deps.Config.Surface.PulseRequestsPerSecond, deps.Config.Surface.Burst,
 			deps.Config.Surface.PulseJitter),
@@ -1620,6 +1750,7 @@ func (r *StageRunner) stagePulse(
 			if err := db.UpsertPulseResult(writeCtx, store.PulseResult{
 				URL: result.URL, Classification: result.Classification,
 				StatusCode: result.StatusCode, Title: result.Title, FinalURL: result.FinalURL,
+				DenialShape: result.DenialShape,
 			}, timeNow(), runID); err != nil {
 				progress.Logf(ctx, "pulse", "warn", target,
 					"pulse write failed", "%s: %v", result.URL, err)
@@ -1651,6 +1782,7 @@ func (r *StageRunner) stagePulse(
 				if err := db.UpsertPulseResult(writeCtx, store.PulseResult{
 					URL: result.URL, Classification: result.Classification,
 					StatusCode: result.StatusCode, Title: result.Title, FinalURL: result.FinalURL,
+					DenialShape: result.DenialShape,
 				}, timeNow(), runID); err != nil {
 					progress.Logf(ctx, "pulse", "warn", target,
 						"pulse write failed", "%s: %v", result.URL, err)
@@ -1700,6 +1832,7 @@ func pulseHostWithFallback(
 	fallbackURL := "http://" + entry.host + "/"
 	fallbackResults, err := (&surface.PulseChecker{
 		Client: deps.Fetch,
+		Sigs:   deps.Sigs,
 		Limiter: surface.NewThrottle(
 			deps.Config.Surface.PulseRequestsPerSecond, deps.Config.Surface.Burst,
 			deps.Config.Surface.PulseJitter),

@@ -100,8 +100,10 @@ func TestGetNoFollowRecordsLocation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetNoFollow: %v", err)
 	}
-	if result.StatusCode != 302 || result.RedirectedTo != "/elsewhere" {
-		t.Fatalf("redirect not recorded: %+v", result)
+	// The Location header resolves against the request URL, so the
+	// recorded target is absolute and host comparisons on it are safe.
+	if result.StatusCode != 302 || result.RedirectedTo != server.URL+"/elsewhere" {
+		t.Fatalf("redirect not recorded as absolute: %+v", result)
 	}
 }
 

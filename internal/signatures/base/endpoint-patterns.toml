@@ -1,0 +1,17 @@
+schema_version = 1
+
+# Binary-owned base: bundle endpoint literal patterns. Capture group one
+# is the endpoint or URL. The optional gate literal is a cheap prefilter.
+
+[[endpoint_pattern]]
+name = "api-path"
+pattern = "[\"'](/(?:api|v[0-9]|graphql|rest|service)/[a-zA-Z0-9_\\-./]{2,120})[\"']"
+
+[[endpoint_pattern]]
+name = "absolute-url"
+pattern = "[\"'](https?://[a-zA-Z0-9_.\\-]+(?:\\.[a-z]{2,})(?:/[a-zA-Z0-9_\\-./]{0,120})?)[\"']"
+
+[[endpoint_pattern]]
+name = "query-bearing-path"
+gate = "?"
+pattern = "[\"'](/[a-zA-Z0-9_\\-./]{2,120}\\?[a-zA-Z0-9_\\-]+=[^\"'\\s]{0,200})[\"']"

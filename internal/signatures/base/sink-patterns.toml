@@ -1,0 +1,73 @@
+schema_version = 1
+
+# Binary-owned base: JavaScript sink fingerprints. Entries declare one
+# dangerous receiver each; the AST walker (internal/surface/sinks.go,
+# goja parser) matches them by node kind, so there are no regexes in
+# this table - the pattern knowledge is the receiver identity, the Go
+# carries the syntax. Kinds:
+#   property-assignment  x.<property> = expr
+#   method-call          x.<property>(expr)
+#   global-call          <global>(expr)
+#   constructor          new <global>(expr)
+# receiver_object (optional) narrows a property or method entry to one
+# receiver object (identifier name), so document.write fires on the
+# document object and not on every object with a write method.
+# Operator overlays add or override by name.
+
+[[sink_pattern]]
+name = "dom-innerhtml-assignment"
+kind = "property-assignment"
+property = "innerHTML"
+
+[[sink_pattern]]
+name = "dom-outerhtml-assignment"
+kind = "property-assignment"
+property = "outerHTML"
+
+[[sink_pattern]]
+name = "dom-insert-adjacent-html"
+kind = "method-call"
+property = "insertAdjacentHTML"
+
+[[sink_pattern]]
+name = "dom-document-write"
+kind = "method-call"
+property = "write"
+receiver_object = "document"
+
+[[sink_pattern]]
+name = "dom-document-writeln"
+kind = "method-call"
+property = "writeln"
+receiver_object = "document"
+
+[[sink_pattern]]
+name = "eval-call"
+kind = "global-call"
+global = "eval"
+
+[[sink_pattern]]
+name = "function-constructor"
+kind = "constructor"
+global = "Function"
+
+[[sink_pattern]]
+name = "set-timeout-string"
+kind = "global-call"
+global = "setTimeout"
+
+[[sink_pattern]]
+name = "set-interval-string"
+kind = "global-call"
+global = "setInterval"
+
+[[sink_pattern]]
+name = "post-message"
+kind = "method-call"
+property = "postMessage"
+
+[[sink_pattern]]
+name = "script-src-assignment"
+kind = "property-assignment"
+property = "src"
+receiver_object = "script"

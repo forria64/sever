@@ -213,11 +213,22 @@ func (c *Client) GetNoFollow(ctx context.Context, rawURL string) (Result, error)
 		// Drain a bounded slice so the keep-alive connection returns
 		// to the pool instead of being discarded with the body.
 		_, _ = io.CopyN(io.Discard, res.Body, redirectDrainBytes)
+		location := res.Header.Get("Location")
+		if location != "" {
+			// Resolve the Location against the request URL: a
+			// relative Location header is legal HTTP and the
+			// consumer of RedirectedTo compares hosts on it.
+			if parsed, err := url.Parse(location); err == nil {
+				if resolved := req.URL.ResolveReference(parsed); resolved != nil {
+					location = resolved.String()
+				}
+			}
+		}
 		return Result{
 			URL:          rawURL,
 			StatusCode:   res.StatusCode,
 			ContentType:  res.Header.Get("Content-Type"),
-			RedirectedTo: res.Header.Get("Location"),
+			RedirectedTo: location,
 		}, nil
 	}
 

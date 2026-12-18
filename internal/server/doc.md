@@ -43,11 +43,12 @@ config.
 2. `list_targets` to see which targets exist and which are running;
    `target_status` for one target's progress. `running` includes the
    current stage name (`scout`, `ip`, `gate`, `catchall`, `surface`,
-   `pulse`, `takeover`, `cve` - also the filter value for `logs`) and
-   one reusable counter: `done/total` whose meaning follows the stage
-   (scout: subdomains, ip: hostnames, gate: classifications,
-   catchall: zones, surface: crawl hosts, pulse: urls and hosts
-   pulsed, takeover: fingerprint candidates, cve: products).
+   `spec`, `pulse`, `takeover`, `cve` - also the filter value for
+   `logs`) and one reusable counter: `done/total` whose meaning follows
+   the stage (scout: subdomains, ip: resolutions, gate: classifications,
+   catchall: zones, surface: crawl hosts, spec: hosts probed,
+   pulse: urls and hosts pulsed, takeover: fingerprint candidates,
+   cve: products).
    Counters read zero before their work is reported, and a completed
    run reads zero. `interrupted` means the process died mid-run;
    probing again resumes the run. `completed` means all stages
@@ -68,7 +69,9 @@ config.
 `routes`, `deps`, `forms`, `fields`, `versions`, `pulse`,
 `takeover`, `ports`, `mail`, `mail_records`, `cves`, `scope`,
 `source_health`, `catch_all`, `crawl_health`,
-`delta`. The `query`
+`delta`, `specs`, `spec_routes`, `api_versions`, `params`,
+`id_shapes`, `host_tags`, `grammar`, `resolution`, `headers`,
+`cookies`, `auth_headers`, `sinks`, `cats`. The `query`
 parameter is a substring filter applied to the section's natural
 key; `limit` caps the rows. Column notes: `endpoints` rows carry an
 `in_scope` flag; `secrets` rows carry a `confidence` grade; `docs`
@@ -77,7 +80,26 @@ attribute to the doc's own host, never the containing page;
 rtype `redirect` rows carrying cross-host redirect targets. The
 `scope` section lists the accepted allowlist entries with their
 mode (`include`, `exclude`) and the run that set them; no rows means
-the apex default. Counters
+the apex default. New evidence sections: `specs` rows carry kind,
+format, spec_version, api_version, and route_count; `spec_routes`
+rows carry the route x method table with packed params and auth
+scheme names; `params` rows carry name, location (`query`, `path`,
+`form`, `header`, `cookie`, `body`), hostname, and source_url;
+`id_shapes` rows carry shape and an optional prefix; `host_tags` rows
+carry signature-driven tag names and sources; `grammar` is a derived
+summary of host tokens, path prefixes, parameter vocabulary, and ID
+shapes; `api_versions` is a derived per-host version-prefix count;
+`resolution` rows carry per-host DNS status (`resolves`, `nxdomain`,
+`error`) and IPs; `headers` and `cookies` rows carry response basics
+(cookies store attributes only, never values); `auth_headers` rows
+carry bundle-mined custom auth header names; `sinks` rows carry the
+sink name, receiver, a truncated source preview of the assigned or
+called expression, and bundle attribution - evidence of a dangerous
+receiver, never a claim of exploitability. `cats` rows count cat
+sightings per page: pattern name, match count, page attribution.
+`secrets` rows carry a
+confidence grade (`fixed`, `likely`, `speculative`, `public`; `public`
+marks vendor-public tokens). Counters
 read zero before their stage has run: that means not reported yet,
 not a verified absence.
 
@@ -89,7 +111,10 @@ changed during it: one row per finding with `kind`, `key`, and
 bundle URL), `endpoint` (first mined), `takeover_new`,
 `takeover_changed` (viability or confirmation moved), `pulse_new`
 (first URL classified by the pulse stage), `pulse_changed`
-(classification moved since the previous run). The optional
+(classification moved since the previous run), `spec_new`,
+`param_new`, `id_shape_new`, `tag_new`, `auth_header_new`, `sink_new`,
+and `cat_new`. The
+optional
 `kind` input narrows to one kind and is a plain filter: an unknown
 value returns empty rows, not an error. A host discovered and
 resolved in the same run may appear under both `subdomain` and

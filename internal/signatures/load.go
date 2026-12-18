@@ -169,18 +169,113 @@ type rawWallMarker struct {
 	BodyRegexes  []string `toml:"body_regexes"`
 }
 
+type rawAPISpecPath struct {
+	Name string `toml:"name"`
+	Path string `toml:"path"`
+	Kind string `toml:"kind"`
+}
+
+type rawHostTag struct {
+	Name          string   `toml:"name"`
+	HostTokens    []string `toml:"host_tokens"`
+	PathTokens    []string `toml:"path_tokens"`
+	CNAMESuffixes []string `toml:"cname_suffixes"`
+	Ports         []int    `toml:"ports"`
+}
+
+type rawEndpointPattern struct {
+	Name    string `toml:"name"`
+	Pattern string `toml:"pattern"`
+	Gate    string `toml:"gate"`
+}
+
+type rawDenialShape struct {
+	Name         string   `toml:"name"`
+	StatusCodes  []int    `toml:"status_codes"`
+	HeaderNames  []string `toml:"header_names"`
+	HeaderValues []string `toml:"header_values"`
+	BodyRegexes  []string `toml:"body_regexes"`
+	ErrorRegexes []string `toml:"error_regexes"`
+}
+
+type rawAuthHeaderHint struct {
+	Name    string `toml:"name"`
+	Pattern string `toml:"pattern"`
+	Gate    string `toml:"gate"`
+}
+
+type rawRouteParser struct {
+	Name       string `toml:"name"`
+	Pattern    string `toml:"pattern"`
+	Gate       string `toml:"gate"`
+	ParamStyle string `toml:"param_style"`
+	Priority   int    `toml:"priority"`
+}
+
+type rawBundler struct {
+	Name    string `toml:"name"`
+	Pattern string `toml:"pattern"`
+}
+
+type rawDedupParam struct {
+	Name string `toml:"name"`
+}
+
+type rawCookieFingerprint struct {
+	Name    string `toml:"name"`
+	Pattern string `toml:"pattern"`
+	Product string `toml:"product"`
+}
+
+type rawHeaderFingerprint struct {
+	Name    string `toml:"name"`
+	Pattern string `toml:"pattern"`
+	Product string `toml:"product"`
+}
+
+type rawMailFingerprint struct {
+	Name    string `toml:"name"`
+	Pattern string `toml:"pattern"`
+}
+
+type rawSinkPattern struct {
+	Name           string `toml:"name"`
+	Kind           string `toml:"kind"`
+	Property       string `toml:"property"`
+	Global         string `toml:"global"`
+	ReceiverObject string `toml:"receiver_object"`
+}
+
+type rawCat struct {
+	Name    string `toml:"name"`
+	Pattern string `toml:"pattern"`
+}
+
 type rawFile struct {
-	SchemaVersion    int                  `toml:"schema_version"`
-	TechLiterals     []rawTechLiteral     `toml:"tech_literal"`
-	TechRegexes      []rawTechRegex       `toml:"tech_regex"`
-	Secrets          []rawSecret          `toml:"secret"`
-	CustomFields     []rawCustomField     `toml:"custom_field"`
-	Attribution      []rawAttribution     `toml:"attribution"`
-	AssetPatterns    []rawAssetPattern    `toml:"asset_pattern"`
-	CidrSources      []rawCidrSource      `toml:"cidr_source"`
-	NonEndpointHosts []rawNonEndpointHost `toml:"non_endpoint_host"`
-	ProductSynonyms  []rawProductSynonym  `toml:"product_synonym"`
-	WallMarkers      []rawWallMarker      `toml:"wall_marker"`
+	SchemaVersion      int                    `toml:"schema_version"`
+	TechLiterals       []rawTechLiteral       `toml:"tech_literal"`
+	TechRegexes        []rawTechRegex         `toml:"tech_regex"`
+	Secrets            []rawSecret            `toml:"secret"`
+	CustomFields       []rawCustomField       `toml:"custom_field"`
+	Attribution        []rawAttribution       `toml:"attribution"`
+	AssetPatterns      []rawAssetPattern      `toml:"asset_pattern"`
+	CidrSources        []rawCidrSource        `toml:"cidr_source"`
+	NonEndpointHosts   []rawNonEndpointHost   `toml:"non_endpoint_host"`
+	ProductSynonyms    []rawProductSynonym    `toml:"product_synonym"`
+	WallMarkers        []rawWallMarker        `toml:"wall_marker"`
+	APISpecPaths       []rawAPISpecPath       `toml:"api_spec_path"`
+	HostTags           []rawHostTag           `toml:"host_tag"`
+	EndpointPatterns   []rawEndpointPattern   `toml:"endpoint_pattern"`
+	DenialShapes       []rawDenialShape       `toml:"denial_shape"`
+	AuthHeaderHints    []rawAuthHeaderHint    `toml:"auth_header_hint"`
+	RouteParsers       []rawRouteParser       `toml:"route_parser"`
+	Bundlers           []rawBundler           `toml:"bundler"`
+	DedupParams        []rawDedupParam        `toml:"dedup_param"`
+	CookieFingerprints []rawCookieFingerprint `toml:"cookie_fingerprint"`
+	HeaderFingerprints []rawHeaderFingerprint `toml:"header_fingerprint"`
+	MailFingerprints   []rawMailFingerprint   `toml:"mail_fingerprint"`
+	SinkPatterns       []rawSinkPattern       `toml:"sink_pattern"`
+	Cats               []rawCat               `toml:"cat"`
 }
 
 // entryKey identifies a set entry for the merge rules. Tech entries
@@ -266,18 +361,81 @@ type rawAttributionEntry struct {
 }
 
 type builder struct {
-	techLiterals     mergedSet[TechLiteral]
-	techRegexes      mergedSet[rawTechRegexEntry]
-	secrets          mergedSet[rawSecretEntry]
-	customFields     mergedSet[rawCustomFieldEntry]
-	assetPatterns    mergedSet[rawAssetPatternEntry]
-	attribution      mergedSet[rawAttributionEntry]
-	cidrSources      map[string]CidrSource
-	cidrOrigin       map[string]origin
-	cidrOrder        []string
-	nonEndpointHosts mergedSet[rawNonEndpointHost]
-	productSynonyms  mergedSet[rawProductSynonym]
-	wallMarkers      mergedSet[rawWallMarkerEntry]
+	techLiterals       mergedSet[TechLiteral]
+	techRegexes        mergedSet[rawTechRegexEntry]
+	secrets            mergedSet[rawSecretEntry]
+	customFields       mergedSet[rawCustomFieldEntry]
+	assetPatterns      mergedSet[rawAssetPatternEntry]
+	attribution        mergedSet[rawAttributionEntry]
+	cidrSources        map[string]CidrSource
+	cidrOrigin         map[string]origin
+	cidrOrder          []string
+	nonEndpointHosts   mergedSet[rawNonEndpointHost]
+	productSynonyms    mergedSet[rawProductSynonym]
+	wallMarkers        mergedSet[rawWallMarkerEntry]
+	apiSpecPaths       mergedSet[APISpecPath]
+	hostTags           mergedSet[HostTag]
+	endpointPatterns   mergedSet[rawPatternEntry]
+	denialShapes       mergedSet[rawDenialEntry]
+	authHeaderHints    mergedSet[rawPatternEntry]
+	routeParsers       mergedSet[rawRouteParserEntry]
+	bundlers           mergedSet[rawBundlerEntry]
+	dedupParams        mergedSet[rawDedupParamEntry]
+	cookieFingerprints mergedSet[rawCookieFingerprint]
+	headerFingerprints mergedSet[rawHeaderFingerprint]
+	mailFingerprints   mergedSet[rawMailFingerprintEntry]
+	sinkPatterns       mergedSet[rawSinkPatternEntry]
+	cats               mergedSet[rawCatEntry]
+}
+
+type rawRouteParserEntry struct {
+	name       string
+	pattern    string
+	gate       string
+	paramStyle string
+	priority   int
+}
+
+type rawBundlerEntry struct {
+	name    string
+	pattern string
+}
+
+type rawDedupParamEntry struct {
+	name string
+}
+
+type rawPatternEntry struct {
+	name    string
+	gate    string
+	pattern string
+}
+
+type rawDenialEntry struct {
+	name         string
+	statusCodes  []int
+	headerNames  []string
+	headerValues []string
+	bodyRegexes  []string
+	errorRegexes []string
+}
+
+type rawMailFingerprintEntry struct {
+	name    string
+	pattern string
+}
+
+type rawSinkPatternEntry struct {
+	name           string
+	kind           string
+	property       string
+	global         string
+	receiverObject string
+}
+
+type rawCatEntry struct {
+	name string
+	re   *regexp.Regexp
 }
 
 type rawCustomFieldEntry struct {
@@ -370,17 +528,30 @@ func listTOMLFiles(dir, reserved string) ([]string, error) {
 
 func newBuilder() *builder {
 	return &builder{
-		techLiterals:     newMergedSet[TechLiteral](),
-		techRegexes:      newMergedSet[rawTechRegexEntry](),
-		secrets:          newMergedSet[rawSecretEntry](),
-		customFields:     newMergedSet[rawCustomFieldEntry](),
-		assetPatterns:    newMergedSet[rawAssetPatternEntry](),
-		attribution:      newMergedSet[rawAttributionEntry](),
-		cidrSources:      map[string]CidrSource{},
-		cidrOrigin:       map[string]origin{},
-		nonEndpointHosts: newMergedSet[rawNonEndpointHost](),
-		productSynonyms:  newMergedSet[rawProductSynonym](),
-		wallMarkers:      newMergedSet[rawWallMarkerEntry](),
+		techLiterals:       newMergedSet[TechLiteral](),
+		techRegexes:        newMergedSet[rawTechRegexEntry](),
+		secrets:            newMergedSet[rawSecretEntry](),
+		customFields:       newMergedSet[rawCustomFieldEntry](),
+		assetPatterns:      newMergedSet[rawAssetPatternEntry](),
+		attribution:        newMergedSet[rawAttributionEntry](),
+		cidrSources:        map[string]CidrSource{},
+		cidrOrigin:         map[string]origin{},
+		nonEndpointHosts:   newMergedSet[rawNonEndpointHost](),
+		productSynonyms:    newMergedSet[rawProductSynonym](),
+		wallMarkers:        newMergedSet[rawWallMarkerEntry](),
+		apiSpecPaths:       newMergedSet[APISpecPath](),
+		hostTags:           newMergedSet[HostTag](),
+		endpointPatterns:   newMergedSet[rawPatternEntry](),
+		denialShapes:       newMergedSet[rawDenialEntry](),
+		authHeaderHints:    newMergedSet[rawPatternEntry](),
+		routeParsers:       newMergedSet[rawRouteParserEntry](),
+		bundlers:           newMergedSet[rawBundlerEntry](),
+		dedupParams:        newMergedSet[rawDedupParamEntry](),
+		cookieFingerprints: newMergedSet[rawCookieFingerprint](),
+		headerFingerprints: newMergedSet[rawHeaderFingerprint](),
+		mailFingerprints:   newMergedSet[rawMailFingerprintEntry](),
+		sinkPatterns:       newMergedSet[rawSinkPatternEntry](),
+		cats:               newMergedSet[rawCatEntry](),
 	}
 }
 
@@ -518,6 +689,135 @@ func loadFile(path string, fileTier tier, b *builder, origins map[entryKey]origi
 			headerValues: entry.HeaderValues,
 			bodyRegexes:  entry.BodyRegexes,
 		})
+	}
+
+	for _, entry := range raw.APISpecPaths {
+		key := entryKey{set: "api_spec_path", name: entry.Name}
+		if err := claim(key); err != nil {
+			return err
+		}
+		b.apiSpecPaths.put(key, APISpecPath(entry))
+	}
+
+	for _, entry := range raw.HostTags {
+		key := entryKey{set: "host_tag", name: entry.Name}
+		if err := claim(key); err != nil {
+			return err
+		}
+		b.hostTags.put(key, HostTag(entry))
+	}
+
+	for _, entry := range raw.EndpointPatterns {
+		key := entryKey{set: "endpoint_pattern", name: entry.Name}
+		if err := claim(key); err != nil {
+			return err
+		}
+		b.endpointPatterns.put(key, rawPatternEntry{
+			name: entry.Name, gate: entry.Gate, pattern: entry.Pattern,
+		})
+	}
+
+	for _, entry := range raw.DenialShapes {
+		key := entryKey{set: "denial_shape", name: entry.Name}
+		if err := claim(key); err != nil {
+			return err
+		}
+		b.denialShapes.put(key, rawDenialEntry{
+			name:         entry.Name,
+			statusCodes:  entry.StatusCodes,
+			headerNames:  entry.HeaderNames,
+			headerValues: entry.HeaderValues,
+			bodyRegexes:  entry.BodyRegexes,
+			errorRegexes: entry.ErrorRegexes,
+		})
+	}
+
+	for _, entry := range raw.AuthHeaderHints {
+		key := entryKey{set: "auth_header_hint", name: entry.Name}
+		if err := claim(key); err != nil {
+			return err
+		}
+		b.authHeaderHints.put(key, rawPatternEntry{
+			name: entry.Name, gate: entry.Gate, pattern: entry.Pattern,
+		})
+	}
+
+	for _, entry := range raw.RouteParsers {
+		key := entryKey{set: "route_parser", name: entry.Name}
+		if err := claim(key); err != nil {
+			return err
+		}
+		b.routeParsers.put(key, rawRouteParserEntry{
+			name: entry.Name, pattern: entry.Pattern, gate: entry.Gate,
+			paramStyle: entry.ParamStyle, priority: entry.Priority,
+		})
+	}
+
+	for _, entry := range raw.Bundlers {
+		key := entryKey{set: "bundler", name: entry.Name}
+		if err := claim(key); err != nil {
+			return err
+		}
+		b.bundlers.put(key, rawBundlerEntry{name: entry.Name, pattern: entry.Pattern})
+	}
+
+	for _, entry := range raw.DedupParams {
+		key := entryKey{set: "dedup_param", name: entry.Name}
+		if err := claim(key); err != nil {
+			return err
+		}
+		b.dedupParams.put(key, rawDedupParamEntry{name: entry.Name})
+	}
+
+	for _, entry := range raw.CookieFingerprints {
+		key := entryKey{set: "cookie_fingerprint", name: entry.Name}
+		if err := claim(key); err != nil {
+			return err
+		}
+		b.cookieFingerprints.put(key, rawCookieFingerprint{
+			Name: entry.Name, Pattern: entry.Pattern, Product: entry.Product,
+		})
+	}
+
+	for _, entry := range raw.HeaderFingerprints {
+		key := entryKey{set: "header_fingerprint", name: entry.Name}
+		if err := claim(key); err != nil {
+			return err
+		}
+		b.headerFingerprints.put(key, rawHeaderFingerprint{
+			Name: entry.Name, Pattern: entry.Pattern, Product: entry.Product,
+		})
+	}
+
+	for _, entry := range raw.MailFingerprints {
+		key := entryKey{set: "mail_fingerprint", name: entry.Name}
+		if err := claim(key); err != nil {
+			return err
+		}
+		b.mailFingerprints.put(key, rawMailFingerprintEntry{name: entry.Name, pattern: entry.Pattern})
+	}
+
+	for _, entry := range raw.SinkPatterns {
+		key := entryKey{set: "sink_pattern", name: entry.Name}
+		if err := claim(key); err != nil {
+			return err
+		}
+		b.sinkPatterns.put(key, rawSinkPatternEntry{
+			name: entry.Name, kind: entry.Kind, property: entry.Property,
+			global: entry.Global, receiverObject: entry.ReceiverObject,
+		})
+	}
+
+	for _, entry := range raw.Cats {
+		key := entryKey{set: "cat", name: entry.Name}
+		if err := claim(key); err != nil {
+			return err
+		}
+		re, err := regexp.Compile(entry.Pattern)
+		if err != nil {
+			return fmt.Errorf("cat %s: compiling %q: %w", entry.Name, entry.Pattern, err)
+		}
+		b.cats.put(key, rawCatEntry{name: entry.Name, re: re})
 	}
 
 	for _, entry := range raw.CidrSources {

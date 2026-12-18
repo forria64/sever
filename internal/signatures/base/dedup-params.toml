@@ -1,0 +1,21 @@
+schema_version = 1
+
+# Binary-owned base: query parameters the crawl dedup key strips -
+# locale switchers and tracking tags produce real fetches whose content
+# duplicates the canonical page. The utm_ prefix rule is hardcoded law
+# alongside this table. Operator overlays add entries by name.
+
+[[dedup_param]]
+name = "cmplz_region_redirect"
+
+[[dedup_param]]
+name = "fbclid"
+
+[[dedup_param]]
+name = "gclid"
+
+[[dedup_param]]
+name = "lang"
+
+[[dedup_param]]
+name = "locale"

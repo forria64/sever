@@ -1,6 +1,22 @@
 package surface
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/forria/sever/internal/signatures"
+)
+
+// testDedupSets mirrors the shipped base table: the same dedup_param
+// names the loader compiles from internal/signatures/base/dedup-params.toml.
+func testDedupSets() *signatures.Sets {
+	return &signatures.Sets{DedupParams: map[string]bool{
+		"cmplz_region_redirect": true,
+		"fbclid":                true,
+		"gclid":                 true,
+		"lang":                  true,
+		"locale":                true,
+	}}
+}
 
 // TestDedupKeyCollapsesLocaleVariants pins the live-target case: the
 // cPanel login crawled in a dozen locale query variants must collapse
@@ -18,7 +34,7 @@ func TestDedupKeyCollapsesLocaleVariants(t *testing.T) {
 	}
 	keys := map[string]bool{}
 	for _, variant := range variants {
-		keys[dedupKey(variant)] = true
+		keys[dedupKey(variant, testDedupSets())] = true
 	}
 	if len(keys) != 1 {
 		t.Fatalf("variants produced %d dedup keys: %v", len(keys), keys)
@@ -28,8 +44,8 @@ func TestDedupKeyCollapsesLocaleVariants(t *testing.T) {
 // TestDedupKeyKeepsMeaningfulParams pins that non-dedup query
 // parameters survive: paginated or filtered pages stay distinct.
 func TestDedupKeyKeepsMeaningfulParams(t *testing.T) {
-	first := dedupKey("https://shop.example.com/catalog?page=2")
-	second := dedupKey("https://shop.example.com/catalog?page=3")
+	first := dedupKey("https://shop.example.com/catalog?page=2", testDedupSets())
+	second := dedupKey("https://shop.example.com/catalog?page=3", testDedupSets())
 	if first == second {
 		t.Fatalf("meaningful params collapsed: %q == %q", first, second)
 	}

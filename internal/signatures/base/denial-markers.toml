@@ -1,0 +1,81 @@
+schema_version = 1
+
+# Binary-owned base: denial-response shape fingerprints. A shape matches
+# only when every populated signal class matches: status_codes when
+# present, plus at least one of header names/values, body regexes, or
+# error regexes. OR applies within one signal class. Shapes record
+# evidence only and never change stage behavior.
+
+[[denial_shape]]
+name = "transport-tls-reject"
+error_regexes = [
+  "(?i)tls:",
+  "(?i)handshake failure",
+  "(?i)remote error: tls",
+]
+
+[[denial_shape]]
+name = "timeout-shape"
+error_regexes = [
+  "(?i)context deadline exceeded",
+  "(?i)client\\.timeout",
+]
+
+[[denial_shape]]
+name = "edge-403-aws-elb"
+status_codes = [403]
+header_values = ["server: awselb"]
+body_regexes = ["awselb/2\\.0"]
+
+[[denial_shape]]
+name = "envoy-error-envelope"
+status_codes = [502, 503, 504]
+body_regexes = ["(?i)upstream connect error|reset reason"]
+
+[[denial_shape]]
+name = "cloudfront-misconfig-403"
+status_codes = [403]
+header_values = ["x-cache: error from cloudfront"]
+body_regexes = ["Bad request\\. We can't connect to the server"]
+
+# Akamai Bot Manager walls: the x-reference-error header rides the 403
+# (the _abck/bm_sz cookies confirm the layer when the wall sets them).
+# Header presence alone is the fingerprint; the value is per-edge noise.
+[[denial_shape]]
+name = "akamai-bot-manager-403"
+status_codes = [403]
+header_names = ["x-reference-error"]
+
+[[denial_shape]]
+name = "apigw-prerouting-403"
+status_codes = [403]
+header_values = ["x-amzn-errortype: forbiddenexception"]
+body_regexes = ["\"message\"\\s*:\\s*\"Forbidden\""]
+
+[[denial_shape]]
+name = "spring-security-401-gate"
+status_codes = [401]
+body_regexes = ["\"status\"\\s*:\\s*401", "\"message\"\\s*:\\s*\"No message available\""]
+
+[[denial_shape]]
+name = "nginx-200-404"
+status_codes = [200]
+body_regexes = ["<title>404 Not Found</title>"]
+
+# Status-only shapes for empty denials: an empty body (^$) plus the
+# status is the fingerprint. These let triage read the blocking layer
+# on hosts that answer denials with no content at all.
+[[denial_shape]]
+name = "http-401-empty"
+status_codes = [401]
+body_regexes = ["^$"]
+
+[[denial_shape]]
+name = "http-403-empty"
+status_codes = [403]
+body_regexes = ["^$"]
+
+[[denial_shape]]
+name = "http-404-empty"
+status_codes = [404]
+body_regexes = ["^$"]
