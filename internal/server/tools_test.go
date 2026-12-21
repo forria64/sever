@@ -67,9 +67,9 @@ func TestRefusalShapeOnWire(t *testing.T) {
 
 func TestRenderSummaryShape(t *testing.T) {
 	h := newHarness(t)
-	_, _, err := h.server.probe(t.Context(), nil, probeInput{Domain: "example.com"})
+	_, _, err := h.server.scout(t.Context(), nil, scoutInput{Domain: "example.com"})
 	if err != nil {
-		t.Fatalf("probe: %v", err)
+		t.Fatalf("scout: %v", err)
 	}
 	_, out, err := h.server.viewTarget(t.Context(), nil, viewTargetInput{
 		Domain: "example.com", Section: "summary",
@@ -89,9 +89,9 @@ func TestRenderSummaryShape(t *testing.T) {
 
 func TestSectionEnumeration(t *testing.T) {
 	h := newHarness(t)
-	_, _, err := h.server.probe(t.Context(), nil, probeInput{Domain: "example.com"})
+	_, _, err := h.server.scout(t.Context(), nil, scoutInput{Domain: "example.com"})
 	if err != nil {
-		t.Fatalf("probe: %v", err)
+		t.Fatalf("scout: %v", err)
 	}
 	// Every section the handler accepts; the list must track the
 	// viewTarget switch.
@@ -172,10 +172,10 @@ func TestLimitCapEnforced(t *testing.T) {
 
 func TestClearAllSemantics(t *testing.T) {
 	h := newHarness(t)
-	if _, _, err := h.server.probe(t.Context(), nil, probeInput{Domain: "a.example.com"}); err != nil {
+	if _, _, err := h.server.scout(t.Context(), nil, scoutInput{Domain: "a.example.com"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := h.server.probe(t.Context(), nil, probeInput{Domain: "b.example.com"}); err != nil {
+	if _, _, err := h.server.scout(t.Context(), nil, scoutInput{Domain: "b.example.com"}); err != nil {
 		t.Fatal(err)
 	}
 	_, out, err := h.server.clearTargets(t.Context(), nil, clearTargetsInput{

@@ -30,7 +30,7 @@ type harness struct {
 	st          *store.Store
 	cfg         *config.Config
 	server      *Server
-	lastProbe   *probeOutput
+	lastScout   *scoutOutput
 	lastList    []targetRow
 	lastStatus  targetStatusOutput
 	lastView    map[string]any

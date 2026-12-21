@@ -2523,3 +2523,631 @@ name = "graphql-endpoint"
 source = "body"
 mode = "any"
 pattern = [{ regex = '["\x27]/graphql(?:/|["\x27?])', gate = "/graphql" }]
+
+[[tech_regex]]
+name = "stripe-js"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'js\.stripe\.com/v[0-9]+(?:/stripe\.js)?', gate = "js.stripe.com" }]
+
+[[tech_regex]]
+name = "paypal-sdk"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = 'paypal\.com/sdk/js', gate = "paypal.com" },
+  { regex = 'paypalobjects\.com/api/checkout', gate = "paypalobjects.com" },
+]
+
+[[tech_regex]]
+name = "adyen-checkout"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'checkoutshopper[-a-z0-9.]*\.adyen\.com/checkoutshopper/', gate = "adyen.com" }]
+
+[[tech_regex]]
+name = "braintree-web"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'js\.braintreegateway\.com/web/', gate = "braintreegateway.com" }]
+
+[[tech_regex]]
+name = "square-web-sdk"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = 'web\.squarecdn\.com/v[0-9]+/square\.js', gate = "web.squarecdn.com" },
+  { regex = 'js\.squareup\.com/v[0-9]+/paymentform', gate = "js.squareup.com" },
+]
+
+[[tech_regex]]
+name = "checkout-com-web-sdk"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = 'cdn\.checkout\.com/js/frames', gate = "cdn.checkout.com" },
+  { regex = 'js\.checkout\.com/checkout-web-sdk', gate = "js.checkout.com" },
+]
+
+[[tech_regex]]
+name = "klarna-payments"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = 'x\.klarnacdn\.net/kp/lib/', gate = "klarnacdn.net" },
+  { regex = 'js\.klarna\.com/web-sdk/', gate = "js.klarna.com" },
+]
+
+[[tech_regex]]
+name = "razorpay-checkout"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'checkout\.razorpay\.com/v[0-9]+/checkout\.js', gate = "checkout.razorpay.com" }]
+
+[[tech_regex]]
+name = "paddle-js"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'cdn\.paddle\.com/paddle/v[0-9]+/paddle\.js', gate = "cdn.paddle.com" }]
+
+[[tech_regex]]
+name = "mollie-js"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'js\.mollie\.com/v[0-9]+/mollie\.js', gate = "js.mollie.com" }]
+
+[[tech_regex]]
+name = "authorize-net-accept"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'js\.authorize\.net/v[0-9]+/accept\.js', gate = "js.authorize.net" }]
+
+[[tech_regex]]
+name = "flutterwave-checkout"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'checkout\.flutterwave\.com/v[0-9]+(?:\.js|/)', gate = "checkout.flutterwave.com" }]
+
+[[tech_regex]]
+name = "paystack-inline"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'js\.paystack\.co/v[0-9]+/inline\.js', gate = "js.paystack.co" }]
+
+[[tech_regex]]
+name = "mercadopago-sdk"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'sdk\.mercadopago\.com(?:\.br)?/js/v[0-9]+', gate = "mercadopago.com" }]
+
+[[tech_regex]]
+name = "openai-sdk"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = 'api\.openai\.com', gate = "api.openai.com" },
+  { regex = 'cdn\.openai\.com', gate = "cdn.openai.com" },
+  { regex = '@openai/', gate = "@openai" },
+  { regex = 'openai\.js', gate = "openai.js" },
+]
+
+[[tech_regex]]
+name = "anthropic-sdk"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = 'api\.anthropic\.com', gate = "api.anthropic.com" },
+  { regex = '@anthropic-ai/', gate = "@anthropic-ai" },
+  { regex = 'claude-[a-z0-9.-]+', gate = "claude-" },
+]
+
+[[tech_regex]]
+name = "vercel-ai-sdk"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = 'ai/react', gate = "ai/react" },
+  { regex = '@ai-sdk/', gate = "@ai-sdk" },
+  { regex = 'useChat\(', gate = "useChat(" },
+]
+
+[[tech_regex]]
+name = "langchain-sdk"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = '(?i)langchain', gate = "hain" },
+  { regex = '(?i)langserve', gate = "erve" },
+]
+
+[[tech_regex]]
+name = "ollama-api"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = ':11434', gate = "11434" },
+  { regex = '(?i)/api/(?:chat|generate|pull|tags)', gate = "/api/" },
+]
+
+[[tech_regex]]
+name = "mcp-sdk"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = '@modelcontextprotocol/', gate = "modelcontextprotocol" },
+  { regex = 'modelcontextprotocol', gate = "modelcontextprotocol" },
+  { regex = 'jsonrpc.{0,8}2\.0.{0,40}(?:tools/list|resources/list|prompts/list)', gate = "jsonrpc" },
+]
+
+[[tech_regex]]
+name = "mcp-session-header"
+source = "header"
+mode = "any"
+pattern = [
+  { regex = '(?i)mcp-session-id:', gate = "cp-" },
+  { regex = '(?i)mcp-protocol-version:', gate = "cp-" },
+]
+
+[[tech_regex]]
+name = "socketio-client"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = 'socket\.io/socket\.io(?:\.min)?\.js', gate = "socket.io" },
+  { regex = '/socket\.io/\?', gate = "/socket.io/" },
+]
+
+[[tech_regex]]
+name = "ws-stream-runtime"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = 'new EventSource\(', gate = "EventSource(" },
+  { regex = 'new WebSocket\(', gate = "new WebSocket(" },
+]
+
+[[tech_regex]]
+name = "tus-js-client"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = 'tus-js-client', gate = "tus-js-client" },
+  { regex = 'tusd', gate = "tusd" },
+]
+
+[[tech_regex]]
+name = "fine-uploader"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = '(?i)fine-?uploader', gate = "ploader" },
+]
+
+[[tech_regex]]
+name = "werkzeug-debugger"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = '(?i)werkzeug debugger', gate = "erkzeug" },
+]
+
+[[tech_regex]]
+name = "laravel-ignition"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = '(?i)whoops, looks like something went wrong', gate = "hoops" },
+  { regex = '(?i)facade.{0,2}ignition', gate = "gnition" },
+]
+
+[[tech_regex]]
+name = "django-debug-toolbar"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = '(?i)djdt' },
+  { regex = '(?i)debug toolbar', gate = "oolbar" },
+]
+
+[[tech_regex]]
+name = "spring-whitelabel"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = '(?i)whitelabel error page', gate = "hitelabel" },
+]
+
+[[tech_regex]]
+name = "java-serialized-response"
+source = "header"
+mode = "any"
+pattern = [
+  { regex = '(?i)content-type:\s*application/x-java-serialized-object', gate = "application/x-java-serialized-object" },
+]
+
+[[tech_regex]]
+name = "identity-auth0"
+source = "body"
+mode = "any"
+pattern = [{ regex = '(?:[a-z0-9-]+\.)?auth0\.com/(?:oauth|authorize|login|saml|u/login)', gate = "auth0.com" }]
+
+[[tech_regex]]
+name = "identity-okta"
+source = "body"
+mode = "any"
+pattern = [{ regex = '(?:[a-z0-9-]+\.)?okta\.com/(?:oauth2|app|sso|saml)', gate = "okta.com" }]
+
+[[tech_regex]]
+name = "identity-cognito"
+source = "body"
+mode = "any"
+pattern = [{ regex = '(?:cognito-idp\.[a-z0-9-]+\.amazonaws\.com|amazoncognito\.com/(?:oauth2|login))', gate = "cognito" }]
+
+[[tech_regex]]
+name = "identity-msal-js"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'alcdn\.msauth\.net/[a-z0-9.-]+/msal-browser(?:\.min)?\.js', gate = "alcdn.msauth.net" }]
+
+[[tech_regex]]
+name = "identity-entra-oauth"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'login\.microsoftonline\.com/(?:[a-z0-9-]+/)?oauth2/v2\.0/(?:authorize|token|logout)', gate = "login.microsoftonline.com" }]
+
+[[tech_regex]]
+name = "identity-google-gsi"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'accounts\.google\.com/(?:gsi/client|o/oauth2(?:/v2/auth)?)', gate = "accounts.google.com" }]
+
+[[tech_regex]]
+name = "identity-facebook-sdk"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'connect\.facebook\.net/[a-z_]+/sdk\.js', gate = "connect.facebook.net" }]
+
+[[tech_regex]]
+name = "identity-appleid"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'appleid\.apple\.com/(?:auth|js/appleid\.auth\.js)', gate = "appleid.apple.com" }]
+
+[[tech_regex]]
+name = "identity-github-oauth"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'github\.com/login/oauth/(?:authorize|access_token)', gate = "github.com/login/oauth" }]
+
+[[tech_regex]]
+name = "jwk-set"
+source = "body"
+mode = "any"
+pattern = [{ regex = '"kty"\s*:\s*"(?:RSA|EC|oct|OKP)"', gate = '"kty"' }]
+
+[[tech_regex]]
+name = "php-serialized-object"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'O:[0-9]+:"[A-Za-z_][A-Za-z0-9_]*":[0-9]+:\{', gate = "O:" }]
+
+[[tech_regex]]
+name = "java-serialized-base64"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'rO0AB[A-Za-z0-9+/=]{8,}', gate = "rO0AB" }]
+
+[[tech_regex]]
+name = "java-serialized-hex"
+source = "body"
+mode = "any"
+pattern = [{ regex = '(?i)ac[ ]?ed[ ]?00[ ]?05' }]
+
+[[tech_regex]]
+name = "python-pickle-base64"
+source = "body"
+mode = "any"
+pattern = [{ regex = 'gASV[A-Za-z0-9+/=]{8,}', gate = "gASV" }]
+
+[[tech_regex]]
+name = "dotnet-viewstate"
+source = "body"
+mode = "any"
+pattern = [{ regex = '(?:__VIEWSTATE=|name="__VIEWSTATE")', gate = "__VIEWSTATE" }]
+
+[[tech_regex]]
+name = "dotnet-json-types"
+source = "body"
+mode = "any"
+pattern = [{ regex = '"\$type"\s*:\s*"System\.', gate = "$type" }]
+
+[[tech_regex]]
+name = "graphql-client-apollo"
+source = "body"
+mode = "any"
+pattern = [{ regex = '(?:@apollo/client|apollo-client|__APOLLO_STATE__|ApolloClient)', gate = "apollo" }]
+
+[[tech_regex]]
+name = "client-dompurify"
+source = "body"
+mode = "any"
+pattern = [{ regex = '(?i)(?:DOMPurify\.(?:sanitize|setConfig)|dompurify(?:\.min)?\.js)' }]
+
+[[tech_regex]]
+name = "api-inventory-swagger-ui-bundle"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = 'swagger-ui-bundle\.js|swagger-ui\.css', gate = "swagger-ui" },
+  { regex = 'SwaggerUIBundle', gate = "SwaggerUI" },
+]
+
+[[tech_regex]]
+name = "api-inventory-redoc-ui"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = 'redoc\.standalone\.js|Redoc\.init', gate = "edoc" },
+]
+
+[[tech_regex]]
+name = "api-inventory-openapi-spec-marker"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = '"openapi"\s*:\s*"3\.[0-9]', gate = '"openapi"' },
+  { regex = 'openapi:\s*3\.[0-9]', gate = "openapi:" },
+]
+
+[[tech_regex]]
+name = "api-inventory-springdoc-path"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = '/v3/api-docs', gate = "/v3/api-docs" },
+  { regex = 'springdoc\.swagger-ui', gate = "springdoc" },
+]
+
+[[tech_regex]]
+name = "device-attestation-play-integrity-sdk"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = 'com\.google\.android\.play\.core\.integrity|playintegrity\.googleapis\.com|PlayIntegrity|IntegrityTokenRequest|IntegrityService', gate = "ntegrity" },
+]
+
+[[tech_regex]]
+name = "device-attestation-play-integrity-verdict"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = '"(?:appIntegrity|deviceIntegrity|appRecognitionVerdict|deviceRecognitionVerdict)"', gate = "ntegrity" },
+  { regex = '"(?:requestDetails|requestHash|timestampMillis)"', gate = "request" },
+  { regex = '"accountDetails"', gate = "accountDetails" },
+  { regex = '"appLicensingVerdict"', gate = "Licensing" },
+]
+
+[[tech_regex]]
+name = "device-attestation-app-attest-sdk"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = 'DCAppAttestService|attestKey|apple-appattest|appattestdevelop', gate = "ttest" },
+  { regex = 'generateAssertion', gate = "Assertion" },
+  { regex = 'clientDataHash', gate = "clientData" },
+]
+
+[[tech_regex]]
+name = "device-attestation-android-key-attestation"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = '1\.3\.6\.1\.4\.1\.11129\.2\.1\.17', gate = "1.3.6.1.4.1" },
+  { regex = 'attestationSecurityLevel', gate = "SecurityLevel" },
+  { regex = 'TrustedEnvironment', gate = "Trusted" },
+  { regex = 'StrongBox', gate = "StrongBox" },
+  { regex = 'KeyDescription', gate = "Description" },
+]
+
+[[tech_regex]]
+name = "device-attestation-bypass-header"
+source = "header"
+mode = "any"
+pattern = [
+  { regex = '(?i)skip[-_]?(?:attestation|integrity|device[-_]?check|verification)[a-z0-9-]*:', gate = "kip" },
+  { regex = '(?i)bypass[-_]?(?:attestation|integrity|device[-_]?check|verification)[a-z0-9-]*:', gate = "ypass" },
+]
+
+[[tech_regex]]
+name = "device-attestation-token-header"
+source = "header"
+mode = "any"
+pattern = [
+  { regex = '(?i)(?:attestation|key[-_]?attestation|app[-_]?attestation)[a-z0-9-]*:', gate = "ttest" },
+  { regex = '(?i)integrity[-_]?token[a-z0-9-]*:', gate = "ntegrity" },
+  { regex = '(?i)device[-_]?token[a-z0-9-]*:', gate = "device" },
+]
+
+[[tech_regex]]
+name = "signed-request-auth-http-message-signature"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = '@signature-params|signature-input|Signature-Input', gate = "ignature-" },
+  { regex = 'http-message-signatures', gate = "message-signatures" },
+  { regex = '@method', gate = "@method" },
+]
+
+[[tech_regex]]
+name = "signed-request-auth-dpop"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = 'dpop\+jwt|dpop_jkt|dpop-bound|dpop proof', gate = "dpop" },
+  { regex = 'DPoP(?:-Nonce)?|DpopProof', gate = "oP" },
+]
+
+[[tech_regex]]
+name = "signed-request-auth-header"
+source = "header"
+mode = "any"
+pattern = [
+  { regex = '(?i)signature-input:', gate = "ignature-input" },
+  { regex = '(?i)signature:', gate = "ignature:" },
+  { regex = '(?i)x-(?:request|auth)-signature:', gate = "ignature:" },
+  { regex = '(?i)dpop(?:-nonce)?:', gate = "DPoP" },
+  { regex = '(?i)dpop(?:-nonce)?:', gate = "dpop" },
+]
+
+[[tech_regex]]
+name = "telemetry-ingestion-otel-sdk"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = '@opentelemetry/|opentelemetry-sdk', gate = "opentelemetry" },
+  { regex = 'OTLPTraceExporter|OTLPMetricExporter|OTLPLogExporter|WebTracerProvider|BatchSpanProcessor', gate = "OTLP" },
+]
+
+[[tech_regex]]
+name = "telemetry-ingestion-otlp-json-envelope"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = '"(?:resourceSpans|resourceMetrics|resourceLogs)"\s*:', gate = "resource" },
+]
+
+[[tech_regex]]
+name = "telemetry-ingestion-beacon"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = 'navigator\.sendBeacon|sendBeacon\(', gate = "sendBeacon" },
+  { regex = '@sentry/|sentry\.min\.js', gate = "sentry" },
+  { regex = 'datadogRum', gate = "datadog" },
+  { regex = 'newrelic', gate = "newrelic" },
+  { regex = 'bugsnag', gate = "bugsnag" },
+  { regex = 'rollbar', gate = "rollbar" },
+  { regex = 'posthog', gate = "posthog" },
+]
+
+[[tech_regex]]
+name = "telemetry-ingestion-sentry-dsn"
+product = "sentry"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = 'https://[a-f0-9]{32}@[a-z0-9.-]+/[0-9]+', gate = "https://" },
+]
+
+[[tech_regex]]
+name = "agent-browser-control-sdk"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = '(?i)playwright', gate = "playwright" },
+  { regex = '(?i)puppeteer', gate = "puppeteer" },
+  { regex = '(?i)selenium-webdriver|webdriverio', gate = "webdriver" },
+  { regex = '(?i)browser[-_]?use|browseruse', gate = "browser" },
+  { regex = '(?i)computer[-_]?use|computeruse', gate = "computer" },
+  { regex = '(?i)chrome-remote-interface|chrome-devtools-protocol', gate = "chrome" },
+]
+
+[[tech_regex]]
+name = "agent-sandbox-runtime"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = 'gVisor', gate = "gVisor" },
+  { regex = '\brunsc\b', gate = "runsc" },
+  { regex = '(?i)firecracker', gate = "firecracker" },
+  { regex = '(?i)kata-runtime|kata-containers', gate = "kata" },
+  { regex = '(?i)cloud-hypervisor', gate = "hypervisor" },
+]
+
+[[tech_regex]]
+name = "agent-sandbox-sdk"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = '(?i)@e2b/|e2b-code-interpreter|e2b\.dev', gate = "e2b" },
+  { regex = '(?i)daytona', gate = "daytona" },
+  { regex = '(?i)modal[-_]?sandbox|modal\.com', gate = "modal" },
+  { regex = '(?i)runpod', gate = "runpod" },
+]
+
+[[tech_regex]]
+name = "agent-sandbox-api-shapes"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = '(?i)sandbox[_-]?id|sandboxId', gate = "andbox" },
+  { regex = '(?i)runner[_-]?id', gate = "runner" },
+  { regex = '(?i)worker[_-]?id', gate = "worker" },
+  { regex = '(?i)(?:memory|secret)[-_]?store', gate = "store" },
+]
+
+[[tech_regex]]
+name = "archive-extraction-zip-libs"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = 'jszip|adm-zip|yauzl|yazl|unzipper', gate = "zip" },
+  { regex = '(?i)\bunzip\w*\b', gate = "unzip" },
+  { regex = '(?i)unarchive', gate = "archive" },
+  { regex = '(?i)extractall|extract_all', gate = "extract" },
+  { regex = '(?i)unpack_archive', gate = "archive" },
+]
+
+[[tech_regex]]
+name = "archive-extraction-tar-libs"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = 'tar-stream|node-tar', gate = "tar" },
+  { regex = '(?i)\btarfile\b|\buntar\b', gate = "tar" },
+]
+
+[[tech_regex]]
+name = "archive-extraction-api-shapes"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = 'ZipInputStream|TarArchiveInputStream|ZipFile', gate = "Zip" },
+  { regex = '(?i)shutil\.unpack_archive|unpack_archive', gate = "archive" },
+]
+
+[[tech_regex]]
+name = "mcp-tunnels-components"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = '\btunnel-client\b|\btunnel_client\b', gate = "tunnel" },
+  { regex = '\bmcp-proxy\b|\bmcp_proxy\b', gate = "proxy" },
+  { regex = '\btunnel-gateway\b|\btunnel_gateway\b', gate = "gateway" },
+]
+
+[[tech_regex]]
+name = "mcp-tunnels-relay"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = 'elm\.relay\.|maple\.relay\.|\.relay\.[a-z0-9.-]+', gate = ".relay." },
+]
+
+[[tech_regex]]
+name = "mcp-tunnels-terms"
+source = "body"
+mode = "any"
+pattern = [
+  { regex = '(?i)mcp[-_ ]?tunnels?', gate = "tunnel" },
+  { regex = '(?i)\b(?:connect|setup)[-_ ]?token\b', gate = "token" },
+  { regex = '(?i)\btunnel[_ ]?id\b', gate = "tunnel" },
+]
+
+[[tech_regex]]
+name = "mcp-tunnels-relay-headers"
+source = "header"
+mode = "any"
+pattern = [
+  { regex = '(?i)x-relay-[a-z0-9-]+:', gate = "x-relay-" },
+]

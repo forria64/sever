@@ -71,3 +71,8 @@ name = "script-src-assignment"
 kind = "property-assignment"
 property = "src"
 receiver_object = "script"
+
+[[sink_pattern]]
+name = "dom-srcdoc-assignment"
+kind = "property-assignment"
+property = "srcdoc"

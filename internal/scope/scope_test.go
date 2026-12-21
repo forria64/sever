@@ -39,9 +39,10 @@ func TestParseExactEntries(t *testing.T) {
 	if !matcher.MatchesHost("merchant.example.com") || !matcher.MatchesHost("OPS.example.com") {
 		t.Fatal("exact entries must match case-insensitively")
 	}
-	// The apex itself is always in scope, even without an entry.
-	if !matcher.MatchesHost("example.com") {
-		t.Fatal("apex must always match")
+	// An explicit include list must name the apex as an exact entry to
+	// touch it.
+	if matcher.MatchesHost("example.com") {
+		t.Fatal("explicit include omitting the apex must reject the apex")
 	}
 	// An unlisted sibling stays out of scope even though it shares the apex.
 	if matcher.MatchesHost("blog.example.com") {
@@ -49,6 +50,14 @@ func TestParseExactEntries(t *testing.T) {
 	}
 	if matcher.MatchesHost("merchant.example.org") {
 		t.Fatal("same-looking name under another TLD must not match")
+	}
+	withApex, err := Parse(
+		[]string{"example.com", "merchant.example.com"}, nil, "example.com")
+	if err != nil {
+		t.Fatalf("Parse with explicit apex: %v", err)
+	}
+	if !withApex.MatchesHost("example.com") {
+		t.Fatal("explicit apex include must match the apex")
 	}
 }
 
@@ -62,8 +71,10 @@ func TestParseWildcardEntries(t *testing.T) {
 			t.Fatalf("wildcard must match %q", host)
 		}
 	}
-	// A wildcard pattern covers subdomains only; the apex rides the
-	// always-in-scope rule instead.
+	// A wildcard pattern covers subdomains only, never the apex.
+	if matcher.MatchesHost("example.com") {
+		t.Fatal("wildcard include must not match the apex")
+	}
 	if matcher.MatchesHost("notexample.com") {
 		t.Fatal("wildcard must not cross apex boundary")
 	}
@@ -101,9 +112,12 @@ func TestParseCIDREntries(t *testing.T) {
 		t.Fatal("4-in-6 encoding must match the CIDR")
 	}
 	// Hostname scope stays CIDR-blind: a CIDR-only allowlist rejects
-	// every hostname except the apex.
+	// every hostname, apex included.
 	if matcher.MatchesHost("anything.example.com") {
 		t.Fatal("CIDR entry must not widen hostname scope")
+	}
+	if matcher.MatchesHost("example.com") {
+		t.Fatal("CIDR-only allowlist must not match the apex")
 	}
 }
 

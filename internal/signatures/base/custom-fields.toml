@@ -602,3 +602,11 @@ pattern = '"openapi"\s*:\s*"([0-9]\.[0-9]+\.[0-9]+)"'
 [[custom_field]]
 name = "atlassian_version"
 pattern = 'ajs-version-number[^>]*content="([0-9][0-9.]{0,19})"'
+
+[[custom_field]]
+name = "stripe_public_key"
+pattern = '(pk_(?:live|test)_[A-Za-z0-9]{20,})'
+
+[[custom_field]]
+name = "telemetry_sentry_dsn"
+pattern = '(https://[a-f0-9]{32}@[a-z0-9.-]+/[0-9]+)'

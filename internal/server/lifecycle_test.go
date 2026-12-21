@@ -74,16 +74,16 @@ func decodeOutcome(t *testing.T, res *mcp.CallToolResult) *ToolOutcome {
 func (h *harness) runOp(test op) error {
 	h.lastOutcome = nil
 	switch test.Tool {
-	case "probe":
-		res, out, err := h.server.probe(context.Background(), nil, probeInput{
+	case "scout":
+		res, out, err := h.server.scout(context.Background(), nil, scoutInput{
 			Domain: test.Domain, InScope: test.InScope, OutOfScope: test.OutScope,
 		})
 		if err != nil {
 			return err
 		}
 		h.lastOutcome = decodeOutcome(h.t, res)
-		h.t.Logf("probe: domain=%s run_id=%d", out.Domain, out.RunID)
-		h.lastProbe = &out
+		h.t.Logf("scout: domain=%s run_id=%d", out.Domain, out.RunID)
+		h.lastScout = &out
 		return nil
 	case "list_targets":
 		res, rows, err := h.server.listTargets(context.Background(), nil, listTargetsInput{})
@@ -178,10 +178,10 @@ func (h *harness) lookup(key string) (any, bool) {
 		}
 		return h.lastOutcome.Reason, true
 	case "status":
-		if h.lastProbe == nil {
+		if h.lastScout == nil {
 			return nil, false
 		}
-		return h.lastProbe.Status, true
+		return h.lastScout.Status, true
 	case "count":
 		return len(h.lastList), true
 	case "state":

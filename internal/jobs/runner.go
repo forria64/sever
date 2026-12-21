@@ -188,7 +188,7 @@ func (r *StageRunner) resolveScope(
 	ctx context.Context, db *store.DB, target string, runID int64,
 	scopeEntries, scopeExclude []string, progress Progress,
 ) (scope.Matcher, error) {
-	apex, apexErr := surface.ApexDomain(target)
+	apex, apexErr := scope.ApexDomain(target)
 	if apexErr != nil {
 		return scope.Matcher{}, fmt.Errorf("apex for %s: %w", target, apexErr)
 	}
@@ -893,7 +893,7 @@ func (r *StageRunner) stageCatchall(
 	cfg := deps.Config.Catchall
 	target := string(domain)
 
-	apex, err := surface.ApexDomain(target)
+	apex, err := scope.ApexDomain(target)
 	if err != nil {
 		return decisions, fmt.Errorf("catchall apex: %w", err)
 	}
@@ -1116,7 +1116,7 @@ func (r *StageRunner) stageSurface(
 ) (crawlFailed map[string]bool, err error) {
 	deps := r.Deps
 	target := string(domain)
-	apex, err := surface.ApexDomain(target)
+	apex, err := scope.ApexDomain(target)
 	if err != nil {
 		return nil, err
 	}
@@ -2339,7 +2339,7 @@ func isPrivateString(ipString string) bool {
 // string because a caller that cannot resolve an apex has no scope
 // check to run, and every call site treats empty as "out of scope".
 func apexFor(target string) string {
-	apex, err := surface.ApexDomain(target)
+	apex, err := scope.ApexDomain(target)
 	if err != nil {
 		return ""
 	}

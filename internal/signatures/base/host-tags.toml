@@ -50,3 +50,112 @@ cname_suffixes = ["cloudfront.net", "amazonaws.com", "elb.amazonaws.com"]
 [[host_tag]]
 name = "k8s"
 ports = [6443, 10250, 10255, 2379]
+
+[[host_tag]]
+name = "payments"
+host_tokens = ["pay", "payment", "payments", "checkout", "billing", "wallet", "payout", "payouts"]
+path_tokens = ["pay", "payment", "payments", "checkout", "billing", "wallet", "payout", "payouts"]
+
+[[host_tag]]
+name = "marketplace"
+host_tokens = ["marketplace", "auction", "auctions", "bid", "bids", "bidding"]
+path_tokens = ["marketplace", "auction", "auctions", "bid", "bids", "bidding"]
+
+[[host_tag]]
+name = "ai"
+host_tokens = ["ai", "llm", "ml", "inference", "copilot", "assistant"]
+path_tokens = ["ai", "llm", "chat", "assistant", "agent", "agents", "completions", "embeddings", "rag"]
+
+[[host_tag]]
+name = "mcp"
+host_tokens = ["mcp"]
+path_tokens = ["mcp", "sse"]
+
+[[host_tag]]
+name = "websocket"
+host_tokens = ["ws", "websocket", "socket", "realtime", "stream"]
+path_tokens = ["ws", "websocket", "socket", "socket.io", "sockjs", "realtime", "stream", "sse"]
+
+[[host_tag]]
+name = "upload"
+host_tokens = ["upload", "uploads", "media", "files", "attachments"]
+path_tokens = ["upload", "uploads", "media", "files", "attachments", "avatar", "avatars"]
+
+[[host_tag]]
+name = "fetch-proxy"
+host_tokens = ["proxy", "preview", "render", "fetch", "webhook"]
+path_tokens = ["proxy", "preview", "render", "fetch", "webhook", "redirect"]
+
+[[host_tag]]
+name = "debug"
+host_tokens = ["debug", "actuator"]
+path_tokens = ["debug", "actuator", "metrics", "health", "status", "server-status"]
+
+[[host_tag]]
+name = "account-auth"
+host_tokens = ["auth", "login", "signin", "accounts"]
+path_tokens = ["forgot-password", "forgot_password", "reset-password", "password-reset", "password-recovery", "recover-password", "change-password", "verify-email", "email-verify", "confirm-email", "mfa", "2fa", "totp", "otp", "authenticator", "magic-link", "passwordless", "sessions", "logout"]
+
+[[host_tag]]
+name = "identity-federation"
+host_tokens = ["sso", "idp", "oauth", "oidc", "saml", "auth0", "okta"]
+path_tokens = ["oauth", "oauth2", "oidc", "saml", "saml2", "sso", "acs", "openid-connect", "userinfo", "jwks.json"]
+
+[[host_tag]]
+name = "race-condition"
+host_tokens = ["redeem", "coupon", "coupons", "promo", "referral", "referrals", "wallet", "voucher"]
+path_tokens = ["redeem", "redemption", "redemptions", "coupon", "coupons", "promo", "promos", "promo-code", "promo-codes", "promocode", "promocodes", "voucher", "vouchers", "gift-card", "gift-cards", "giftcard", "giftcards", "claim", "claims", "withdraw", "withdrawal", "withdrawals", "transfer", "transfers", "referral", "referrals", "invite", "invites", "invitation", "invitations", "vote", "votes", "reserve", "reservation", "reservations", "refund", "refunds", "raffle", "giveaway"]
+
+[[host_tag]]
+name = "path-traversal"
+path_tokens = ["download", "downloads", "downloadfile", "download-file", "getfile", "get-file", "attachment", "attachments", "export", "exports", "template", "templates", "preview", "render", "file-view", "fileview", "readfile", "read-file"]
+
+[[host_tag]]
+name = "jwt-surface"
+host_tokens = ["jwks"]
+path_tokens = ["jwks", "jwks.json", "keys.json", "openid-connect"]
+
+[[host_tag]]
+name = "keycloak"
+host_tokens = ["keycloak"]
+path_tokens = ["realms", "openid-connect", "login-actions"]
+
+[[host_tag]]
+name = "api-inventory"
+host_tokens = ["api", "apis", "openapi", "swagger", "gateway", "gw"]
+path_tokens = ["openapi", "openapi.json", "openapi.yaml", "swagger", "swagger.json", "swagger.yaml", "swagger-ui", "api-docs", "redoc"]
+
+[[host_tag]]
+name = "device-attestation"
+host_tokens = ["attest", "attestation", "integrity", "devicecheck", "device-verification"]
+path_tokens = ["attest", "attestation", "attestation-challenge", "integrity", "integrity-token", "key-attestation", "devicecheck", "device-check", "device-verification"]
+
+[[host_tag]]
+name = "signed-request"
+host_tokens = ["dpop", "signed", "signing"]
+path_tokens = ["dpop", "dpop-nonce", "signature", "signature-input", "signed-request", "request-signature", "auth-challenge", "signature-challenge"]
+
+[[host_tag]]
+name = "telemetry-ingestion"
+host_tokens = ["telemetry", "otel", "otlp", "ingest", "ingestion", "collector", "sentry", "observability"]
+path_tokens = ["telemetry", "otel", "otlp", "beacon", "beacons", "ingest", "ingestion", "collector", "monitoring", "traces", "metrics", "logs", "error-boundary-report", "error-report", "error-reporter"]
+
+[[host_tag]]
+name = "agent-browser-control"
+host_tokens = ["browser", "browsers", "browser-use", "computer-use", "browserbase", "browserless"]
+path_tokens = ["browser", "browsers", "browser-use", "computer-use", "screenshot", "screenshots", "browser-session", "browser-sessions", "webdriver", "cdp"]
+
+[[host_tag]]
+name = "agent-sandbox"
+host_tokens = ["agent-sandbox", "code-sandbox", "sandboxes", "runner", "runners", "worker", "workers"]
+path_tokens = ["sandbox", "sandboxes", "sandbox-id", "sandbox-template", "sandbox-session", "runner", "runners", "worker", "workers", "memory-store", "memory-stores", "secret-store", "secret-stores"]
+
+[[host_tag]]
+name = "archive-extraction"
+host_tokens = ["archive", "archives", "extract", "extraction", "unzip", "bundle", "bundles", "restore"]
+path_tokens = ["extract", "extraction", "extractions", "unzip", "untar", "unarchive", "decompress", "unpack", "restore", "restores", "bundle", "bundles", "plugin-install", "skill-install", "theme-install", "model-install"]
+
+[[host_tag]]
+name = "mcp-tunnels"
+host_tokens = ["mcp-tunnel", "mcp-tunnels", "mcp_tunnel", "tunnel", "tunnels", "relay", "connector", "connectors"]
+path_tokens = ["mcp-tunnel", "mcp-tunnels", "tunnel", "tunnels", "setup-token", "setup-tokens", "connect-token", "connect-tokens", "mcp-proxy", "tunnel-client", "relay", "certificates"]

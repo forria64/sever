@@ -61,8 +61,8 @@ func TestSeedScopeHosts(t *testing.T) {
 	for _, row := range rows {
 		found[row.Hostname] = true
 	}
-	if !found["api.example.com"] || !found["example.com"] {
-		t.Fatalf("seed rows missing: %+v", rows)
+	if !found["api.example.com"] || found["example.com"] {
+		t.Fatalf("seed rows = %+v; want api.example.com without apex", rows)
 	}
 }
 

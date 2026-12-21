@@ -168,7 +168,7 @@ func run() error {
 }
 
 // version is the reported server version.
-const version = "4.0.0"
+const version = "5.0.0"
 
 // userAgent composes the version constant so a bump cannot drift.
 const userAgent = "github.com/forria/sever/" + version + " (recon-target-only)"

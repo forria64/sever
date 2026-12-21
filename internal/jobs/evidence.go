@@ -24,7 +24,7 @@ func (r *StageRunner) seedScopeHosts(
 	if !r.Deps.Config.Scout.ScopeSeedResolution {
 		return nil
 	}
-	apex, err := surface.ApexDomain(string(domain))
+	apex, err := scope.ApexDomain(string(domain))
 	if err != nil {
 		return err
 	}

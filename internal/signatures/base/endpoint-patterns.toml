@@ -15,3 +15,179 @@ pattern = "[\"'](https?://[a-zA-Z0-9_.\\-]+(?:\\.[a-z]{2,})(?:/[a-zA-Z0-9_\\-./]
 name = "query-bearing-path"
 gate = "?"
 pattern = "[\"'](/[a-zA-Z0-9_\\-./]{2,120}\\?[a-zA-Z0-9_\\-]+=[^\"'\\s]{0,200})[\"']"
+
+[[endpoint_pattern]]
+name = "payment-capability-path"
+pattern = "(?i)[\"'](/[a-zA-Z0-9_\\-./]*(?:payment[_-]?intent|paymentintent|checkout[_-]?session|checkoutsession|setup[_-]?intent|setupintent|payment[_-]?method|paymentmethod)[a-zA-Z0-9_\\-./]*)[\"']"
+
+[[endpoint_pattern]]
+name = "ai-chat-endpoint"
+pattern = "(?i)[\"'](/(?:api/)?(?:v[0-9]+/)?(?:chat(?:/completions)?|completions|responses|embeddings|messages|generate(?:Content)?|ai(?:/chat)?|assistant(?:/chat)?|agent(?:/run)?)(?:/[a-zA-Z0-9_\\-.]{1,60})*)[\"']"
+
+[[endpoint_pattern]]
+name = "mcp-endpoint-path"
+pattern = "(?i)[\"'](/(?:[a-zA-Z0-9_\\-]+/){0,2}(?:mcp|sse)(?:/[a-zA-Z0-9_\\-.]{1,60})*)[\"']"
+
+[[endpoint_pattern]]
+name = "websocket-endpoint-path"
+pattern = "(?i)[\"'](/(?:socket\\.io|sockjs|signalr|ws|wss|websocket)(?:/[a-zA-Z0-9_\\-./?=&]{0,120})?)[\"']"
+
+[[endpoint_pattern]]
+name = "stream-endpoint-path"
+pattern = "(?i)[\"'](/(?:realtime|stream|streaming|events|subscribe|sse)(?:/[a-zA-Z0-9_\\-./?=&]{0,120})?)[\"']"
+
+[[endpoint_pattern]]
+name = "upload-path"
+pattern = "(?i)[\"'](/(?:[a-zA-Z0-9_\\-]+/){0,3}(?:upload|uploads|uploader|attachment|attachments|files|media|avatar|avatars|import)(?:/[a-zA-Z0-9_\\-./]{0,120})?)[\"']"
+
+[[endpoint_pattern]]
+name = "url-fetch-path"
+pattern = "(?i)[\"'](/(?:[a-zA-Z0-9_\\-]+/){0,3}(?:fetch|proxy|preview|render|screenshot|webhook|redirect|url|import|feed)(?:/[a-zA-Z0-9_\\-./]{0,120})?)[\"']"
+
+[[endpoint_pattern]]
+name = "debug-surface-path"
+pattern = "(?i)[\"'](/(?:actuator|__debug__|_debug|server-status|phpinfo\\.php|debug/(?:vars|pprof|requests|config)|rails/info/routes)(?:/[a-zA-Z0-9_\\-./]{0,100})?)[\"']"
+
+[[endpoint_pattern]]
+name = "xml-service-path"
+pattern = "(?i)[\"'](/(?:soap|wsdl|xmlrpc|xml-rpc|rpc)(?:/[a-zA-Z0-9_\\-./?=&]{0,120})?)[\"']"
+
+[[endpoint_pattern]]
+name = "auth-recovery-password-path"
+pattern = '''(?i)["'](/(?:[a-zA-Z0-9_-]+/){0,4}(?:forgot|reset|recover|change|update)[-_]?password(?:[-_/][a-zA-Z0-9_.-]+){0,3})["']'''
+
+[[endpoint_pattern]]
+name = "auth-recovery-email-path"
+pattern = '''(?i)["'](/(?:[a-zA-Z0-9_-]+/){0,4}(?:verify|confirm|activate|validate)[-_]?(?:email|mail|account|phone|identity)(?:[-_/][a-zA-Z0-9_.-]+){0,3})["']'''
+
+[[endpoint_pattern]]
+name = "auth-mfa-path"
+pattern = '''(?i)["'](/(?:[a-zA-Z0-9_-]+/){0,4}(?:mfa|2fa|totp|otp|authenticator|two-factor|recovery-codes|backup-codes)(?:[-_/][a-zA-Z0-9_.-]+){0,3})["']'''
+
+[[endpoint_pattern]]
+name = "auth-passwordless-path"
+pattern = '''(?i)["'](/(?:[a-zA-Z0-9_-]+/){0,4}(?:magic[-_]?link|passwordless)(?:[-_/][a-zA-Z0-9_.-]+){0,3})["']'''
+
+[[endpoint_pattern]]
+name = "auth-session-path"
+pattern = '''(?i)["'](/(?:[a-zA-Z0-9_-]+/){0,4}(?:sessions?|logout|signout|end[-_]?session)(?:[-_/][a-zA-Z0-9_.-]+){0,2})["']'''
+
+[[endpoint_pattern]]
+name = "auth-recovery-options-path"
+pattern = '''(?i)["'](/(?:[a-zA-Z0-9_-]+/){0,4}(?:account[-_]?recovery|recovery[-_]?options|security[-_]?questions|recovery[-_]?(?:email|phone))(?:[-_/][a-zA-Z0-9_.-]+){0,3})["']'''
+
+[[endpoint_pattern]]
+name = "identity-oauth-path"
+pattern = '''(?i)["'](/(?:[a-zA-Z0-9_.-]+/){0,4}(?:oauth2?|oidc|v2\.0)/(?:authorize|token|userinfo|revoke|introspect|logout)(?:/[a-zA-Z0-9_.-]+){0,2})["']'''
+
+[[endpoint_pattern]]
+name = "identity-saml-path"
+pattern = '''(?i)["'](/(?:saml2?|FederationMetadata)(?:/[A-Za-z0-9_.-]+){0,5})["']'''
+
+[[endpoint_pattern]]
+name = "identity-callback-path"
+pattern = '''(?i)["'](/(?:signin-oidc|(?:[a-zA-Z0-9_.-]+/){0,4}(?:auth|oauth2?|oidc|sso|login)[-_/]?(?:callback|redirect))(?:/[a-zA-Z0-9_.-]+){0,2})["']'''
+
+[[endpoint_pattern]]
+name = "race-redemption-path"
+pattern = '''(?i)["'](/(?:[a-zA-Z0-9_-]+/){0,4}(?:redeem|redemption|redemptions|claim|claims|coupon|coupons|promo|promos|promo-?code|promo-?codes|promocode|promocodes|voucher|vouchers|gift-?cards?|giftcards?)(?:/[a-zA-Z0-9_-]+){0,3})["']'''
+
+[[endpoint_pattern]]
+name = "race-value-path"
+pattern = '''(?i)["'](/(?:[a-zA-Z0-9_-]+/){0,4}(?:withdraw|withdrawal|withdrawals|transfer|transfers|debit|refund|refunds)(?:/[a-zA-Z0-9_-]+){0,3})["']'''
+
+[[endpoint_pattern]]
+name = "race-claim-action-path"
+pattern = '''(?i)["'](/(?:[a-zA-Z0-9_-]+/){0,4}(?:vote|votes|like|likes|reserve|reservation|purchase|checkout|place|finalize|settle)(?:/[a-zA-Z0-9_-]+){0,3})["']'''
+
+[[endpoint_pattern]]
+name = "race-referral-path"
+pattern = '''(?i)["'](/(?:[a-zA-Z0-9_-]+/){0,4}(?:invite|invites|invitation|invitations|referral|referrals|referral-bonus|referral_bonus)(?:/[a-zA-Z0-9_-]+){0,3})["']'''
+
+[[endpoint_pattern]]
+name = "path-download-path"
+pattern = '''(?i)["'](/(?:api/)?(?:v[0-9]+/)?(?:[a-zA-Z0-9_-]+/){0,3}(?:download|downloads|downloadfile|download-file|getfile|get-file|attachment|attachments|export|exports)(?:/[a-zA-Z0-9_.-]+){0,3})["']'''
+
+[[endpoint_pattern]]
+name = "path-render-path"
+pattern = '''(?i)["'](/(?:api/)?(?:v[0-9]+/)?(?:[a-zA-Z0-9_-]+/){0,3}(?:preview|render|template|templates|document|documents|viewer|file-view|fileview|readfile|read-file)(?:/[a-zA-Z0-9_.-]+){0,3})["']'''
+
+[[endpoint_pattern]]
+name = "jwt-jwks-path"
+pattern = '''(?i)["'](/(?:\.well-known/)?(?:[a-zA-Z0-9_.-]+/){0,4}(?:jwks(?:\.json)?|keys\.json|oauth2/[a-zA-Z0-9_.-]+/v1/keys|discovery/v2\.0/keys|oauth2/v[0-9]+/certs))["']'''
+
+[[endpoint_pattern]]
+name = "keycloak-realm-path"
+pattern = '''(?i)["'](/(?:auth/|admin/)?realms/[a-zA-Z0-9_.-]+(?:/[a-zA-Z0-9_.-]+){0,6})["']'''
+
+[[endpoint_pattern]]
+name = "keycloak-login-action-path"
+pattern = '''(?i)["'](/(?:auth/)?realms/[a-zA-Z0-9_.-]+/(?:login-actions/[a-zA-Z0-9_.-]+|protocol/(?:openid-connect|saml)/[a-zA-Z0-9_.-]+(?:/[a-zA-Z0-9_.-]+)?))["']'''
+
+[[endpoint_pattern]]
+name = "graphql-endpoint-path"
+pattern = '''(?i)["'](/(?:api/)?(?:v[0-9]+/)?(?:graphql|graphiql|api/graphql|graphql/graphql|_service/sdl)(?:/[a-zA-Z0-9_.-]+)?)["']'''
+
+[[endpoint_pattern]]
+name = "api-version-prefix-path"
+pattern = '''(?i)["'](/(?:api/)?v[0-9]+(?:\.(?:alpha|beta|preview))?(?:/[a-zA-Z0-9_.\-/]{0,120})?)["']'''
+
+[[endpoint_pattern]]
+name = "api-deprecated-shadow-path"
+pattern = '''(?i)["'](/(?:api/)?(?:v[0-9]+/)?(?:legacy|deprecated|old|internal|admin|debug|test|staging|export|backup)(?:/[a-zA-Z0-9_.\-/]{0,120})?)["']'''
+
+[[endpoint_pattern]]
+name = "device-attestation-path"
+pattern = '''(?i)["'](/(?:[a-zA-Z0-9_.-]+/){0,4}(?:attest(?:ation)?|integrity(?:[-_]?token)?|device[-_]?attest(?:ation)?|device[-_]?check|key[-_]?attest(?:ation)?|register[-_]?device|device[-_]?register)(?:/[a-zA-Z0-9_.-]{0,80})?)["']'''
+
+[[endpoint_pattern]]
+name = "device-attestation-challenge-path"
+pattern = '''(?i)["'](/(?:[a-zA-Z0-9_.-]+/){0,4}(?:attest(?:ation)?|integrity|device)[-_/]?(?:challenge|nonce)(?:/[a-zA-Z0-9_.-]{0,80})?)["']'''
+
+[[endpoint_pattern]]
+name = "signed-request-auth-challenge-path"
+pattern = '''(?i)["'](/(?:[a-zA-Z0-9_.-]+/){0,4}(?:challenge|nonce|auth[-_]?challenge|signature[-_]?challenge|dpop[-_]?nonce)(?:/[a-zA-Z0-9_.-]{0,80})?)["']'''
+
+[[endpoint_pattern]]
+name = "signed-request-auth-verify-path"
+pattern = '''(?i)["'](/(?:[a-zA-Z0-9_.-]+/){0,4}(?:signature|verify[-_]?signature|verify[-_]?request|signed[-_]?request|request[-_]?signature|dpop[-_]?proof)(?:/[a-zA-Z0-9_.-]{0,80})?)["']'''
+
+[[endpoint_pattern]]
+name = "telemetry-ingestion-otlp-path"
+pattern = '''(?i)["'](/v1/(?:traces|metrics|logs)(?:/[a-zA-Z0-9_.-]{0,60})?)["']'''
+
+[[endpoint_pattern]]
+name = "telemetry-ingestion-path"
+pattern = '''(?i)["'](/(?:[a-zA-Z0-9_.-]+/){0,4}(?:telemetry|otel|otlp|beacon|beacons|error[-_]?boundary[-_]?report|error[-_]?report|error[-_]?reporter|ingest|ingestion|collect|collector|monitoring|metrics|traces|logs)(?:/[a-zA-Z0-9_.-]{0,100})?)["']'''
+
+[[endpoint_pattern]]
+name = "agent-browser-control-path"
+pattern = '''(?i)["'](/(?:api/)?(?:v[0-9]+/)?(?:[a-zA-Z0-9_.-]+/){0,4}(?:browsers?|browser-use|computer-use|computer|webdriver|cdp|screenshots?)(?:/[a-zA-Z0-9_.-]{0,80})?)["']'''
+
+[[endpoint_pattern]]
+name = "agent-browser-control-action-path"
+pattern = '''(?i)["'](/(?:api/)?(?:v[0-9]+/)?(?:[a-zA-Z0-9_.-]+/){0,4}(?:agents?|browsers?|computer-use)/(?:navigate|navigate[-_]?to|click|type|screenshot|act|actions?|tabs?|goto|open|close)(?:/[a-zA-Z0-9_.-]{0,80})?)["']'''
+
+[[endpoint_pattern]]
+name = "agent-sandbox-control-path"
+pattern = '''(?i)["'](/(?:api/)?(?:v[0-9]+/)?(?:[a-zA-Z0-9_.-]+/){0,4}(?:sandboxes?|runners?|workers?|sandbox[-_]?templates?|sandbox[-_]?sessions?|memory[-_]?stores?|secret[-_]?stores?|work[-_]?items?)(?:/[a-zA-Z0-9_.-]{0,80})?)["']'''
+
+[[endpoint_pattern]]
+name = "agent-sandbox-api-root"
+pattern = '''(?i)["'](/(?:api/)?(?:v[0-9]+/)?(?:agents?|sandbox|sandboxes|runners?|workers?|environments?)(?:/[a-zA-Z0-9_.-]{0,60}){1,4})["']'''
+
+[[endpoint_pattern]]
+name = "archive-extraction-path"
+pattern = '''(?i)["'](/(?:api/)?(?:v[0-9]+/)?(?:[a-zA-Z0-9_.-]+/){0,4}(?:extract|extraction|extractions|unzip|untar|unarchive|decompress|unpack|restore|restores|bundles?|artifacts?|packages?)(?:/[a-zA-Z0-9_.-]{0,80})?)["']'''
+
+[[endpoint_pattern]]
+name = "archive-extraction-install-path"
+pattern = '''(?i)["'](/(?:api/)?(?:v[0-9]+/)?(?:[a-zA-Z0-9_.-]+/){0,4}(?:plugins?|skills?|themes?|models?|extensions?|marketplaces?)(?:/[a-zA-Z0-9_.-]{0,50}){0,2}/(?:install|upload|import|deploy|extract|unpack)(?:/[a-zA-Z0-9_.-]{0,80})?)["']'''
+
+[[endpoint_pattern]]
+name = "mcp-tunnels-control-path"
+pattern = '''(?i)["'](/(?:api/)?(?:v[0-9]+/)?(?:[a-zA-Z0-9_.-]+/){0,4}(?:mcp[-_]?tunnels?|tunnels?|relay|setup[-_]?tokens?|connect[-_]?tokens?)(?:/[a-zA-Z0-9_.-]{0,80})?)["']'''
+
+[[endpoint_pattern]]
+name = "mcp-tunnels-certificate-path"
+pattern = '''(?i)["'](/(?:api/)?(?:v[0-9]+/)?(?:[a-zA-Z0-9_.-]+/){0,4}(?:tunnel[-_]?certificates?|tunnel[-_]?cas?|mcp[-_]?tunnel[-_]?certificates?|certificates?|cas?)(?:/[a-zA-Z0-9_.-]{0,80})?)["']'''

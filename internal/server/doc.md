@@ -9,7 +9,7 @@ config.
 
 ## The six tools
 
-- `probe` - start a background recon run for one target domain.
+- `scout` - start a background recon run for one target domain.
   Returns the run id immediately; results accumulate in the target
   database. A duplicate call on an active run returns the existing
   run id and ignores new scope arguments. An optional `in_scope`
@@ -18,6 +18,7 @@ config.
   apex; CIDR ranges may name any range), and an optional
   `out_of_scope` array carves out-of-scope holes out of the allowlist
   or the apex default: exclusion always wins over inclusion.
+  A non-empty `in_scope` list replaces the apex default; the apex is touched only when an exact entry names it.
   Out-of-scope hosts are recorded but never touched: no crawl, pulse,
   takeover, scan, and no synthesized catch-all probes under an
   excluded wildcard branch; a force list cannot override scope. Both
@@ -39,7 +40,7 @@ config.
 
 ## The reading loop
 
-1. `probe` once for the domain, then move on to other work.
+1. `scout` once for the domain, then move on to other work.
 2. `list_targets` to see which targets exist and which are running;
    `target_status` for one target's progress. `running` includes the
    current stage name (`scout`, `ip`, `gate`, `catchall`, `surface`,
