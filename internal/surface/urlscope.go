@@ -8,9 +8,8 @@ import (
 	"net/url"
 	"strings"
 
-	"golang.org/x/net/publicsuffix"
-
 	"github.com/forria/sever/internal/fetch"
+	"github.com/forria/sever/internal/scope"
 )
 
 // SameHost reports whether the URL belongs to the given host (any port,
@@ -23,12 +22,6 @@ func SameHost(rawURL, host string) bool {
 	return strings.EqualFold(parsed.Hostname(), host)
 }
 
-// ApexDomain promotes any subdomain to its registrable apex via the
-// public suffix list.
-func ApexDomain(host string) (string, error) {
-	return publicsuffix.EffectiveTLDPlusOne(host)
-}
-
 // InScope reports whether an endpoint URL belongs to the target apex:
 // the in_scope flag the crawl queues rely on.
 func InScope(endpoint, apex string) bool {
@@ -36,7 +29,7 @@ func InScope(endpoint, apex string) bool {
 	if err != nil || parsed.Hostname() == "" {
 		return false
 	}
-	target, err := ApexDomain(parsed.Hostname())
+	target, err := scope.ApexDomain(parsed.Hostname())
 	if err != nil {
 		return false
 	}

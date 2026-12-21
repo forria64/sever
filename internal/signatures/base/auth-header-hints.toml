@@ -11,3 +11,15 @@ pattern = '''(?i)setRequestHeader\(\s*["']([a-z0-9-]*(?:auth|token|session|csrf|
 [[auth_header_hint]]
 name = "auth-header-literal"
 pattern = "[\"']([Xx]-[A-Za-z0-9-]*(?:auth|token|api-key|apikey|session|csrf)[A-Za-z0-9-]*)[\"']"
+
+[[auth_header_hint]]
+name = "device-attestation-header-hint"
+pattern = '''(?i)(?:setRequestHeader\(\s*["']|["'])((?:x-)?(?:attestation|integrity[-_]?token|device[-_]?attest(?:ation)?|key[-_]?attest(?:ation)?|app[-_]?attest(?:ation)?)[a-z0-9_-]*)["']'''
+
+[[auth_header_hint]]
+name = "signed-request-auth-header-hint"
+pattern = '''(?i)(?:setRequestHeader\(\s*["']|["'])((?:signature(?:-input)?|dpop(?:-nonce)?|x-(?:request|auth)-signature|auth[-_]?challenge)[a-z0-9-]*)["']'''
+
+[[auth_header_hint]]
+name = "agent-sandbox-header-hint"
+pattern = '''(?i)(?:setRequestHeader\(\s*["']|["'])((?:x-)?(?:sandbox|environment|runner|worker|session)[-_]?(?:id|token|key))["']'''

@@ -1,15 +1,15 @@
 [
   {
-    "name": "probe_starts_run",
-    "tool": "probe",
+    "name": "scout_starts_run",
+    "tool": "scout",
     "domain": "example.com",
     "want": {
       "status": "started"
     }
   },
   {
-    "name": "probe_duplicate_returns_same_run",
-    "tool": "probe",
+    "name": "scout_duplicate_returns_same_run",
+    "tool": "scout",
     "domain": "example.com",
     "want": {
       "status": "started"
@@ -128,8 +128,8 @@
     }
   },
   {
-    "name": "probe_scoped_starts_run",
-    "tool": "probe",
+    "name": "scout_scoped_starts_run",
+    "tool": "scout",
     "domain": "example.com",
     "in_scope": [
       "shop.example.com",
@@ -149,8 +149,8 @@
     }
   },
   {
-    "name": "probe_invalid_scope_refused",
-    "tool": "probe",
+    "name": "scout_invalid_scope_refused",
+    "tool": "scout",
     "domain": "example.com",
     "in_scope": [
       "merchant.other.org"
@@ -161,8 +161,8 @@
     }
   },
   {
-    "name": "probe_scoped_excludes_start",
-    "tool": "probe",
+    "name": "scout_scoped_excludes_start",
+    "tool": "scout",
     "domain": "example.com",
     "in_scope": [
       "*.example.com"
@@ -184,8 +184,8 @@
     }
   },
   {
-    "name": "probe_apex_exclude_refused",
-    "tool": "probe",
+    "name": "scout_apex_exclude_refused",
+    "tool": "scout",
     "domain": "example.com",
     "out_of_scope": [
       "example.com"

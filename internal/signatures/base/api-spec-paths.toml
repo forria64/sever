@@ -63,3 +63,28 @@ kind = "oid4vci"
 name = "oauth-protected-resource"
 path = "/.well-known/oauth-protected-resource"
 kind = "oauth"
+
+[[api_spec_path]]
+name = "api-inventory-v3-api-docs"
+path = "/v3/api-docs"
+kind = "openapi"
+
+[[api_spec_path]]
+name = "api-inventory-v3-api-docs-yaml"
+path = "/v3/api-docs.yaml"
+kind = "openapi"
+
+[[api_spec_path]]
+name = "api-inventory-swagger-ui-html"
+path = "/swagger-ui.html"
+kind = "swagger"
+
+[[api_spec_path]]
+name = "api-inventory-swagger-ui-index"
+path = "/swagger-ui/index.html"
+kind = "swagger"
+
+[[api_spec_path]]
+name = "api-inventory-api-docs"
+path = "/api-docs"
+kind = "docs"

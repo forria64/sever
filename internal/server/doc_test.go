@@ -35,7 +35,7 @@ func TestDocResourceCarriesDoctrine(t *testing.T) {
 		t.Fatal("embedded doc is empty")
 	}
 	for _, tool := range []string{
-		"probe", "list_targets", "target_status", "view_target", "logs",
+		"scout", "list_targets", "target_status", "view_target", "logs",
 		"clear_targets",
 	} {
 		if !strings.Contains(text, "`"+tool+"`") {
@@ -69,6 +69,7 @@ func TestDocResourceCarriesDoctrine(t *testing.T) {
 		"tag_new", "auth_header_new", "sink_new", "cat_new", "`public`", "`status`", "`reason`",
 		"`invalid_domain`", "`invalid_scope`", "`no_runs`",
 		"recorded but never touched", "a force list cannot override scope",
+		"replaces the apex default", "an exact entry names it",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("doc missing %q", want)

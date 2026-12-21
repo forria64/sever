@@ -1,5 +1,5 @@
 // Package server wires the six MCP tools onto the official Go SDK
-// over stdio: probe, list_targets, target_status, view_target, logs,
+// over stdio: scout, list_targets, target_status, view_target, logs,
 // clear_targets. The model's role: one call to start, sliced reads,
 // judgment.
 package server
@@ -19,7 +19,6 @@ import (
 	"github.com/forria/sever/internal/jobs"
 	"github.com/forria/sever/internal/scope"
 	"github.com/forria/sever/internal/store"
-	"github.com/forria/sever/internal/surface"
 )
 
 // Preamble is the RECON TARGET ONLY scope note carried in every tool
@@ -41,18 +40,20 @@ type Server struct {
 // Register attaches the six tools to the MCP server.
 func (s *Server) Register(mcpServer *mcp.Server) {
 	mcp.AddTool(mcpServer, &mcp.Tool{
-		Name: "probe",
+		Name: "scout",
 		Description: Preamble + " Start a background recon run for one " +
 			"target domain. Returns the run id immediately; results " +
 			"accumulate in the target database. A duplicate call on an " +
 			"active run returns the existing run id and ignores new " +
 			"scope arguments. in_scope optionally carries the in-scope " +
 			"allowlist (hostnames and *.wildcard subdomains within the " +
-			"target apex, CIDR ranges unrestricted): out-of-scope hosts " +
-			"are recorded but never touched, and out_of_scope carves " +
+			"target apex, CIDR ranges unrestricted): a non-empty in_scope " +
+			"list replaces the apex default, so the apex is touched only " +
+			"when an exact entry names it; out-of-scope hosts are " +
+			"recorded but never touched, and out_of_scope carves " +
 			"exclusions. Both arrays empty reuses the target's last " +
 			"accepted scope, or the apex default when none is stored.",
-	}, s.probe)
+	}, s.scout)
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name: "list_targets",
@@ -106,8 +107,8 @@ func (s *Server) Register(mcpServer *mcp.Server) {
 	}, s.readDoc)
 }
 
-// probeInput is the probe tool's argument type.
-type probeInput struct {
+// scoutInput is the scout tool's argument type.
+type scoutInput struct {
 	Domain string `json:"domain" jsonschema:"the target domain"`
 	// InScope is the optional in-scope allowlist: exact hostnames,
 	// *.wildcard subdomains of the target, or CIDR ranges. Missing or
@@ -120,19 +121,19 @@ type probeInput struct {
 	OutOfScope []string `json:"out_of_scope,omitempty" jsonschema:"optional out-of-scope exclusions; exclusion wins"`
 }
 
-// probeOutput reports the accepted run.
-type probeOutput struct {
+// scoutOutput reports the accepted run.
+type scoutOutput struct {
 	Domain string `json:"domain"`
 	RunID  int64  `json:"run_id"`
 	Status string `json:"status"`
 }
 
-func (s *Server) probe(
-	ctx context.Context, _ *mcp.CallToolRequest, input probeInput,
-) (*mcp.CallToolResult, probeOutput, error) {
+func (s *Server) scout(
+	ctx context.Context, _ *mcp.CallToolRequest, input scoutInput,
+) (*mcp.CallToolResult, scoutOutput, error) {
 	normalized, err := jobs.NormalizeDomain(input.Domain)
 	if err != nil {
-		return refusedResult(ReasonInvalidDomain, input.Domain, err.Error()), probeOutput{}, nil
+		return refusedResult(ReasonInvalidDomain, input.Domain, err.Error()), scoutOutput{}, nil
 	}
 	// Scope validation runs before the run starts: an include entry
 	// outside the apex, a malformed entry, or an exclude naming the
@@ -144,20 +145,20 @@ func (s *Server) probe(
 	// in Spawn's own parse, never spawning an unvalidated run.
 	if !s.Manager.IsActive(normalized) {
 		if len(input.InScope) > 0 || len(input.OutOfScope) > 0 {
-			apex, apexErr := surface.ApexDomain(string(normalized))
+			apex, apexErr := scope.ApexDomain(string(normalized))
 			if apexErr != nil {
-				return failedResult(apexErr, string(normalized)), probeOutput{}, nil
+				return failedResult(apexErr, string(normalized)), scoutOutput{}, nil
 			}
 			if _, parseErr := scope.Parse(input.InScope, input.OutOfScope, apex); parseErr != nil {
-				return refusedResult(ReasonInvalidScope, input.Domain, parseErr.Error()), probeOutput{}, nil
+				return refusedResult(ReasonInvalidScope, input.Domain, parseErr.Error()), scoutOutput{}, nil
 			}
 		}
 	}
 	domain, runID, err := s.Manager.Spawn(ctx, s.Runner, string(normalized), input.InScope, input.OutOfScope)
 	if err != nil {
-		return failedResult(err, string(domain)), probeOutput{}, nil
+		return failedResult(err, string(domain)), scoutOutput{}, nil
 	}
-	return nil, probeOutput{
+	return nil, scoutOutput{
 		Domain: string(domain),
 		RunID:  runID,
 		Status: "started",

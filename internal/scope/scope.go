@@ -65,12 +65,13 @@ type Matcher struct {
 
 // Parse builds a matcher for the allowlist under apex. Empty include
 // and exclude lists mean the apex default: the apex and all its
-// subdomains, which is the pre-scope behavior. Include entries must
+// subdomains, which is the pre-scope behavior. A non-empty include list
+// replaces that default: only matching hosts are in scope, and the apex
+// is touched only when an exact include entry names it. Include entries must
 // belong to the apex (exact names and *.wildcard patterns) or be CIDR
 // ranges; exclude entries may be any hostname, wildcard, or CIDR.
 // An include entry outside the apex, a malformed entry, or an exclude
-// naming the apex itself fails with the offending entry named. The
-// probe apex itself is always in scope.
+// naming the apex itself fails with the offending entry named.
 func Parse(includes, excludes []string, apex string) (Matcher, error) {
 	m := Matcher{
 		apex:         strings.ToLower(strings.TrimSpace(apex)),
@@ -239,9 +240,10 @@ func (m Matcher) excludedHost(host string) bool {
 }
 
 // MatchesHost reports whether the hostname is in scope. Exclusion wins
-// over inclusion. The apex is always in scope (an exclude naming it
-// fails at Parse); subdomains follow the default or the include list,
-// minus every exclusion.
+// over inclusion. Empty include lists give the apex default (apex and
+// subdomains); explicit includes match only their entries and wildcard
+// subdomains, so the apex needs an exact entry of its own. Excludes
+// naming the apex fail at Parse.
 func (m Matcher) MatchesHost(hostname string) bool {
 	host := strings.ToLower(strings.TrimSpace(hostname))
 	host = strings.TrimSuffix(host, ".")
@@ -251,11 +253,8 @@ func (m Matcher) MatchesHost(hostname string) bool {
 	if m.excludedHost(host) {
 		return false
 	}
-	if host == m.apex {
-		return true
-	}
 	if m.apexScoped {
-		return strings.HasSuffix(host, "."+m.apex)
+		return host == m.apex || strings.HasSuffix(host, "."+m.apex)
 	}
 	if m.exact[host] {
 		return true
@@ -318,12 +317,10 @@ func (m Matcher) ExcludesIPs(addrs []netip.Addr) bool {
 const zoneProbeLabel = "zone-probe"
 
 // CoversZone reports whether synthesized probe names under the zone
-// may be sent. Zone candidacy cannot reuse MatchesHost on the zone
-// itself: the zone host always matches (the apex rule), so it would
-// admit the wildcard-parent zone of an excluded branch. The decision
-// follows a synthesized child instead: an excluded wildcard branch
-// and a zone outside a narrow include never see probes, while the
-// apex default keeps every zone baselinable.
+// may be sent. Zone candidacy follows a synthesized child instead of
+// the zone host itself: an excluded wildcard branch and a zone outside
+// a narrow include never see probes, while the apex default keeps every
+// zone baselinable.
 func (m Matcher) CoversZone(zone string) bool {
 	zone = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(zone), "."))
 	if zone == "" {

@@ -63,7 +63,7 @@ build your own automation instead.
 Everything you will ever need. Nothing else exists. Six is a
 feature; the tools your agent can't remember are the tools it will not use.
 
-- `probe(domain)`: one call and the thing is already moving. The run
+- `scout(domain)`: one call and the thing is already moving. The run
   id comes back before a single result exists, which reads like a con
   the first time. It is not a con. Results pile up in the dark while
   you do something that pays better, and the machine does not care
@@ -74,15 +74,16 @@ feature; the tools your agent can't remember are the tools it will not use.
   reuses the target's last accepted scope, or the apex default (the
   target apex and all its subdomains) when nothing is stored.
 
-- `probe(domain, in_scope)`: the allowlist. Exact hostnames and
+- `scout(domain, in_scope)`: the allowlist. Exact hostnames and
   `*.wildcard` patterns must live under the target apex, because an
   allowlist that can widen past the target is not an allowlist, it is
   a rumor with a wildcard in it. CIDR ranges may name any range. A
   narrow include trades breadth for precision: everything under the
   apex that you did not name stops existing as far as touching goes,
   and the record keeps the receipt.
+  The apex itself is touched only when an exact entry names it.
 
-- `probe(domain, out_of_scope)`: the carve-out. Holes punched out of
+- `scout(domain, out_of_scope)`: the carve-out. Holes punched out of
   the allowlist or the apex default, and exclusion always wins - the
   shape every real program publishes is a wildcard on the scope line
   and six subdomains scratched off it by hand. Anything out-of-scope
