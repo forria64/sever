@@ -221,6 +221,21 @@ func (b *builder) compile() (*Sets, error) {
 		sets.APISpecPaths = append(sets.APISpecPaths, compiled)
 	}
 
+	seenEnumPaths := map[string]string{}
+	for _, entry := range b.enumPaths.values() {
+		compiled, err := compileEnumPath(entry)
+		if err != nil {
+			return nil, err
+		}
+		if owner, duplicate := seenEnumPaths[compiled.Path]; duplicate {
+			return nil, fmt.Errorf(
+				"enum_path %s: path %q is already claimed by enum_path %s",
+				compiled.Name, compiled.Path, owner)
+		}
+		seenEnumPaths[compiled.Path] = compiled.Name
+		sets.EnumPaths = append(sets.EnumPaths, compiled)
+	}
+
 	for _, entry := range b.hostTags.values() {
 		compiled, err := compileHostTag(entry)
 		if err != nil {
@@ -494,6 +509,26 @@ func compileAPISpecPath(entry APISpecPath) (APISpecPath, error) {
 	if !strings.HasPrefix(compiled.Path, "/") || strings.Contains(compiled.Path, "://") ||
 		strings.ContainsAny(compiled.Path, " \t\n\r") || strings.Contains(compiled.Path, "..") {
 		return compiled, fmt.Errorf("api_spec_path %s: path %q must be a rooted path", compiled.Name, entry.Path)
+	}
+	return compiled, nil
+}
+
+func compileEnumPath(entry EnumPath) (EnumPath, error) {
+	compiled := EnumPath{
+		Name: strings.TrimSpace(entry.Name),
+		Path: strings.TrimSpace(entry.Path),
+	}
+	if compiled.Name == "" {
+		return compiled, fmt.Errorf("enum_path: name must not be empty")
+	}
+	if !strings.HasPrefix(compiled.Path, "/") || compiled.Path == "/" ||
+		strings.Contains(compiled.Path, "://") || strings.Contains(compiled.Path, "..") ||
+		strings.ContainsAny(compiled.Path, "?# ") ||
+		strings.ContainsFunc(compiled.Path, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+		return compiled, fmt.Errorf(
+			"enum_path %s: path %q must start with /, must not be /, and must not "+
+				"contain '://', '..', '?', '#', whitespace, or control bytes",
+			compiled.Name, entry.Path)
 	}
 	return compiled, nil
 }

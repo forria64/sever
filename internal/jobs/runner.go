@@ -61,12 +61,13 @@ type StageRunner struct {
 
 // Run drives one run: scout (passive enum, archives, DNS, mail, RDAP,
 // then IP attribution, then the gate), catchall (the wildcard baselines),
-// surface (the per-IP crawl dispatch plus optional lane C), pulse (the
-// liveness probes), takeover (the candidate confirmations), and cve
-// (the paced inventory pass). scope carries the run's include entries
-// and scopeExclude the exclusions; both empty falls back to the stored
-// scope or the apex default. Per-host fail-soft throughout; cancel
-// means stop-and-keep.
+// surface (the per-IP crawl dispatch plus optional lane C), spec (the
+// API spec probe), enum (the signature wordlist path enumeration),
+// pulse (the liveness probes), takeover (the candidate confirmations),
+// and cve (the paced inventory pass). scope carries the run's include
+// entries and scopeExclude the exclusions; both empty falls back to
+// the stored scope or the apex default. Per-host fail-soft throughout;
+// cancel means stop-and-keep.
 func (r *StageRunner) Run(
 	ctx context.Context, db *store.DB, domain Domain, runID int64,
 	scopeIncludes, scopeExclude []string, progress Progress,
@@ -142,6 +143,17 @@ func (r *StageRunner) Run(
 	}
 	if err := r.refreshHostTags(ctx, db, runID); err != nil {
 		progress.Logf(ctx, "spec", "warn", string(domain), "host tag refresh failed", "%v", err)
+	}
+
+	progress.SetStage(ctx, "enum", 0, 0)
+	if err := r.stageEnum(ctx, db, domain, runID, progress, decisions, matcher); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		progress.Logf(ctx, "enum", "error", string(domain), "enum failed", "%v", err)
+	}
+	if err := r.refreshHostTags(ctx, db, runID); err != nil {
+		progress.Logf(ctx, "enum", "warn", string(domain), "host tag refresh failed", "%v", err)
 	}
 
 	progress.SetStage(ctx, "pulse", 0, 0)

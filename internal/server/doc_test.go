@@ -48,7 +48,7 @@ func TestDocResourceCarriesDoctrine(t *testing.T) {
 		"crawl_health", "catch_all", "delta", "scope", "specs",
 		"spec_routes", "api_versions", "params", "id_shapes", "host_tags",
 		"grammar", "resolution", "headers", "cookies", "auth_headers",
-		"sinks", "cats",
+		"sinks", "cats", "enum_paths",
 	} {
 		if !strings.Contains(text, "`"+section+"`") {
 			t.Fatalf("doc missing section %q", section)
@@ -64,10 +64,11 @@ func TestDocResourceCarriesDoctrine(t *testing.T) {
 	// a reason value dropped, or the touching-surface guarantee
 	// weakened breaks clients that branch on them.
 	for _, want := range []string{
-		"`pulse`, `takeover`", "pulse: urls and hosts", "pulse_new",
-		"pulse_changed", "spec_new", "param_new", "id_shape_new",
-		"tag_new", "auth_header_new", "sink_new", "cat_new", "`public`", "`status`", "`reason`",
-		"`invalid_domain`", "`invalid_scope`", "`no_runs`",
+		"`pulse`, `takeover`", "pulse: urls and hosts", "enum: hosts probed",
+		"pulse_new", "pulse_changed", "spec_new", "param_new", "id_shape_new",
+		"tag_new", "auth_header_new", "sink_new", "cat_new", "enum_path_new",
+		"`public`", "`status`", "`reason`", "`invalid_domain`",
+		"`invalid_scope`", "`no_runs`",
 		"recorded but never touched", "a force list cannot override scope",
 		"replaces the apex default", "an exact entry names it",
 	} {

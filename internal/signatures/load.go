@@ -175,6 +175,11 @@ type rawAPISpecPath struct {
 	Kind string `toml:"kind"`
 }
 
+type rawEnumPath struct {
+	Name string `toml:"name"`
+	Path string `toml:"path"`
+}
+
 type rawHostTag struct {
 	Name          string   `toml:"name"`
 	HostTokens    []string `toml:"host_tokens"`
@@ -264,6 +269,7 @@ type rawFile struct {
 	ProductSynonyms    []rawProductSynonym    `toml:"product_synonym"`
 	WallMarkers        []rawWallMarker        `toml:"wall_marker"`
 	APISpecPaths       []rawAPISpecPath       `toml:"api_spec_path"`
+	EnumPaths          []rawEnumPath          `toml:"enum_path"`
 	HostTags           []rawHostTag           `toml:"host_tag"`
 	EndpointPatterns   []rawEndpointPattern   `toml:"endpoint_pattern"`
 	DenialShapes       []rawDenialShape       `toml:"denial_shape"`
@@ -374,6 +380,7 @@ type builder struct {
 	productSynonyms    mergedSet[rawProductSynonym]
 	wallMarkers        mergedSet[rawWallMarkerEntry]
 	apiSpecPaths       mergedSet[APISpecPath]
+	enumPaths          mergedSet[EnumPath]
 	hostTags           mergedSet[HostTag]
 	endpointPatterns   mergedSet[rawPatternEntry]
 	denialShapes       mergedSet[rawDenialEntry]
@@ -540,6 +547,7 @@ func newBuilder() *builder {
 		productSynonyms:    newMergedSet[rawProductSynonym](),
 		wallMarkers:        newMergedSet[rawWallMarkerEntry](),
 		apiSpecPaths:       newMergedSet[APISpecPath](),
+		enumPaths:          newMergedSet[EnumPath](),
 		hostTags:           newMergedSet[HostTag](),
 		endpointPatterns:   newMergedSet[rawPatternEntry](),
 		denialShapes:       newMergedSet[rawDenialEntry](),
@@ -697,6 +705,14 @@ func loadFile(path string, fileTier tier, b *builder, origins map[entryKey]origi
 			return err
 		}
 		b.apiSpecPaths.put(key, APISpecPath(entry))
+	}
+
+	for _, entry := range raw.EnumPaths {
+		key := entryKey{set: "enum_path", name: entry.Name}
+		if err := claim(key); err != nil {
+			return err
+		}
+		b.enumPaths.put(key, EnumPath(entry))
 	}
 
 	for _, entry := range raw.HostTags {

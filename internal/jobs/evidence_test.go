@@ -3,10 +3,12 @@ package jobs
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/forria/sever/internal/config"
+	"github.com/forria/sever/internal/gate"
 	"github.com/forria/sever/internal/scope"
 	"github.com/forria/sever/internal/signatures"
 	"github.com/forria/sever/internal/store"
@@ -89,5 +91,72 @@ func TestRefreshHostTagsDerivesAndUpserts(t *testing.T) {
 	}
 	if !got["api"] || !got["staging"] {
 		t.Fatalf("tags = %+v, want api and staging", tags)
+	}
+}
+
+func TestRefreshHostTagsIncludesEnumPaths(t *testing.T) {
+	runner, db := evidenceTestRunner(t)
+	runner.Deps.Sigs = &signatures.Sets{HostTags: []signatures.HostTag{
+		{Name: "admin", PathTokens: []string{"admin"}},
+	}}
+	ctx := context.Background()
+	runID, err := db.StartRun(ctx, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpsertSubdomain(ctx, "app.example.com", []string{"enum"}, time.Now(), runID); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpsertEnumPath(ctx, store.EnumPath{
+		Hostname: "app.example.com", Path: "/admin", URL: "https://app.example.com/admin",
+		Kind: "content", StatusCode: 200,
+	}, runID); err != nil {
+		t.Fatal(err)
+	}
+	if err := runner.refreshHostTags(ctx, db, runID); err != nil {
+		t.Fatal(err)
+	}
+	tags, err := db.ListHostTags(ctx, "app.example.com", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tags) != 1 || tags[0].Tag != "admin" {
+		t.Fatalf("tags = %+v, want admin from the enum path", tags)
+	}
+}
+
+func TestPrioritizedProbeHostsOrdersTaggedAndDropsDormant(t *testing.T) {
+	_, db := evidenceTestRunner(t)
+	ctx := context.Background()
+	runID, err := db.StartRun(ctx, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	hosts := []string{"zeta.example.com", "alpha.example.com", "tagged.example.com", "dead.example.com"}
+	for _, host := range hosts {
+		if err := db.UpsertSubdomain(ctx, host, []string{"enum"}, time.Now(), runID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.UpsertHostTag(ctx, store.HostTagRow{
+		Hostname: "tagged.example.com", Tag: "graphql", Source: "test",
+	}, runID); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.MarkSubdomainDormant(ctx, "dead.example.com"); err != nil {
+		t.Fatal(err)
+	}
+	decisions := make([]gate.Decision, 0, len(hosts))
+	for _, host := range hosts {
+		decisions = append(decisions, gate.Decision{Hostname: host, Action: gate.ActionFull})
+	}
+	progress := Progress{Store: db, RunID: runID, Logger: slog.Default()}
+	got, err := prioritizedProbeHosts(ctx, db, decisions, progress, "enum", "example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"tagged.example.com", "alpha.example.com", "zeta.example.com"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("hosts = %v, want %v", got, want)
 	}
 }

@@ -103,6 +103,7 @@ func TestSectionEnumeration(t *testing.T) {
 		"catch_all", "delta", "specs", "spec_routes", "api_versions",
 		"params", "id_shapes", "host_tags", "grammar", "resolution",
 		"headers", "cookies", "auth_headers", "sinks", "cats",
+		"enum_paths",
 	}
 	for _, section := range sections {
 		res, _, err := h.server.viewTarget(t.Context(), nil, viewTargetInput{

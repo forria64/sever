@@ -178,6 +178,15 @@ func IsWall(markers []signatures.WallMarker, result responseView) bool {
 	return false
 }
 
+// IsWallResult reports whether a fetch result hits any wall marker.
+func IsWallResult(markers []signatures.WallMarker, result fetch.Result) bool {
+	return IsWall(markers, responseView{
+		StatusCode: result.StatusCode,
+		Headers:    result.Headers,
+		Body:       result.Body,
+	})
+}
+
 // headerValuesMatch checks the "name: value" prefixes against the raw
 // header set. Marker values are lowercased at load; header names and
 // values are lowercased here per comparison.

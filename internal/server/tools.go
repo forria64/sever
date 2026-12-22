@@ -78,9 +78,9 @@ func (s *Server) Register(mcpServer *mcp.Server) {
 			"mail_records, cves, scope, source_health, catch_all, " +
 			"crawl_health, delta, specs, spec_routes, api_versions, " +
 			"params, id_shapes, host_tags, grammar, resolution, " +
-			"headers, cookies, auth_headers, sinks, cats); query filters, " +
-			"limit caps the rows. delta reports what is new or changed in the " +
-			"latest run; kind narrows it to one kind.",
+			"headers, cookies, auth_headers, sinks, cats, enum_paths); " +
+			"query filters, limit caps the rows. delta reports what is new " +
+			"or changed in the latest run; kind narrows it to one kind.",
 	}, s.viewTarget)
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
@@ -253,12 +253,14 @@ type viewTargetInput struct {
 	// fields, versions, pulse, takeover, ports, mail, mail_records,
 	// cves, scope, source_health, crawl_health, catch_all, delta,
 	// specs, spec_routes, api_versions, params, id_shapes, host_tags,
-	// grammar, resolution, headers, cookies, auth_headers, sinks, cats.
+	// grammar, resolution, headers, cookies, auth_headers, sinks, cats,
+	// enum_paths.
 	Section string `json:"section" jsonschema:"section slice to read"`
 	// Kind is delta-only: one delta kind (subdomain, live, page_new,
 	// page_changed, bundle_new, bundle_changed, secret, endpoint,
-	// takeover_new, takeover_changed, pulse_new, pulse_changed); empty
-	// means all.
+	// takeover_new, takeover_changed, pulse_new, pulse_changed,
+	// spec_new, param_new, id_shape_new, tag_new, auth_header_new,
+	// sink_new, cat_new, enum_path_new); empty means all.
 	Kind  string `json:"kind" jsonschema:"delta section only: optional kind filter"`
 	Query string `json:"query" jsonschema:"optional substring filter"`
 	Limit int    `json:"limit" jsonschema:"row cap, defaults to fetch.default_view_limit"`
@@ -427,6 +429,9 @@ func (s *Server) viewTarget(
 		return rowsOf(rows, err, string(domain))
 	case "cats":
 		rows, err := db.ListCats(ctx, input.Query, limit)
+		return rowsOf(rows, err, string(domain))
+	case "enum_paths":
+		rows, err := db.ListEnumPaths(ctx, input.Query, limit)
 		return rowsOf(rows, err, string(domain))
 	default:
 		return refusedResult(ReasonUnknownSection, string(domain),
