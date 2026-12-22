@@ -1,0 +1,338 @@
+schema_version = 1
+
+# Binary-owned base: wordlist path candidates for the enum stage.
+#
+# The sever binary rewrites this file at every startup. To add entries
+# of your own, put a *.toml file one level up, in the signatures
+# directory, and declare [[enum_path]] tables with the same shape:
+# name and path. A same name claimed by two overlays fails startup
+# loudly; one overlay may override a base entry by name.
+#
+# What lives here: common consoles, framework endpoints, repository
+# and configuration artifacts, backup shapes, and well-known metafiles
+# that the crawler does not discover by following links. Each candidate
+# is probed against the host's calibrated absent-path baseline, so a
+# catch-all or soft-404 host never turns the list into noise. Generic
+# login, registration, and reset forms stay off the list: those are
+# hand-run questions, never wordlist volume. Product-defined login
+# pages and well-known metadata paths belong. The api_spec_path table
+# already covers the well-known specification paths; never duplicate
+# them here.
+
+# admin and operations consoles
+
+[[enum_path]]
+name = "admin"
+path = "/admin"
+
+[[enum_path]]
+name = "administrator"
+path = "/administrator"
+
+[[enum_path]]
+name = "wp-admin"
+path = "/wp-admin"
+
+[[enum_path]]
+name = "wp-login"
+path = "/wp-login.php"
+
+[[enum_path]]
+name = "phpmyadmin"
+path = "/phpmyadmin"
+
+[[enum_path]]
+name = "manager-html"
+path = "/manager/html"
+
+[[enum_path]]
+name = "console"
+path = "/console"
+
+[[enum_path]]
+name = "jolokia"
+path = "/jolokia"
+
+[[enum_path]]
+name = "server-status"
+path = "/server-status"
+
+[[enum_path]]
+name = "server-info"
+path = "/server-info"
+
+# Spring Boot, JBoss, and debug endpoints
+
+[[enum_path]]
+name = "actuator"
+path = "/actuator"
+
+[[enum_path]]
+name = "actuator-health"
+path = "/actuator/health"
+
+[[enum_path]]
+name = "actuator-env"
+path = "/actuator/env"
+
+[[enum_path]]
+name = "actuator-beans"
+path = "/actuator/beans"
+
+[[enum_path]]
+name = "actuator-mappings"
+path = "/actuator/mappings"
+
+[[enum_path]]
+name = "actuator-configprops"
+path = "/actuator/configprops"
+
+[[enum_path]]
+name = "actuator-heapdump"
+path = "/actuator/heapdump"
+
+[[enum_path]]
+name = "actuator-threaddump"
+path = "/actuator/threaddump"
+
+[[enum_path]]
+name = "jmx-console"
+path = "/jmx-console"
+
+[[enum_path]]
+name = "web-console"
+path = "/web-console"
+
+[[enum_path]]
+name = "invoker-jmx"
+path = "/invoker/JMXInvokerServlet"
+
+[[enum_path]]
+name = "debug-pprof"
+path = "/debug/pprof/"
+
+[[enum_path]]
+name = "debug-vars"
+path = "/debug/vars"
+
+[[enum_path]]
+name = "metrics"
+path = "/metrics"
+
+[[enum_path]]
+name = "health"
+path = "/health"
+
+[[enum_path]]
+name = "healthz"
+path = "/healthz"
+
+# ASP.NET and PHP framework surfaces
+
+[[enum_path]]
+name = "elmah"
+path = "/elmah.axd"
+
+[[enum_path]]
+name = "trace-axd"
+path = "/trace.axd"
+
+[[enum_path]]
+name = "telescope"
+path = "/telescope"
+
+[[enum_path]]
+name = "horizon"
+path = "/horizon"
+
+[[enum_path]]
+name = "ignition-health"
+path = "/_ignition/health-check"
+
+[[enum_path]]
+name = "phpinfo"
+path = "/phpinfo.php"
+
+[[enum_path]]
+name = "info-php"
+path = "/info.php"
+
+# repository, editor, and configuration artifacts
+
+[[enum_path]]
+name = "env"
+path = "/.env"
+
+[[enum_path]]
+name = "env-local"
+path = "/.env.local"
+
+[[enum_path]]
+name = "env-production"
+path = "/.env.production"
+
+[[enum_path]]
+name = "env-bak"
+path = "/.env.bak"
+
+[[enum_path]]
+name = "git-head"
+path = "/.git/HEAD"
+
+[[enum_path]]
+name = "git-config"
+path = "/.git/config"
+
+[[enum_path]]
+name = "svn-entries"
+path = "/.svn/entries"
+
+[[enum_path]]
+name = "hg-requires"
+path = "/.hg/requires"
+
+[[enum_path]]
+name = "ds-store"
+path = "/.DS_Store"
+
+[[enum_path]]
+name = "dockerfile"
+path = "/Dockerfile"
+
+[[enum_path]]
+name = "docker-compose"
+path = "/docker-compose.yml"
+
+[[enum_path]]
+name = "web-config"
+path = "/web.config"
+
+[[enum_path]]
+name = "appsettings"
+path = "/appsettings.json"
+
+[[enum_path]]
+name = "config-json"
+path = "/config.json"
+
+[[enum_path]]
+name = "package-json"
+path = "/package.json"
+
+[[enum_path]]
+name = "htaccess"
+path = "/.htaccess"
+
+[[enum_path]]
+name = "htpasswd"
+path = "/.htpasswd"
+
+[[enum_path]]
+name = "ssh-id-rsa"
+path = "/.ssh/id_rsa"
+
+# backups and data dumps
+
+[[enum_path]]
+name = "backup"
+path = "/backup"
+
+[[enum_path]]
+name = "backups"
+path = "/backups"
+
+[[enum_path]]
+name = "backup-zip"
+path = "/backup.zip"
+
+[[enum_path]]
+name = "backup-tar-gz"
+path = "/backup.tar.gz"
+
+[[enum_path]]
+name = "site-zip"
+path = "/site.zip"
+
+[[enum_path]]
+name = "db-sql"
+path = "/db.sql"
+
+[[enum_path]]
+name = "dump-sql"
+path = "/dump.sql"
+
+[[enum_path]]
+name = "database-sql"
+path = "/database.sql"
+
+[[enum_path]]
+name = "index-php-bak"
+path = "/index.php.bak"
+
+[[enum_path]]
+name = "config-php-bak"
+path = "/config.php.bak"
+
+# well-known metafiles the crawler does not follow links to
+
+[[enum_path]]
+name = "security-txt"
+path = "/.well-known/security.txt"
+
+[[enum_path]]
+name = "change-password"
+path = "/.well-known/change-password"
+
+[[enum_path]]
+name = "assetlinks"
+path = "/.well-known/assetlinks.json"
+
+[[enum_path]]
+name = "apple-app-site-association"
+path = "/.well-known/apple-app-site-association"
+
+[[enum_path]]
+name = "apple-app-site-association-root"
+path = "/apple-app-site-association"
+
+[[enum_path]]
+name = "crossdomain-xml"
+path = "/crossdomain.xml"
+
+[[enum_path]]
+name = "clientaccesspolicy-xml"
+path = "/clientaccesspolicy.xml"
+
+[[enum_path]]
+name = "browserconfig-xml"
+path = "/browserconfig.xml"
+
+[[enum_path]]
+name = "humans-txt"
+path = "/humans.txt"
+
+# common route family roots
+
+[[enum_path]]
+name = "api"
+path = "/api"
+
+[[enum_path]]
+name = "api-v1"
+path = "/api/v1"
+
+[[enum_path]]
+name = "api-v2"
+path = "/api/v2"
+
+[[enum_path]]
+name = "internal"
+path = "/internal"
+
+[[enum_path]]
+name = "uploads"
+path = "/uploads/"
+
+[[enum_path]]
+name = "files"
+path = "/files/"

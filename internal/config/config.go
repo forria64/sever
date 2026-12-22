@@ -215,6 +215,20 @@ type CatchallConfig struct {
 	Burst                int     `toml:"burst"`
 }
 
+// EnumConfig bounds the wordlist path enumeration stage: baseline-
+// calibrated differential probing of the signature-listed path
+// candidates against crawlable in-scope hosts.
+type EnumConfig struct {
+	Enabled              bool    `toml:"enabled"`
+	MaxHosts             int     `toml:"max_hosts"`
+	MaxRequests          int     `toml:"max_requests"`
+	BaselineProbes       int     `toml:"baseline_probes"`
+	MaxBodyBytes         int64   `toml:"max_body_bytes"`
+	MaxRequestsPerSecond float64 `toml:"max_requests_per_second"`
+	Burst                int     `toml:"burst"`
+	Jitter               float64 `toml:"jitter"`
+}
+
 // HeaderConfig is one identity header: a name and value pair attached
 // to in-scope test traffic.
 type HeaderConfig struct {
@@ -248,6 +262,7 @@ type Config struct {
 	Fetch      FetchConfig      `toml:"fetch"`
 	Gate       GateConfig       `toml:"gate"`
 	Catchall   CatchallConfig   `toml:"catchall"`
+	Enum       EnumConfig       `toml:"enum"`
 	CVE        CVEConfig        `toml:"cve"`
 	Logs       LogsConfig       `toml:"logs"`
 	Storage    StorageConfig    `toml:"storage"`
@@ -513,6 +528,28 @@ func (c *Config) Validate() error {
 		errs = append(errs, fmt.Errorf(
 			"catchall.burst exceeds the ceiling of %d", maxBurstCeiling))
 	}
+
+	positiveInt("enum", "max_hosts", c.Enum.MaxHosts)
+	positiveInt("enum", "max_requests", c.Enum.MaxRequests)
+	if c.Enum.BaselineProbes < 2 {
+		errs = append(errs, fmt.Errorf(
+			"enum.baseline_probes must be at least 2, got %d", c.Enum.BaselineProbes))
+	}
+	if c.Enum.MaxBodyBytes <= 0 {
+		errs = append(errs, fmt.Errorf(
+			"enum.max_body_bytes must be positive, got %d", c.Enum.MaxBodyBytes))
+	}
+	positiveFloat("enum", "max_requests_per_second", c.Enum.MaxRequestsPerSecond)
+	if c.Enum.MaxRequestsPerSecond > maxRateCeiling {
+		errs = append(errs, fmt.Errorf(
+			"enum.max_requests_per_second exceeds the ceiling of %v", maxRateCeiling))
+	}
+	positiveInt("enum", "burst", c.Enum.Burst)
+	if c.Enum.Burst > maxBurstCeiling {
+		errs = append(errs, fmt.Errorf(
+			"enum.burst exceeds the ceiling of %d", maxBurstCeiling))
+	}
+	nonNegativeFloat("enum", "jitter", c.Enum.Jitter)
 
 	positiveFloat("cve", "nvd_pace_seconds", c.CVE.NVDPaceSeconds)
 	positiveInt("cve", "max_products_per_pass", c.CVE.MaxProductsPerPass)

@@ -57,28 +57,23 @@ func (r *StageRunner) seedScopeHosts(
 	return nil
 }
 
-// stageSpec probes well-known API spec paths on crawlable hosts and
-// persists specs, routes, parameters, and api tags.
-func (r *StageRunner) stageSpec(
-	ctx context.Context, db *store.DB, domain Domain, runID int64,
-	progress Progress, decisions []gate.Decision, matcher scope.Matcher,
-) error {
-	cfg := r.Deps.Config.Surface
-	if !cfg.SpecProbeEnabled {
-		progress.SetStage(ctx, "spec", 0, 0)
-		return nil
-	}
+// prioritizedProbeHosts returns the run's crawlable, non-dormant hosts
+// ordered api/graphql-tagged first, then alphabetical. A failed tag
+// read logs a warning under stage and leaves the alphabetical order.
+func prioritizedProbeHosts(
+	ctx context.Context, db *store.DB, decisions []gate.Decision,
+	progress Progress, stage, target string,
+) ([]string, error) {
 	hosts := splitGateHosts(decisions)
 	dormant, err := db.DormantHostnames(ctx, maxListRows)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	hosts = dropDormant(hosts, dormant)
 	tagPriority := map[string]bool{}
 	if tags, tagErr := db.ListHostTags(ctx, "", maxListRows); tagErr != nil {
-		// Prioritization is best-effort: proceed unsorted, but say so.
-		progress.Logf(ctx, "spec", "warn", string(domain),
-			"host tag read failed, spec host priority disabled", "%v", tagErr)
+		progress.Logf(ctx, stage, "warn", target,
+			"host tag read failed", "%s host priority disabled: %v", stage, tagErr)
 	} else {
 		for _, row := range tags {
 			if row.Tag == "api" || row.Tag == "graphql" {
@@ -94,6 +89,24 @@ func (r *StageRunner) stageSpec(
 		}
 		return hosts[i] < hosts[j]
 	})
+	return hosts, nil
+}
+
+// stageSpec probes well-known API spec paths on crawlable hosts and
+// persists specs, routes, parameters, and api tags.
+func (r *StageRunner) stageSpec(
+	ctx context.Context, db *store.DB, domain Domain, runID int64,
+	progress Progress, decisions []gate.Decision, matcher scope.Matcher,
+) error {
+	cfg := r.Deps.Config.Surface
+	if !cfg.SpecProbeEnabled {
+		progress.SetStage(ctx, "spec", 0, 0)
+		return nil
+	}
+	hosts, err := prioritizedProbeHosts(ctx, db, decisions, progress, "spec", string(domain))
+	if err != nil {
+		return err
+	}
 	if cfg.SpecProbeMaxHosts > 0 && len(hosts) > cfg.SpecProbeMaxHosts {
 		progress.Logf(ctx, "spec", "warn", string(domain), "spec host cap applied",
 			"%d of %d hosts", cfg.SpecProbeMaxHosts, len(hosts))
@@ -164,11 +177,11 @@ func (r *StageRunner) stageSpec(
 	return nil
 }
 
-// refreshHostTags derives and upserts host tags from crawl evidence,
-// DNS CNAMEs, ports, and spec existence rows. Upsert-only: tags are
-// additive evidence and are never removed when the underlying signal
-// disappears, so a tag reflects everything ever observed, not current
-// state.
+// refreshHostTags derives and upserts host tags from crawl, form,
+// route, endpoint, enum, and spec existence evidence plus DNS CNAMEs
+// and ports. Upsert-only: tags are additive evidence and are never
+// removed when the underlying signal disappears, so a tag reflects
+// everything ever observed, not current state.
 func (r *StageRunner) refreshHostTags(ctx context.Context, db *store.DB, runID int64) error {
 	deps := r.Deps
 	subdomains, err := db.ListSubdomains(ctx, "", maxListRows)
@@ -208,6 +221,13 @@ func (r *StageRunner) refreshHostTags(ctx context.Context, db *store.DB, runID i
 	}
 	for _, form := range forms {
 		addPath(surface.URLHost(form.PageURL), surface.URLPath(form.Action))
+	}
+	enumPaths, err := db.ListEnumPaths(ctx, "", maxListRows)
+	if err != nil {
+		return err
+	}
+	for _, hit := range enumPaths {
+		addPath(hit.Hostname, hit.Path)
 	}
 	cnames := map[string][]string{}
 	dnsRecords, err := db.ListDNS(ctx, "CNAME", maxListRows)

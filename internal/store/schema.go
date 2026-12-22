@@ -401,6 +401,20 @@ CREATE TABLE IF NOT EXISTS cats (
 	PRIMARY KEY (url, name)
 );
 
+CREATE TABLE IF NOT EXISTS enum_paths (
+	hostname        TEXT NOT NULL,
+	path            TEXT NOT NULL,
+	url             TEXT NOT NULL,
+	kind            TEXT NOT NULL DEFAULT '',
+	status_code     INTEGER NOT NULL DEFAULT 0,
+	content_type    TEXT NOT NULL DEFAULT '',
+	body_bytes      INTEGER NOT NULL DEFAULT 0,
+	redirect_to     TEXT NOT NULL DEFAULT '',
+	baseline_status INTEGER NOT NULL DEFAULT 0,
+	first_run_id    INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (hostname, path)
+);
+
 CREATE INDEX IF NOT EXISTS idx_specs_hostname ON specs (hostname);
 CREATE INDEX IF NOT EXISTS idx_params_hostname ON params (hostname);
 CREATE INDEX IF NOT EXISTS idx_host_tags_hostname ON host_tags (hostname);

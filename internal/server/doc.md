@@ -44,12 +44,12 @@ config.
 2. `list_targets` to see which targets exist and which are running;
    `target_status` for one target's progress. `running` includes the
    current stage name (`scout`, `ip`, `gate`, `catchall`, `surface`,
-   `spec`, `pulse`, `takeover`, `cve` - also the filter value for
-   `logs`) and one reusable counter: `done/total` whose meaning follows
-   the stage (scout: subdomains, ip: resolutions, gate: classifications,
-   catchall: zones, surface: crawl hosts, spec: hosts probed,
-   pulse: urls and hosts pulsed, takeover: fingerprint candidates,
-   cve: products).
+   `spec`, `enum`, `pulse`, `takeover`, `cve` - also the filter value
+   for `logs`) and one reusable counter: `done/total` whose meaning
+   follows the stage (scout: subdomains, ip: resolutions, gate:
+   classifications, catchall: zones, surface: crawl hosts, spec: hosts
+   probed, enum: hosts probed, pulse: urls and hosts pulsed, takeover:
+   fingerprint candidates, cve: products).
    Counters read zero before their work is reported, and a completed
    run reads zero. `interrupted` means the process died mid-run;
    probing again resumes the run. `completed` means all stages
@@ -72,7 +72,7 @@ config.
 `source_health`, `catch_all`, `crawl_health`,
 `delta`, `specs`, `spec_routes`, `api_versions`, `params`,
 `id_shapes`, `host_tags`, `grammar`, `resolution`, `headers`,
-`cookies`, `auth_headers`, `sinks`, `cats`. The `query`
+`cookies`, `auth_headers`, `sinks`, `cats`, `enum_paths`. The `query`
 parameter is a substring filter applied to the section's natural
 key; `limit` caps the rows. Column notes: `endpoints` rows carry an
 `in_scope` flag; `secrets` rows carry a `confidence` grade; `docs`
@@ -96,9 +96,15 @@ shapes; `api_versions` is a derived per-host version-prefix count;
 carry bundle-mined custom auth header names; `sinks` rows carry the
 sink name, receiver, a truncated source preview of the assigned or
 called expression, and bundle attribution - evidence of a dangerous
-receiver, never a claim of exploitability. `cats` rows count cat
-sightings per page: pattern name, match count, page attribution.
-`secrets` rows carry a
+receiver, never a claim of exploitability; `cats` rows count cat
+sightings per page: pattern name, match count, page attribution;
+`enum_paths` rows are wordlist enumeration hits: hostname, path, URL,
+`kind` (`content`, `route` for 401/403/405 route-existence evidence,
+or `redirect`), the answering status and content type, body bytes,
+`redirect_to` (the followed final URL for a same-host redirect, or the
+target host when the redirect changed host; empty for other kinds), and
+`baseline_status` of the calibrated absent-path baseline. `secrets`
+rows carry a
 confidence grade (`fixed`, `likely`, `speculative`, `public`; `public`
 marks vendor-public tokens). Counters
 read zero before their stage has run: that means not reported yet,
@@ -114,13 +120,12 @@ bundle URL), `endpoint` (first mined), `takeover_new`,
 (first URL classified by the pulse stage), `pulse_changed`
 (classification moved since the previous run), `spec_new`,
 `param_new`, `id_shape_new`, `tag_new`, `auth_header_new`, `sink_new`,
-and `cat_new`. The
-optional
-`kind` input narrows to one kind and is a plain filter: an unknown
-value returns empty rows, not an error. A host discovered and
-resolved in the same run may appear under both `subdomain` and
-`live`. Rows written before this tracking existed are never
-reported; a target's first tracked run reports its own finds.
+`cat_new`, `enum_path_new`. The optional `kind` input narrows to one
+kind and is a plain filter: an unknown value returns empty rows, not
+an error. A host discovered and resolved in the same run may appear
+under both `subdomain` and `live`. Rows written before this tracking
+existed are never reported; a target's first tracked run reports its
+own finds.
 
 `source_health` reads the latest run only: one row per discovery
 source, `kind` separating enum from archive sources, `reported` the

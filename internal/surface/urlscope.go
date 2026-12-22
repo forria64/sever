@@ -1,7 +1,8 @@
 // Package surface runs the active stage: paced crawling, HTML harvest,
 // bundle mining (chunk graph, routes, dependencies, source maps,
-// secrets, tech fingerprints, custom fields), doc-path probing, and the
-// pulse liveness checks. Everything is gate-filtered before entry.
+// secrets, tech fingerprints, custom fields), doc-path probing,
+// wordlist enumeration, and the pulse liveness checks. Everything is
+// gate-filtered before entry.
 package surface
 
 import (

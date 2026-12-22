@@ -114,6 +114,42 @@ func TestDorkDefaultsLoad(t *testing.T) {
 	}
 }
 
+func TestEnumDefaultsLoad(t *testing.T) {
+	cfg, err := LoadDefault()
+	if err != nil {
+		t.Fatalf("LoadDefault: %v", err)
+	}
+	if !cfg.Enum.Enabled {
+		t.Fatal("enum.enabled default must be true")
+	}
+	if cfg.Enum.MaxHosts != 50 || cfg.Enum.MaxRequests != 2000 || cfg.Enum.BaselineProbes != 3 {
+		t.Fatalf("enum cap defaults wrong: %+v", cfg.Enum)
+	}
+}
+
+func TestValidationRejectsBadEnumValues(t *testing.T) {
+	tests := []struct {
+		from string
+		to   string
+		want string
+	}{
+		{`baseline_probes = 3`, `baseline_probes = 1`, "at least 2"},
+		{`burst = 4`, `burst = 99`, "exceeds the ceiling"},
+		{
+			"max_requests_per_second = 2.0\nburst = 4",
+			"max_requests_per_second = 99.0\nburst = 4",
+			"exceeds the ceiling",
+		},
+	}
+	for _, test := range tests {
+		dir := writeConfigDir(t, strings.Replace(defaultConfigTOML, test.from, test.to, 1))
+		_, err := Load(dir)
+		if err == nil || !strings.Contains(err.Error(), test.want) {
+			t.Fatalf("%s: got %v, want error containing %q", test.to, err, test.want)
+		}
+	}
+}
+
 // writeConfigDir materializes a config tree with the given content as
 // its default.toml.
 func writeConfigDir(t *testing.T, content string) string {

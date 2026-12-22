@@ -145,6 +145,13 @@ type APISpecPath struct {
 	Kind string
 }
 
+// EnumPath is one wordlist path candidate the enum stage probes on
+// crawlable hosts.
+type EnumPath struct {
+	Name string
+	Path string
+}
+
 // HostTag names one semantic host tag and its match signals.
 type HostTag struct {
 	Name          string
@@ -321,6 +328,9 @@ type Sets struct {
 	// APISpecPaths lists the well-known spec paths the spec stage
 	// probes on crawlable hosts.
 	APISpecPaths []APISpecPath
+	// EnumPaths lists the wordlist path candidates the enum stage
+	// probes on crawlable hosts.
+	EnumPaths []EnumPath
 	// HostTags carry the token, CNAME-suffix, and port signals that
 	// derive semantic host tags.
 	HostTags []HostTag

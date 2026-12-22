@@ -11,15 +11,15 @@ func TestShippedEvidenceTablesLoad(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load shipped defaults: %v", err)
 	}
-	if len(sets.APISpecPaths) == 0 || len(sets.HostTags) == 0 ||
+	if len(sets.APISpecPaths) == 0 || len(sets.EnumPaths) == 0 || len(sets.HostTags) == 0 ||
 		len(sets.EndpointPatterns) == 0 || len(sets.DenialShapes) == 0 ||
 		len(sets.AuthHeaderHints) == 0 || len(sets.RouteParsers) == 0 ||
 		len(sets.Bundlers) == 0 || len(sets.DedupParams) == 0 ||
 		len(sets.CookieFingerprints) == 0 || len(sets.HeaderFingerprints) == 0 ||
 		len(sets.MailFingerprints) == 0 || len(sets.SinkPatterns) == 0 {
-		t.Fatalf("evidence tables empty: specs=%d tags=%d endpoints=%d denial=%d auth=%d "+
+		t.Fatalf("evidence tables empty: specs=%d enum=%d tags=%d endpoints=%d denial=%d auth=%d "+
 			"routes=%d bundlers=%d dedup=%d cookies=%d headers=%d mail=%d sinks=%d",
-			len(sets.APISpecPaths), len(sets.HostTags), len(sets.EndpointPatterns),
+			len(sets.APISpecPaths), len(sets.EnumPaths), len(sets.HostTags), len(sets.EndpointPatterns),
 			len(sets.DenialShapes), len(sets.AuthHeaderHints), len(sets.RouteParsers),
 			len(sets.Bundlers), len(sets.DedupParams), len(sets.CookieFingerprints),
 			len(sets.HeaderFingerprints), len(sets.MailFingerprints), len(sets.SinkPatterns))
@@ -36,6 +36,12 @@ func TestShippedEvidenceTablesLoad(t *testing.T) {
 	for _, path := range sets.APISpecPaths {
 		if !strings.HasPrefix(path.Path, "/") || strings.Contains(path.Path, "://") {
 			t.Fatalf("bad spec path %+v", path)
+		}
+	}
+	for _, path := range sets.EnumPaths {
+		if !strings.HasPrefix(path.Path, "/") || strings.Contains(path.Path, "://") ||
+			strings.Contains(path.Path, "..") {
+			t.Fatalf("bad enum path %+v", path)
 		}
 	}
 	publicSecrets := 0
@@ -77,6 +83,71 @@ kind = "openapi"
 	})
 	if _, err := loadFrom(t, dir); err == nil {
 		t.Fatal("absolute URL spec path must fail validation")
+	}
+}
+
+func TestEnumPathValidation(t *testing.T) {
+	cases := map[string]string{
+		"absolute url": "https://example.com/admin",
+		"relative":     "admin",
+		"root":         "/",
+		"traversal":    "/admin/../secret",
+		"query":        "/admin?x=1",
+		"fragment":     "/admin#frag",
+		"whitespace":   "/admin panel",
+	}
+	for name, path := range cases {
+		dir := writeDir(t, map[string]string{
+			"base/enum-paths.toml": `
+schema_version = 1
+
+[[enum_path]]
+name = "bad"
+path = "` + path + `"
+`,
+		})
+		if _, err := loadFrom(t, dir); err == nil {
+			t.Fatalf("%s: bad enum path %q must fail validation", name, path)
+		}
+	}
+	dir := writeDir(t, map[string]string{"base/enum-paths.toml": `
+schema_version = 1
+
+[[enum_path]]
+name = "  "
+path = "/admin"
+`})
+	if _, err := loadFrom(t, dir); err == nil {
+		t.Fatal("blank enum_path name must fail validation")
+	}
+	dir = writeDir(t, map[string]string{"base/enum-paths.toml": `
+schema_version = 1
+
+[[enum_path]]
+name = "admin-a"
+path = "/admin"
+
+[[enum_path]]
+name = "admin-b"
+path = "/admin"
+`})
+	if _, err := loadFrom(t, dir); err == nil {
+		t.Fatal("duplicate enum_path path must fail validation")
+	}
+	validDir := writeDir(t, map[string]string{"base/enum-paths.toml": `
+schema_version = 1
+
+[[enum_path]]
+name = "admin"
+path = "/admin"
+`})
+	validSets, err := loadFrom(t, validDir)
+	if err != nil {
+		t.Fatalf("valid enum path rejected: %v", err)
+	}
+	if len(validSets.EnumPaths) != 1 || validSets.EnumPaths[0].Name != "admin" ||
+		validSets.EnumPaths[0].Path != "/admin" {
+		t.Fatalf("valid enum paths = %+v", validSets.EnumPaths)
 	}
 }
 

@@ -115,6 +115,11 @@ func (d *DB) ListDelta(ctx context.Context, runID int64, kind, query string, lim
 			`SELECT 'cat_new' AS kind, name AS key, url AS detail
 			 FROM cats WHERE first_run_id = ?`,
 			"name", 1},
+		{"enum_path_new",
+			`SELECT 'enum_path_new' AS kind, url AS key,
+			        printf('%d %s', status_code, kind) AS detail
+			 FROM enum_paths WHERE first_run_id = ?`,
+			"url", 1},
 	}
 
 	var parts []string

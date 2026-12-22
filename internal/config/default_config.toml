@@ -256,6 +256,32 @@ max_workers = 4
 max_requests_per_second = 10.0
 burst = 20
 
+[enum]
+
+# Wordlist path enumeration over the [[enum_path]] signature table
+# (signatures base file enum-paths.toml, extendable via operator
+# overlays). This switch lets an operator disable the lane entirely.
+enabled = true
+
+# Host cap per run; api/graphql-tagged hosts first, then alphabetical.
+max_hosts = 50
+
+# Total request budget per run, baseline probes included. Hosts are
+# probed in priority order until the budget is spent.
+max_requests = 2000
+
+# Random nonexistent paths probed per host to calibrate the baseline
+# response shape before wordlist candidates compare against it.
+baseline_probes = 3
+
+# Response body cap for one enumeration request.
+max_body_bytes = 524288
+
+# Request pacing for baseline and candidate probes.
+max_requests_per_second = 2.0
+burst = 4
+jitter = 0.5
+
 [cve]
 
 nvd_pace_seconds = 6.5

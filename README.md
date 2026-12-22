@@ -110,7 +110,7 @@ feature; the tools your agent can't remember are the tools it will not use.
   `source_health`, `catch_all`, `crawl_health`, `delta`, `specs`,
   `spec_routes`, `api_versions`, `params`, `id_shapes`, `host_tags`,
   `grammar`, `resolution`, `headers`, `cookies`, `auth_headers`,
-  `sinks`, `cats`. The `scope`
+  `sinks`, `cats`, `enum_paths`. The `scope`
   section lists the accepted allowlist entries with their mode
   (`include`, `exclude`) and the run that set them; no rows means the
   apex default was running, which is worth knowing before you
@@ -126,6 +126,14 @@ feature; the tools your agent can't remember are the tools it will not use.
   deletes the database. `confirm=true` required, `domain="all"` clears
   everything. There is no undo, no trash can, no heartfelt apology.
   Think first.
+
+The wordlist lane is signature data, not a tool argument: `scout`
+runs an `enum` stage after the crawl when `[enum] enabled` is on and
+the `[[enum_path]]` table (`signatures/base/enum-paths.toml`, extended
+by operator overlays) holds candidates. Each crawlable in-scope host
+is probed against a calibrated absent-path baseline, and answers that
+differ from the baseline land in the `enum_paths` section; hosts,
+requests, and pacing stay bounded by the `[enum]` config section.
 
 ## Quickstart
 
@@ -270,14 +278,14 @@ sever/
     ├── ip/              Stage 2: PTR, ASN, fronting, InternetDB, RIPEstat.
     ├── gate/            Stage 3: the classifier. Six classes, scope overlay on the action.
     ├── catchall/        Stage 4: per-zone catch-all baselines; hall of mirrors filtered.
-    ├── surface/         Stage 5: crawl, mine bundles, secrets, forms, specs, and tags; probe API specs; pulse archives.
+    ├── surface/         Stage 5: crawl, mine bundles, secrets, forms, specs, and tags; probe API specs; wordlist enumeration; pulse archives.
     ├── takeover/        Stage 7: one GET per candidate; dangling CNAMEs skip.
     ├── nmap/            Optional lane C: 18 pinned ports, three NSE scripts.
     ├── cve/             Stage 8: NVD, OSV, KEV-first. Where the bodies are.
     ├── fetch/           The one door for outbound HTTP. No side doors. Ever.
     ├── scope/           The pure scope matcher. The bouncer does not take bribes.
     ├── cidrs/           Proxy-edge CIDR feeds, cached, fail-soft to last-good.
-    ├── signatures/      The data layer: patterns, secrets, attribution, spec paths, route parsers, bundler fingerprints, sink patterns, cat sightings.
+    ├── signatures/      The data layer: patterns, secrets, attribution, spec paths, enum paths, route parsers, bundler fingerprints, sink patterns, cat sightings.
     ├── config/          Paths, seeding, layered decode. Unknown keys fail loud.
     └── store/           One SQLite DB per target. Everything learned is kept.
 ```
@@ -301,16 +309,7 @@ See LICENSE and NOTICE for the attribution details.
 
 Got a few tricks left up my sleeve. :b
 
-1. **Route-probing content discovery.** There is no dirbusting lane in
-   sever today, and there will be no ffuf volume in sever tomorrow;
-   that tool belongs to the operator's own kit. What sever will do,
-   bounded and paced and on its own terms: the routes already mined
-   from bundles get probed on sibling customer hosts in the same
-   target. The application told its own bundle where it lives. That is
-   not a guess; that is a tip-off, and the first version acts on it
-   with the restraint of a professional.
-
-2. **Headless JS render lane.** The crawl parses static HTML, and a
+1. **Headless JS render lane.** The crawl parses static HTML, and a
    SPA that builds its navigation client-side is a locked door to it.
    Bundle mining compensates (routes, endpoints, form leads pulled
    out of the JavaScript) but nothing executes the page and watches
@@ -320,3 +319,9 @@ Got a few tricks left up my sleeve. :b
    last. Some doors you leave shut until you are sure you want to open
    them.
 
+2. **Local JS bundle and source-map mirror.** Bundle mining reads the
+   scripts in flight and keeps the extracted evidence, but the files
+   themselves are gone once the crawl ends. A bounded lane would save
+   each in-scope bundle alongside its source maps under the target's
+   local workspace for offline review, with the same scope checks and
+   per-host limits as the crawler.
