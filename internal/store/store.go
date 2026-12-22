@@ -1,7 +1,8 @@
-// Package store owns the per-target SQLite databases: one file at
-// <data>/sever/targets/<domain>.db, WAL mode, incremental upserts.
-// A run never rewrites the database wholesale; every stage writes rows
-// as they arrive so partial results survive cancel and restart.
+// Package store owns the per-target SQLite databases: one directory
+// per domain at <data>/sever/targets/<domain>/, holding target.db in
+// WAL mode plus a content-addressed blobs subdirectory. A run never
+// rewrites the database wholesale; every stage writes rows as they
+// arrive so partial results survive cancel and restart.
 package store
 
 import (
@@ -11,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"unicode"
 
 	_ "modernc.org/sqlite"
@@ -19,6 +21,7 @@ import (
 // Store opens and manages per-target databases.
 type Store struct {
 	targetsDir string
+	layoutMu   sync.Mutex
 }
 
 // New creates the store rooted at targetsDir, creating the directory
@@ -61,7 +64,25 @@ func (s *Store) Open(ctx context.Context, domain string) (*DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	path := filepath.Join(s.targetsDir, cleaned+".db")
+	targetDir := filepath.Join(s.targetsDir, cleaned)
+	path := filepath.Join(targetDir, "target.db")
+	blobsDir := filepath.Join(targetDir, "blobs")
+
+	s.layoutMu.Lock()
+	err = func() error {
+		defer s.layoutMu.Unlock()
+		if err := migrateLegacyLayout(s.targetsDir, cleaned, targetDir, path); err != nil {
+			return err
+		}
+		if err := os.MkdirAll(blobsDir, 0o755); err != nil {
+			return fmt.Errorf("creating blobs dir for %s: %w", cleaned, err)
+		}
+		return nil
+	}()
+	if err != nil {
+		return nil, err
+	}
+
 	dsn := "file:" + path +
 		"?_txlock=immediate&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)" +
 		"&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)"
@@ -77,18 +98,78 @@ func (s *Store) Open(ctx context.Context, domain string) (*DB, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("migrating %s: %w", path, err)
 	}
-	return &DB{db: db}, nil
+	return &DB{db: db, blobsDir: blobsDir}, nil
 }
 
-// Delete removes the target database file (WAL and SHM sidecars
-// included). The run registry must have stopped any active run first.
+// migrateLegacyLayout moves a flat <domain>.db database and its WAL/SHM
+// sidecars into the per-domain directory. Sidecars move first so an
+// interrupted migration leaves the legacy database in place and can be
+// retried on the next open.
+func migrateLegacyLayout(targetsDir, cleaned, targetDir, targetPath string) error {
+	legacyBase := filepath.Join(targetsDir, cleaned+".db")
+	legacyExists, err := pathExists(legacyBase)
+	if err != nil {
+		return err
+	}
+	targetExists, err := pathExists(targetPath)
+	if err != nil {
+		return err
+	}
+	if legacyExists && targetExists {
+		return fmt.Errorf("both legacy %s and %s exist; resolve the duplicate before opening %s",
+			legacyBase, targetPath, cleaned)
+	}
+	if !legacyExists {
+		return nil
+	}
+	if err := os.MkdirAll(targetDir, 0o755); err != nil {
+		return fmt.Errorf("creating target dir for %s: %w", cleaned, err)
+	}
+	for _, suffix := range []string{"-wal", "-shm"} {
+		if err := moveIfExists(legacyBase+suffix, targetPath+suffix); err != nil {
+			return fmt.Errorf("migrating %s%s: %w", cleaned, suffix, err)
+		}
+	}
+	if err := moveIfExists(legacyBase, targetPath); err != nil {
+		return fmt.Errorf("migrating %s: %w", cleaned, err)
+	}
+	return nil
+}
+
+func pathExists(path string) (bool, error) {
+	if _, err := os.Stat(path); err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf("stat %s: %w", path, err)
+	}
+	return true, nil
+}
+
+func moveIfExists(source, destination string) error {
+	if err := os.Rename(source, destination); err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	return nil
+}
+
+// Delete removes the target directory (database, blobs, and sidecars
+// included) plus any remaining legacy flat database files. The run
+// registry must have stopped any active run first.
 func (s *Store) Delete(domain string) error {
 	cleaned, err := sanitizeDomain(domain)
 	if err != nil {
 		return err
 	}
-	base := filepath.Join(s.targetsDir, cleaned+".db")
-	for _, path := range []string{base, base + "-wal", base + "-shm"} {
+	targetDir := filepath.Join(s.targetsDir, cleaned)
+	if err := os.RemoveAll(targetDir); err != nil {
+		return fmt.Errorf("removing %s: %w", targetDir, err)
+	}
+	legacyBase := filepath.Join(s.targetsDir, cleaned+".db")
+	for _, path := range []string{legacyBase, legacyBase + "-wal", legacyBase + "-shm"} {
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			return fmt.Errorf("removing %s: %w", path, err)
 		}
@@ -102,19 +183,34 @@ func (s *Store) List() ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reading targets dir: %w", err)
 	}
+	seen := map[string]bool{}
 	var domains []string
+	add := func(domain string) {
+		if domain == "" || seen[domain] {
+			return
+		}
+		seen[domain] = true
+		domains = append(domains, domain)
+	}
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".db") {
+		name := entry.Name()
+		if entry.IsDir() {
+			if _, err := os.Stat(filepath.Join(s.targetsDir, name, "target.db")); err == nil {
+				add(name)
+			}
 			continue
 		}
-		domains = append(domains, strings.TrimSuffix(entry.Name(), ".db"))
+		if strings.HasSuffix(name, ".db") {
+			add(strings.TrimSuffix(name, ".db"))
+		}
 	}
 	return domains, nil
 }
 
 // DB is one target database.
 type DB struct {
-	db *sql.DB
+	db       *sql.DB
+	blobsDir string
 }
 
 // Close releases the handle.

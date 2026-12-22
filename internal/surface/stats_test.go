@@ -19,12 +19,13 @@ type statsMiner struct {
 }
 
 func (m *statsMiner) Page(_ context.Context, _ store.Page, _ Harvested) { m.pages++ }
-func (m *statsMiner) Bundle(_ context.Context, _, _ string, _ []byte, _ int, _ string) {
+func (m *statsMiner) Bundle(_ context.Context, _, _ string, _ []byte, _ int, _ bool, _ string) {
 	m.bundles++
 }
-func (m *statsMiner) SourceMap(_ context.Context, _ store.SourceMap)     {}
-func (m *statsMiner) TechVersion(_ context.Context, _ store.TechVersion) {}
-func (m *statsMiner) Doc(_ context.Context, _ store.Doc)                 {}
+func (m *statsMiner) SourceMap(_ context.Context, _ store.SourceMap, _ []byte) {}
+func (m *statsMiner) SourceMapAbsent(_ context.Context, _ string)              {}
+func (m *statsMiner) TechVersion(_ context.Context, _ store.TechVersion)       {}
+func (m *statsMiner) Doc(_ context.Context, _ store.Doc)                       {}
 
 // TestCrawlReportsPerHostStats pins the observability seam: a full
 // crawl ends with one OnStats call carrying the real page and bundle

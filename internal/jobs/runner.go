@@ -1133,33 +1133,34 @@ func (r *StageRunner) stageSurface(
 		return nil, err
 	}
 	miner := &recordingMiner{
-		db: db, apex: apex, sigs: deps.Sigs, cfg: deps.Config,
+		db: db, apex: apex, matcher: matcher, sigs: deps.Sigs, cfg: deps.Config,
 		runID: runID, progress: progress,
 	}
 
 	// Lane A: crawl every crawlable host fully.
 	crawler := surface.NewCrawler(deps.Fetch, deps.Sigs, surface.Limits{
-		MaxDepth:            deps.Config.Surface.CrawlMaxDepth,
-		MaxPagesPerHost:     deps.Config.Surface.MaxPagesPerHost,
-		MaxLinksPerPage:     deps.Config.Surface.MaxLinksPerPage,
-		MaxFormsPerPage:     deps.Config.Surface.MaxFormsPerPage,
-		MaxBundles:          deps.Config.Surface.MaxBundlesPerHost,
-		MaxSitemaps:         deps.Config.Surface.MaxSitemapsPerHost,
-		MaxChunksPerBundle:  deps.Config.Surface.MaxChunksPerBundle,
-		MaxTechLabels:       deps.Config.Surface.MaxTechLabelsPerPage,
-		MaxDocPaths:         deps.Config.Surface.MaxPagesPerHost,
-		MaxSecrets:          deps.Config.Surface.MaxSecretsPerSource,
-		MaxCustomFields:     deps.Config.Surface.MaxCustomFields,
-		MaxAssetVersions:    deps.Config.Surface.MaxAssetVersionsPerSource,
-		MaxHeaders:          deps.Config.Surface.MaxHeadersPerPage,
-		MaxHeaderValueBytes: deps.Config.Surface.MaxHeaderValueBytes,
-		MaxCookies:          deps.Config.Surface.MaxCookiesPerPage,
-		MaxParams:           deps.Config.Surface.MaxParamsPerSource,
-		MaxIDShapes:         deps.Config.Surface.MaxIDShapesPerSource,
-		BundleBodyMaxBytes:  deps.Config.Fetch.BundleBodyMaxBytes,
-		RatePerSecond:       deps.Config.Surface.MaxRequestsPerSecond,
-		Burst:               deps.Config.Surface.Burst,
-		Jitter:              deps.Config.Surface.CrawlJitter,
+		MaxDepth:              deps.Config.Surface.CrawlMaxDepth,
+		MaxPagesPerHost:       deps.Config.Surface.MaxPagesPerHost,
+		MaxLinksPerPage:       deps.Config.Surface.MaxLinksPerPage,
+		MaxFormsPerPage:       deps.Config.Surface.MaxFormsPerPage,
+		MaxBundles:            deps.Config.Surface.MaxBundlesPerHost,
+		MaxSitemaps:           deps.Config.Surface.MaxSitemapsPerHost,
+		MaxChunksPerBundle:    deps.Config.Surface.MaxChunksPerBundle,
+		MaxTechLabels:         deps.Config.Surface.MaxTechLabelsPerPage,
+		MaxDocPaths:           deps.Config.Surface.MaxPagesPerHost,
+		MaxSecrets:            deps.Config.Surface.MaxSecretsPerSource,
+		MaxCustomFields:       deps.Config.Surface.MaxCustomFields,
+		MaxAssetVersions:      deps.Config.Surface.MaxAssetVersionsPerSource,
+		MaxHeaders:            deps.Config.Surface.MaxHeadersPerPage,
+		MaxHeaderValueBytes:   deps.Config.Surface.MaxHeaderValueBytes,
+		MaxCookies:            deps.Config.Surface.MaxCookiesPerPage,
+		MaxParams:             deps.Config.Surface.MaxParamsPerSource,
+		MaxIDShapes:           deps.Config.Surface.MaxIDShapesPerSource,
+		BundleBodyMaxBytes:    deps.Config.Fetch.BundleBodyMaxBytes,
+		SourceMapBodyMaxBytes: deps.Config.Fetch.SourceMapBodyMaxBytes,
+		RatePerSecond:         deps.Config.Surface.MaxRequestsPerSecond,
+		Burst:                 deps.Config.Surface.Burst,
+		Jitter:                deps.Config.Surface.CrawlJitter,
 	}, miner, deps.Logger, deps.Config.Surface.MaxMapFetchesPerRun)
 	crawler.OnStats = func(ctx context.Context, stats surface.CrawlStats) {
 		progress.Logf(ctx, "surface", "info", stats.Host, "crawl stats",
@@ -1367,16 +1368,18 @@ func (r *StageRunner) stageSurface(
 // recordingMiner implements surface.Miner by writing store rows and
 // running the mining passes over bundle bodies.
 type recordingMiner struct {
-	db    *store.DB
-	apex  string
-	sigs  *signatures.Sets
-	cfg   *config.Config
-	runID int64
+	db      *store.DB
+	apex    string
+	matcher scope.Matcher
+	sigs    *signatures.Sets
+	cfg     *config.Config
+	runID   int64
 
 	progress   Progress
 	hostsDone  atomic.Int64
 	pagesDone  atomic.Int64
 	hostsTotal int64
+	blobWarned atomic.Bool
 }
 
 func (m *recordingMiner) Page(ctx context.Context, page store.Page, harvested surface.Harvested) {
@@ -1408,19 +1411,25 @@ func (m *recordingMiner) Cat(ctx context.Context, row store.CatRow) {
 }
 
 func (m *recordingMiner) Bundle(
-	ctx context.Context, bundleURL, bundleHost string, body []byte, status int, fetchErr string,
+	ctx context.Context, bundleURL, bundleHost string, body []byte, status int,
+	truncated bool, fetchErr string,
 ) {
 	bundler := ""
 	if body != nil {
 		bundler = surface.DetectBundler(body, m.sigs)
 	}
-	if err := m.db.UpsertBundle(ctx, store.Bundle{
+	storeBody := len(body) > 0 && status >= 200 && status < 300 &&
+		!truncated && m.matcher.MatchesHost(bundleHost)
+	stored, err := m.db.StoreBundle(ctx, store.Bundle{
 		URL: bundleURL, BundleHost: bundleHost, StatusCode: status,
 		Bundler: bundler, Error: fetchErr,
-	}, m.runID); err != nil {
-		return
+	}, body, storeBody, m.cfg.Storage.MaxBlobBytesPerTarget, m.runID)
+	if err != nil {
+		m.progress.Logf(ctx, "surface", "warn", bundleHost, "bundle body store failed", "%v", err)
+	} else if storeBody && !stored {
+		m.warnBlobBudget(ctx, bundleHost)
 	}
-	if body == nil {
+	if len(body) == 0 {
 		return
 	}
 	if !surface.InScope("https://"+bundleHost, m.apex) {
@@ -1552,8 +1561,38 @@ func bundleDepProvenance(source string) string {
 	return bundleDepProvenanceBanner
 }
 
-func (m *recordingMiner) SourceMap(ctx context.Context, record store.SourceMap) {
-	_ = m.db.UpsertSourceMap(ctx, record)
+func (m *recordingMiner) SourceMap(ctx context.Context, record store.SourceMap, body []byte) {
+	host := surface.URLHost(record.BundleURL)
+	storeBody := len(body) > 0 && m.matcher.MatchesHost(host)
+	if storeBody && record.MapURL != "" &&
+		(record.StatusCode < 200 || record.StatusCode >= 300) {
+		storeBody = false
+	}
+	stored, err := m.db.StoreSourceMap(ctx, record, body, storeBody,
+		m.cfg.Storage.MaxBlobBytesPerTarget)
+	if err != nil {
+		m.progress.Logf(ctx, "surface", "warn", host, "source map store failed", "%v", err)
+		return
+	}
+	if storeBody && !stored {
+		m.warnBlobBudget(ctx, host)
+	}
+}
+
+// SourceMapAbsent removes a prior stored map for one bundle: the
+// callback fires only when the crawl proved no map exists, never on
+// fetch-budget exhaustion, so evidence from earlier runs survives.
+func (m *recordingMiner) SourceMapAbsent(ctx context.Context, bundleURL string) {
+	_ = m.db.DeleteSourceMap(ctx, bundleURL)
+}
+
+func (m *recordingMiner) warnBlobBudget(ctx context.Context, host string) {
+	if !m.blobWarned.CompareAndSwap(false, true) {
+		return
+	}
+	m.progress.Logf(ctx, "surface", "warn", host, "blob storage budget reached",
+		"skipping new body storage above %d bytes per target",
+		m.cfg.Storage.MaxBlobBytesPerTarget)
 }
 
 func (m *recordingMiner) Doc(ctx context.Context, record store.Doc) {

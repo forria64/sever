@@ -7,6 +7,45 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+func newWireSession(t *testing.T) *mcp.ClientSession {
+	t.Helper()
+	h := newHarness(t)
+	srv := mcp.NewServer(&mcp.Implementation{Name: "sever-test", Version: "0"}, nil)
+	h.server.Register(srv)
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	serverDone := make(chan error, 1)
+	go func() { serverDone <- srv.Run(t.Context(), serverTransport) }()
+	client := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "0"}, nil)
+	session, err := client.Connect(t.Context(), clientTransport, nil)
+	if err != nil {
+		t.Fatalf("client connect: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = session.Close()
+		select {
+		case <-serverDone:
+		case <-t.Context().Done():
+		}
+	})
+	return session
+}
+
+func wireOutcome(t *testing.T, res *mcp.CallToolResult) ToolOutcome {
+	t.Helper()
+	if !res.IsError {
+		t.Fatalf("want error result: %+v", res)
+	}
+	wire, err := json.Marshal(res.StructuredContent)
+	if err != nil {
+		t.Fatalf("structured content marshal: %v", err)
+	}
+	var outcome ToolOutcome
+	if err := json.Unmarshal(wire, &outcome); err != nil {
+		t.Fatalf("structured content is not a JSON object: %v (%s)", err, wire)
+	}
+	return outcome
+}
+
 // TestRefusalShapeOnWire drives one refusal through a real MCP client
 // session over the in-memory transport and asserts the client sees
 // the structured outcome as a JSON object with populated fields, not
@@ -14,28 +53,7 @@ import (
 // shape after the wire round-trip. Handler-level decode tests cannot
 // catch the wire encoding, which is where it broke first.
 func TestRefusalShapeOnWire(t *testing.T) {
-	h := newHarness(t)
-	srv := mcp.NewServer(&mcp.Implementation{Name: "sever-test", Version: "0"}, nil)
-	h.server.Register(srv)
-
-	serverTransport, clientTransport := mcp.NewInMemoryTransports()
-	serverDone := make(chan error, 1)
-	go func() { serverDone <- srv.Run(t.Context(), serverTransport) }()
-
-	client := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "0"}, nil)
-	session, err := client.Connect(t.Context(), clientTransport, nil)
-	if err != nil {
-		t.Fatalf("client connect: %v", err)
-	}
-	defer func() {
-		_ = session.Close()
-		select {
-		case err := <-serverDone:
-			_ = err
-		case <-t.Context().Done():
-		}
-	}()
-
+	session := newWireSession(t)
 	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
 		Name: "view_target",
 		Arguments: map[string]any{
@@ -49,19 +67,72 @@ func TestRefusalShapeOnWire(t *testing.T) {
 	if err != nil {
 		t.Fatalf("call: %v", err)
 	}
-	if !res.IsError {
-		t.Fatalf("want error result: %+v", res)
-	}
-	wire, err := json.Marshal(res.StructuredContent)
-	if err != nil {
-		t.Fatalf("structured content marshal: %v", err)
-	}
-	var outcome ToolOutcome
-	if err := json.Unmarshal(wire, &outcome); err != nil {
-		t.Fatalf("structured content is not a JSON object: %v (%s)", err, wire)
-	}
+	outcome := wireOutcome(t, res)
 	if outcome.Status != StatusRefused || outcome.Reason != ReasonUnknownSection {
 		t.Fatalf("outcome = %+v, want refused/unknown_section", outcome)
+	}
+}
+
+func TestPullBundlesEmptyDirRefusedOnWire(t *testing.T) {
+	session := newWireSession(t)
+	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "pull_bundles",
+		Arguments: map[string]any{
+			"domain": "example.com",
+			"dir":    "",
+		},
+	})
+	if err != nil {
+		t.Fatalf("call: %v", err)
+	}
+	outcome := wireOutcome(t, res)
+	if outcome.Status != StatusRefused || outcome.Reason != ReasonInvalidDir {
+		t.Fatalf("outcome = %+v, want refused/invalid_dir", outcome)
+	}
+}
+
+func TestPullBundlesMissingDirRejectedOnWire(t *testing.T) {
+	session := newWireSession(t)
+	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "pull_bundles",
+		Arguments: map[string]any{
+			"domain": "example.com",
+		},
+	})
+	if err == nil && (res == nil || !res.IsError) {
+		t.Fatalf("missing dir must be rejected, got err=%v res=%+v", err, res)
+	}
+}
+
+func TestViewTargetBundlesAndMapsExposeBlobFields(t *testing.T) {
+	h := newHarness(t)
+	seedPullAssets(t, h.st)
+	for _, section := range []string{"bundles", "maps"} {
+		_, view, err := h.server.viewTarget(t.Context(), nil, viewTargetInput{
+			Domain: "example.com", Section: section,
+		})
+		if err != nil || view == nil {
+			t.Fatalf("view %s = %v, %v", section, view, err)
+		}
+		raw, err := json.Marshal(view)
+		if err != nil {
+			t.Fatalf("marshal %s: %v", section, err)
+		}
+		var decoded struct {
+			Rows []map[string]any `json:"rows"`
+		}
+		if err := json.Unmarshal(raw, &decoded); err != nil {
+			t.Fatalf("decode %s: %v", section, err)
+		}
+		if len(decoded.Rows) != 1 {
+			t.Fatalf("%s rows = %+v", section, decoded.Rows)
+		}
+		for _, field := range []string{"BlobHash", "SizeBytes"} {
+			value, present := decoded.Rows[0][field]
+			if !present || value == nil || value == "" {
+				t.Fatalf("%s row missing %s: %+v", section, field, decoded.Rows[0])
+			}
+		}
 	}
 }
 

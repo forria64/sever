@@ -148,12 +148,13 @@ type SurfaceConfig struct {
 
 // FetchConfig bounds single HTTP requests.
 type FetchConfig struct {
-	TimeoutSeconds     float64 `toml:"timeout_seconds"`
-	MaxRedirectHops    int     `toml:"max_redirect_hops"`
-	MaxBodyBytes       int64   `toml:"max_body_bytes"`
-	BundleBodyMaxBytes int64   `toml:"bundle_body_max_bytes"`
-	DefaultViewLimit   int     `toml:"default_view_limit"`
-	DefaultLogTail     int     `toml:"default_log_tail"`
+	TimeoutSeconds        float64 `toml:"timeout_seconds"`
+	MaxRedirectHops       int     `toml:"max_redirect_hops"`
+	MaxBodyBytes          int64   `toml:"max_body_bytes"`
+	BundleBodyMaxBytes    int64   `toml:"bundle_body_max_bytes"`
+	SourceMapBodyMaxBytes int64   `toml:"source_map_body_max_bytes"`
+	DefaultViewLimit      int     `toml:"default_view_limit"`
+	DefaultLogTail        int     `toml:"default_log_tail"`
 }
 
 // GateConfig holds the policy layer and attribution retry behavior.
@@ -191,9 +192,10 @@ type LogsConfig struct {
 	MaxEventsPerRun int `toml:"max_events_per_run"`
 }
 
-// StorageConfig caps section reads and database size.
+// StorageConfig caps section reads and stored blob size.
 type StorageConfig struct {
-	MaxSectionRecords int `toml:"max_section_records"`
+	MaxSectionRecords     int   `toml:"max_section_records"`
+	MaxBlobBytesPerTarget int64 `toml:"max_blob_bytes_per_target"`
 }
 
 // NmapConfig controls the optional lane C.
@@ -495,6 +497,7 @@ func (c *Config) Validate() error {
 	}
 	positiveInt64("fetch", "max_body_bytes", c.Fetch.MaxBodyBytes)
 	positiveInt64("fetch", "bundle_body_max_bytes", c.Fetch.BundleBodyMaxBytes)
+	positiveInt64("fetch", "source_map_body_max_bytes", c.Fetch.SourceMapBodyMaxBytes)
 	positiveInt("fetch", "default_view_limit", c.Fetch.DefaultViewLimit)
 	positiveInt("fetch", "default_log_tail", c.Fetch.DefaultLogTail)
 
@@ -561,6 +564,7 @@ func (c *Config) Validate() error {
 	positiveInt("logs", "max_events_per_run", c.Logs.MaxEventsPerRun)
 
 	positiveInt("storage", "max_section_records", c.Storage.MaxSectionRecords)
+	positiveInt64("storage", "max_blob_bytes_per_target", c.Storage.MaxBlobBytesPerTarget)
 
 	positiveFloat("nmap", "timeout_seconds", c.Nmap.TimeoutSeconds)
 	positiveInt("nmap", "max_ips_per_run", c.Nmap.MaxIPsPerRun)

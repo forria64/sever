@@ -19,10 +19,11 @@ type fakeMiner struct {
 }
 
 func (m *fakeMiner) Page(_ context.Context, _ store.Page, _ Harvested) {}
-func (m *fakeMiner) Bundle(_ context.Context, _, _ string, _ []byte, _ int, _ string) {
+func (m *fakeMiner) Bundle(_ context.Context, _, _ string, _ []byte, _ int, _ bool, _ string) {
 }
-func (m *fakeMiner) SourceMap(_ context.Context, _ store.SourceMap)     {}
-func (m *fakeMiner) TechVersion(_ context.Context, _ store.TechVersion) {}
+func (m *fakeMiner) SourceMap(_ context.Context, _ store.SourceMap, _ []byte) {}
+func (m *fakeMiner) SourceMapAbsent(_ context.Context, _ string)              {}
+func (m *fakeMiner) TechVersion(_ context.Context, _ store.TechVersion)       {}
 func (m *fakeMiner) Doc(_ context.Context, record store.Doc) {
 	m.docs = append(m.docs, record)
 }

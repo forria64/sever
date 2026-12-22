@@ -2,7 +2,7 @@
 //
 // Startup: resolve paths, rewrite the binary-owned base layer on disk,
 // load and validate the config, compile the signature sets, run restart
-// recovery, wire the stage composition, then serve the six MCP tools
+// recovery, wire the stage composition, then serve the seven MCP tools
 // until the client disconnects.
 package main
 
@@ -168,7 +168,7 @@ func run() error {
 }
 
 // version is the reported server version.
-const version = "6.0.0"
+const version = "7.0.0"
 
 // userAgent composes the version constant so a bump cannot drift.
 const userAgent = "github.com/forria/sever/" + version + " (recon-target-only)"

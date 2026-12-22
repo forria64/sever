@@ -97,6 +97,8 @@ CREATE TABLE IF NOT EXISTS docs (
 	status_code        INTEGER NOT NULL DEFAULT 0,
 	bundler            TEXT NOT NULL DEFAULT '',
 	body_hash          TEXT NOT NULL DEFAULT '',
+	blob_hash          TEXT NOT NULL DEFAULT '',
+	size_bytes         INTEGER NOT NULL DEFAULT 0,
 	error              TEXT NOT NULL DEFAULT '',
 	first_run_id       INTEGER NOT NULL DEFAULT 0,
 	last_changed_run_id INTEGER NOT NULL DEFAULT 0
@@ -125,6 +127,8 @@ CREATE TABLE IF NOT EXISTS js_source_maps (
 	status_code   INTEGER NOT NULL DEFAULT 0,
 	source_count  INTEGER NOT NULL DEFAULT 0,
 	secret_labels TEXT NOT NULL DEFAULT '',
+	blob_hash     TEXT NOT NULL DEFAULT '',
+	size_bytes    INTEGER NOT NULL DEFAULT 0,
 	error         TEXT NOT NULL DEFAULT ''
 );
 
@@ -457,6 +461,22 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	}
 	if err := ensureColumn(ctx, db, "js_secrets", "confidence",
 		`ALTER TABLE js_secrets ADD COLUMN confidence TEXT NOT NULL DEFAULT ''`); err != nil {
+		return err
+	}
+	if err := ensureColumn(ctx, db, "js_bundles", "blob_hash",
+		`ALTER TABLE js_bundles ADD COLUMN blob_hash TEXT NOT NULL DEFAULT ''`); err != nil {
+		return err
+	}
+	if err := ensureColumn(ctx, db, "js_bundles", "size_bytes",
+		`ALTER TABLE js_bundles ADD COLUMN size_bytes INTEGER NOT NULL DEFAULT 0`); err != nil {
+		return err
+	}
+	if err := ensureColumn(ctx, db, "js_source_maps", "blob_hash",
+		`ALTER TABLE js_source_maps ADD COLUMN blob_hash TEXT NOT NULL DEFAULT ''`); err != nil {
+		return err
+	}
+	if err := ensureColumn(ctx, db, "js_source_maps", "size_bytes",
+		`ALTER TABLE js_source_maps ADD COLUMN size_bytes INTEGER NOT NULL DEFAULT 0`); err != nil {
 		return err
 	}
 	if err := ensureColumn(ctx, db, "runs", "done",

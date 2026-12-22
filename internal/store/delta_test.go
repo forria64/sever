@@ -7,6 +7,38 @@ import (
 	"time"
 )
 
+// TestStoredBundleBodyChangeReportsDelta pins the blob-aware bundle
+// write: a real body hash change stamps last_changed_run_id and
+// surfaces bundle_changed in the next run's delta.
+func TestStoredBundleBodyChangeReportsDelta(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	run1, err := db.StartRun(ctx, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle := Bundle{
+		URL: "https://example.com/app.js", BundleHost: "example.com", StatusCode: 200,
+	}
+	if _, err := db.StoreBundle(ctx, bundle, []byte("first body"), true, 1<<20, run1); err != nil {
+		t.Fatal(err)
+	}
+	run2, err := db.StartRun(ctx, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.StoreBundle(ctx, bundle, []byte("second body"), true, 1<<20, run2); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := db.ListDelta(ctx, run2, "bundle_changed", "", 10)
+	if err != nil {
+		t.Fatalf("ListDelta: %v", err)
+	}
+	if len(rows) != 1 || rows[0].Key != bundle.URL {
+		t.Fatalf("bundle_changed rows wrong: %+v", rows)
+	}
+}
+
 // TestDeltaStampContract pins the provenance rules the delta section
 // reads: inserts stamp first_run_id, conflicts keep it, hash or status
 // movement stamps last_changed_run_id, no-op rewrites do not, and
@@ -25,9 +57,9 @@ func TestDeltaStampContract(t *testing.T) {
 	if err := db.UpsertPage(ctx, page, 2); err != nil {
 		t.Fatalf("UpsertPage: %v", err)
 	}
-	bundle := Bundle{URL: "https://example.com/a.js", BundleHost: "example.com", StatusCode: 200, BodyHash: "b1"}
-	if err := db.UpsertBundle(ctx, bundle, 2); err != nil {
-		t.Fatalf("UpsertBundle: %v", err)
+	bundle := Bundle{URL: "https://example.com/a.js", BundleHost: "example.com", StatusCode: 200}
+	if _, err := db.StoreBundle(ctx, bundle, []byte("body one"), false, 1<<20, 2); err != nil {
+		t.Fatalf("StoreBundle: %v", err)
 	}
 
 	rows, err := db.ListDelta(ctx, 2, "", "", 100)
@@ -60,8 +92,8 @@ func TestDeltaStampContract(t *testing.T) {
 	}
 	flipped := bundle
 	flipped.StatusCode = 403
-	if err := db.UpsertBundle(ctx, flipped, 3); err != nil {
-		t.Fatalf("UpsertBundle status flip: %v", err)
+	if _, err := db.StoreBundle(ctx, flipped, []byte("body two"), false, 1<<20, 3); err != nil {
+		t.Fatalf("StoreBundle status flip: %v", err)
 	}
 	if err := db.UpsertSubdomain(ctx, "new.example.com", []string{"otx"}, now, 3); err != nil {
 		t.Fatalf("UpsertSubdomain re-seen: %v", err)

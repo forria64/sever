@@ -19,27 +19,28 @@ import (
 
 // Limits captures the crawl knobs from config.
 type Limits struct {
-	MaxDepth            int
-	MaxPagesPerHost     int
-	MaxLinksPerPage     int
-	MaxFormsPerPage     int
-	MaxBundles          int
-	MaxSitemaps         int
-	MaxChunksPerBundle  int
-	MaxTechLabels       int
-	MaxDocPaths         int
-	MaxSecrets          int
-	MaxCustomFields     int
-	MaxAssetVersions    int
-	MaxHeaders          int
-	MaxHeaderValueBytes int
-	MaxCookies          int
-	MaxParams           int
-	MaxIDShapes         int
-	BundleBodyMaxBytes  int64
-	RatePerSecond       float64
-	Burst               int
-	Jitter              float64
+	MaxDepth              int
+	MaxPagesPerHost       int
+	MaxLinksPerPage       int
+	MaxFormsPerPage       int
+	MaxBundles            int
+	MaxSitemaps           int
+	MaxChunksPerBundle    int
+	MaxTechLabels         int
+	MaxDocPaths           int
+	MaxSecrets            int
+	MaxCustomFields       int
+	MaxAssetVersions      int
+	MaxHeaders            int
+	MaxHeaderValueBytes   int
+	MaxCookies            int
+	MaxParams             int
+	MaxIDShapes           int
+	BundleBodyMaxBytes    int64
+	SourceMapBodyMaxBytes int64
+	RatePerSecond         float64
+	Burst                 int
+	Jitter                float64
 }
 
 // CrawlStats is the per-host outcome of one crawl.
@@ -58,8 +59,9 @@ const maxCatMatchesPerPage = 100
 // implementations that write records and run mining passes.
 type Miner interface {
 	Page(ctx context.Context, page store.Page, harvested Harvested)
-	Bundle(ctx context.Context, bundleURL, bundleHost string, body []byte, status int, fetchErr string)
-	SourceMap(ctx context.Context, record store.SourceMap)
+	Bundle(ctx context.Context, bundleURL, bundleHost string, body []byte, status int, truncated bool, fetchErr string)
+	SourceMap(ctx context.Context, record store.SourceMap, body []byte)
+	SourceMapAbsent(ctx context.Context, bundleURL string)
 	Doc(ctx context.Context, record store.Doc)
 	TechVersion(ctx context.Context, record store.TechVersion)
 	Cat(ctx context.Context, row store.CatRow)
@@ -409,6 +411,10 @@ const docTypeNonPath = "other"
 // modern vendor chunks).
 const defaultBundleBodyBytes = 16 << 20
 
+// defaultSourceMapBodyBytes caps one external source map fetch when the
+// config carries no cap.
+const defaultSourceMapBodyBytes = 32 << 20
+
 // mineBundle fetches one bundle, mines it, enqueues discovered chunks
 // (depth bounded only by the bundle budget and the seen set), and
 // spends the run-wide budget on external source maps.
@@ -433,14 +439,16 @@ func (c *Crawler) mineBundle(
 	result, err := c.Client.GetWithCap(ctx, bundleURL, bundleCap)
 	if err != nil {
 		c.fetchFailed(host, err.Error())
-		c.Miner.Bundle(ctx, bundleURL, bundleHost, nil, 0, err.Error())
+		c.Miner.Bundle(ctx, bundleURL, bundleHost, nil, 0, false, err.Error())
+		c.Miner.SourceMapAbsent(ctx, bundleURL)
 		return
 	}
-	c.Miner.Bundle(ctx, bundleURL, bundleHost, result.Body, result.StatusCode, "")
+	c.Miner.Bundle(ctx, bundleURL, bundleHost, result.Body, result.StatusCode, result.Truncated, "")
 
 	bundler := DetectBundler(result.Body, c.Sigs)
 	if bundler == "" && !strings.HasSuffix(bundleURL, ".js") &&
 		!strings.HasSuffix(bundleURL, ".mjs") {
+		c.Miner.SourceMapAbsent(ctx, bundleURL)
 		return
 	}
 
@@ -470,6 +478,7 @@ func (c *Crawler) mineSourceMap(
 	ctx context.Context, throttle *Throttle, bundleHost, bundleURL string, body []byte,
 ) {
 	if len(body) == 0 {
+		c.Miner.SourceMapAbsent(ctx, bundleURL)
 		return
 	}
 	tail := body
@@ -478,19 +487,22 @@ func (c *Crawler) mineSourceMap(
 	}
 	inlinePayload, mapURL, ok := ExtractSourceMapURL(tail)
 	if !ok {
+		c.Miner.SourceMapAbsent(ctx, bundleURL)
 		return
 	}
 
 	if inlinePayload != "" {
 		sourceCount, contents, err := DecodeSourceMap([]byte(inlinePayload))
-		errNote := ""
 		if err != nil {
-			errNote = err.Error()
+			c.Miner.SourceMap(ctx, store.SourceMap{
+				BundleURL: bundleURL, Error: err.Error(),
+			}, nil)
+			return
 		}
 		c.Miner.SourceMap(ctx, store.SourceMap{
 			BundleURL: bundleURL, SourceCount: sourceCount,
-			SecretLabels: sourceMapSecretLabels(contents, c.Sigs, c.Limits.MaxSecrets), Error: errNote,
-		})
+			SecretLabels: sourceMapSecretLabels(contents, c.Sigs, c.Limits.MaxSecrets),
+		}, []byte(inlinePayload))
 		return
 	}
 
@@ -499,6 +511,7 @@ func (c *Crawler) mineSourceMap(
 		// The map reference comes from attacker-controlled bundle
 		// content: it fetches only from the bundle's own host, never
 		// at an arbitrary URL.
+		c.Miner.SourceMapAbsent(ctx, bundleURL)
 		return
 	}
 	if err := throttle.Wait(ctx); err != nil {
@@ -507,29 +520,45 @@ func (c *Crawler) mineSourceMap(
 	for {
 		current := c.mapFetchesRemaining.Load()
 		if current <= 0 {
+			// Budget exhausted, not evidence of absence: a prior
+			// run's stored map must survive, so no callback fires.
 			return
 		}
 		if c.mapFetchesRemaining.CompareAndSwap(current, current-1) {
 			break
 		}
 	}
-	mapResult, err := c.Client.Get(ctx, resolved)
+	mapCap := c.Limits.SourceMapBodyMaxBytes
+	if mapCap <= 0 {
+		mapCap = defaultSourceMapBodyBytes
+	}
+	mapResult, err := c.Client.GetWithCap(ctx, resolved, mapCap)
 	if err != nil {
 		c.Miner.SourceMap(ctx, store.SourceMap{
 			BundleURL: bundleURL, MapURL: resolved, Error: err.Error(),
-		})
+		}, nil)
+		return
+	}
+	if mapResult.Truncated {
+		c.Miner.SourceMap(ctx, store.SourceMap{
+			BundleURL: bundleURL, MapURL: resolved, StatusCode: mapResult.StatusCode,
+			Error: fmt.Sprintf("source map body exceeded %d bytes cap", mapCap),
+		}, nil)
 		return
 	}
 	sourceCount, contents, decodeErr := DecodeSourceMap(mapResult.Body)
-	errNote := ""
 	if decodeErr != nil {
-		errNote = decodeErr.Error()
+		c.Miner.SourceMap(ctx, store.SourceMap{
+			BundleURL: bundleURL, MapURL: resolved, StatusCode: mapResult.StatusCode,
+			Error: decodeErr.Error(),
+		}, nil)
+		return
 	}
 	c.Miner.SourceMap(ctx, store.SourceMap{
 		BundleURL: bundleURL, MapURL: resolved, StatusCode: mapResult.StatusCode,
 		SourceCount:  sourceCount,
-		SecretLabels: sourceMapSecretLabels(contents, c.Sigs, c.Limits.MaxSecrets), Error: errNote,
-	})
+		SecretLabels: sourceMapSecretLabels(contents, c.Sigs, c.Limits.MaxSecrets),
+	}, mapResult.Body)
 }
 
 // sourceMapSecretLabels mines secret labels (no previews) over the

@@ -213,6 +213,10 @@ max_redirect_hops = 5
 max_body_bytes = 524288
 bundle_body_max_bytes = 16777216
 
+# Response body cap for one source map fetch. Maps are routinely
+# larger than page bodies, so they get their own cap.
+source_map_body_max_bytes = 33554432
+
 # Default row cap and log tail when the tool caller omits them.
 default_view_limit = 50
 default_log_tail = 50
@@ -305,6 +309,11 @@ max_events_per_run = 20000
 [storage]
 
 max_section_records = 5000
+
+# Total content-addressed bundle and source map blob bytes kept per
+# target. Once full, new bodies are skipped while metadata mining
+# continues, and the run log records one warning per run.
+max_blob_bytes_per_target = 536870912
 
 [nmap]
 
