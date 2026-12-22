@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -747,6 +748,13 @@ func TestStoreDeleteAndList(t *testing.T) {
 	}
 	_ = db.Close()
 
+	if _, err := os.Stat(filepath.Join(dir, "example.com", "target.db")); err != nil {
+		t.Fatalf("target.db missing: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "example.com", "blobs")); err != nil {
+		t.Fatalf("blobs dir missing: %v", err)
+	}
+
 	domains, err := st.List()
 	if err != nil {
 		t.Fatal(err)
@@ -756,6 +764,9 @@ func TestStoreDeleteAndList(t *testing.T) {
 	}
 	if err := st.Delete("example.com"); err != nil {
 		t.Fatalf("Delete: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "example.com")); !os.IsNotExist(err) {
+		t.Fatalf("domain dir survived delete: %v", err)
 	}
 	domains, _ = st.List()
 	if len(domains) != 0 {

@@ -7,7 +7,7 @@ credentials, stores no keys, and performs no exploitation. Port
 scanning is optional and off unless nmap is present and enabled in
 config.
 
-## The six tools
+## The seven tools
 
 - `scout` - start a background recon run for one target domain.
   Returns the run id immediately; results accumulate in the target
@@ -34,9 +34,16 @@ config.
   slice, `query` is a substring filter, `limit` caps the rows.
 - `logs` - read run log events for one target: filter by run, stage,
   level; `tail` caps the newest events returned (default 50).
-- `clear_targets` - delete one target database, or all with
-  domain `all`. An active run is cancelled first, then the file is
-  deleted. `confirm=true` is required.
+- `pull_bundles` - write stored JavaScript bundle and source map blobs
+  for one target into a named local directory. `dir` is required with
+  no default; optional `query` filters by host or URL substring and
+  `limit` caps rows. Maps land beside their bundles when the bundle is
+  part of the same pull, and `manifest.json` maps each URL to its
+  local path and hash. Reads stored blobs only.
+- `clear_targets` - delete one stored target directory and its stored
+  blobs, or all with domain `all`. An active run is cancelled first,
+  then the target directory and its stored blobs are deleted.
+  `confirm=true` is required.
 
 ## The reading loop
 
@@ -75,10 +82,12 @@ config.
 `cookies`, `auth_headers`, `sinks`, `cats`, `enum_paths`. The `query`
 parameter is a substring filter applied to the section's natural
 key; `limit` caps the rows. Column notes: `endpoints` rows carry an
-`in_scope` flag; `secrets` rows carry a `confidence` grade; `docs`
+`InScope` flag; `secrets` rows carry a `Confidence` grade; `docs`
 attribute to the doc's own host, never the containing page;
-`bundles` attribute to the bundle URL's own host; `dns` includes
-rtype `redirect` rows carrying cross-host redirect targets. The
+`bundles` attribute to the bundle URL's own host and carry
+`BlobHash` and `SizeBytes`; `maps` rows carry the same blob and size
+fields, and only newest in-scope bodies per URL are stored; `dns`
+includes rtype `redirect` rows carrying cross-host redirect targets. The
 `scope` section lists the accepted allowlist entries with their
 mode (`include`, `exclude`) and the run that set them; no rows means
 the apex default. New evidence sections: `specs` rows carry kind,
@@ -152,7 +161,7 @@ evidence.
 ## Destructive actions
 
 `clear_targets` is the only destructive tool. It refuses to run
-without `confirm=true`. A run that is active when its database is
+without `confirm=true`. A run that is active when its target is
 cleared is cancelled first; the deletion happens only after the run
 has exited. Cancel means stop-and-keep: everything written before
 the cancel survives.
@@ -162,8 +171,8 @@ the cancel survives.
 A refused or failed call returns one shape: `status` (`refused` when
 the server understood the call and declined it, `failed` when it
 tried and something broke), `reason` (`invalid_domain`,
-`invalid_scope`, `unknown_section`, `confirm_required`, `no_runs`,
-`transport`), and a human-readable `message`. Branch on the fields;
+`invalid_scope`, `invalid_dir`, `unknown_section`, `confirm_required`,
+`no_runs`, `transport`), and a human-readable `message`. Branch on the fields;
 never parse the message.
 
 ## Boundaries
@@ -171,6 +180,8 @@ never parse the message.
 - The server never takes API keys and has no exploit behavior.
 - Config and signature edits require a server restart.
 - The crawler never fetches an attacker-chosen URL.
+- `pull_bundles` reads stored blobs only and confines output paths
+  under the named directory.
 - Out-of-scope hosts are recorded, never crawled, probed,
   takeover-tested, or scanned; exclusion also follows the resolved
   addresses, so a host inside an excluded CIDR range stays untouched.

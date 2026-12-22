@@ -114,6 +114,50 @@ func TestDorkDefaultsLoad(t *testing.T) {
 	}
 }
 
+func TestStorageAndMapCapDefaultsLoad(t *testing.T) {
+	cfg, err := LoadDefault()
+	if err != nil {
+		t.Fatalf("LoadDefault: %v", err)
+	}
+	if cfg.Fetch.SourceMapBodyMaxBytes != int64(32<<20) {
+		t.Fatalf("source_map_body_max_bytes = %d", cfg.Fetch.SourceMapBodyMaxBytes)
+	}
+	if cfg.Storage.MaxBlobBytesPerTarget != int64(512<<20) {
+		t.Fatalf("max_blob_bytes_per_target = %d", cfg.Storage.MaxBlobBytesPerTarget)
+	}
+}
+
+func TestValidationRejectsNonPositiveMapAndBlobCaps(t *testing.T) {
+	tests := []struct {
+		name string
+		old  string
+		new  string
+		want string
+	}{
+		{
+			name: "map cap zero",
+			old:  "source_map_body_max_bytes = 33554432",
+			new:  "source_map_body_max_bytes = 0",
+			want: "source_map_body_max_bytes",
+		},
+		{
+			name: "blob cap negative",
+			old:  "max_blob_bytes_per_target = 536870912",
+			new:  "max_blob_bytes_per_target = -1",
+			want: "max_blob_bytes_per_target",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			dir := writeConfigDir(t, strings.Replace(defaultConfigTOML, test.old, test.new, 1))
+			_, err := Load(dir)
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("want error naming %s, got %v", test.want, err)
+			}
+		})
+	}
+}
+
 func TestEnumDefaultsLoad(t *testing.T) {
 	cfg, err := LoadDefault()
 	if err != nil {

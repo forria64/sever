@@ -13,6 +13,7 @@ import (
 	"github.com/forria/sever/internal/cve"
 	"github.com/forria/sever/internal/fetch"
 	"github.com/forria/sever/internal/gate"
+	"github.com/forria/sever/internal/scope"
 	"github.com/forria/sever/internal/signatures"
 	"github.com/forria/sever/internal/store"
 	"github.com/forria/sever/internal/surface"
@@ -252,6 +253,240 @@ func TestExpandASNSSkipsProxyEdges(t *testing.T) {
 	}
 	if skipEvents != 1 {
 		t.Fatalf("expansion skipped events = %d, want 1: %+v", skipEvents, events)
+	}
+}
+
+func newBlobRecordingMiner(
+	t *testing.T, includes []string, budget int64,
+) (*store.DB, *recordingMiner, context.Context) {
+	t.Helper()
+	cfg, err := config.LoadDefault()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if budget > 0 {
+		cfg.Storage.MaxBlobBytesPerTarget = budget
+	}
+	matcher, err := scope.Parse(includes, nil, "example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.New(filepath.Join(t.TempDir(), "targets"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	db, err := st.Open(ctx, "example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	runID, err := db.StartRun(ctx, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	miner := &recordingMiner{
+		db: db, apex: "example.com", matcher: matcher, sigs: &signatures.Sets{},
+		cfg: cfg, runID: runID, progress: Progress{Store: db, RunID: runID},
+	}
+	return db, miner, ctx
+}
+
+func TestRecordingMinerStoresBodiesByScopeStatusAndTruncation(t *testing.T) {
+	db, miner, ctx := newBlobRecordingMiner(t, []string{"www.example.com"}, 1<<20)
+	miner.Bundle(ctx, "https://www.example.com/app.js", "www.example.com",
+		[]byte("first body"), http.StatusOK, false, "")
+	miner.Bundle(ctx, "https://cdn.example.com/app.js", "cdn.example.com",
+		[]byte("other host"), http.StatusOK, false, "")
+	miner.Bundle(ctx, "https://www.example.com/404.js", "www.example.com",
+		[]byte("not found body"), http.StatusNotFound, false, "")
+	miner.Bundle(ctx, "https://www.example.com/trunc.js", "www.example.com",
+		[]byte("truncated body"), http.StatusOK, true, "")
+
+	rows, err := db.ListBundles(ctx, "", 10)
+	if err != nil || len(rows) != 4 {
+		t.Fatalf("ListBundles = %+v, %v", rows, err)
+	}
+	byURL := map[string]store.Bundle{}
+	for _, row := range rows {
+		byURL[row.URL] = row
+	}
+	stored := byURL["https://www.example.com/app.js"]
+	if stored.BlobHash == "" {
+		t.Fatalf("in-scope 2xx body not stored: %+v", stored)
+	}
+	if body, err := db.ReadBlob(stored.BlobHash); err != nil || string(body) != "first body" {
+		t.Fatalf("stored body = %q, %v", body, err)
+	}
+	for _, url := range []string{
+		"https://cdn.example.com/app.js",
+		"https://www.example.com/404.js",
+		"https://www.example.com/trunc.js",
+	} {
+		if byURL[url].BlobHash != "" {
+			t.Fatalf("out-of-policy bundle stored blob: %+v", byURL[url])
+		}
+		if byURL[url].BodyHash == "" {
+			t.Fatalf("observed body hash missing: %+v", byURL[url])
+		}
+	}
+}
+
+func TestRecordingMinerSourceMapScopeGate(t *testing.T) {
+	db, miner, ctx := newBlobRecordingMiner(t, []string{"www.example.com"}, 1<<20)
+	body := []byte(`{"version":3}`)
+	miner.SourceMap(ctx, store.SourceMap{
+		BundleURL:  "https://cdn.example.com/app.js",
+		MapURL:     "https://cdn.example.com/app.js.map",
+		StatusCode: http.StatusOK,
+	}, body)
+	miner.SourceMap(ctx, store.SourceMap{
+		BundleURL:  "https://www.example.com/app.js",
+		MapURL:     "https://www.example.com/app.js.map",
+		StatusCode: http.StatusOK,
+	}, body)
+	maps, err := db.ListSourceMaps(ctx, 10)
+	if err != nil || len(maps) != 2 {
+		t.Fatalf("ListSourceMaps = %+v, %v", maps, err)
+	}
+	for _, row := range maps {
+		switch row.BundleURL {
+		case "https://cdn.example.com/app.js":
+			if row.BlobHash != "" {
+				t.Fatalf("out-of-scope map stored blob: %+v", row)
+			}
+		case "https://www.example.com/app.js":
+			if row.BlobHash == "" {
+				t.Fatalf("in-scope map missing blob: %+v", row)
+			}
+		default:
+			t.Fatalf("unexpected map row: %+v", row)
+		}
+	}
+}
+
+func TestRecordingMinerReplacesBundlesAndMapsAndCleansOldBlobs(t *testing.T) {
+	db, miner, ctx := newBlobRecordingMiner(t, nil, 1<<20)
+	miner.Bundle(ctx, "https://www.example.com/app.js", "www.example.com",
+		[]byte("old bundle"), http.StatusOK, false, "")
+	rows, err := db.ListBundles(ctx, "", 10)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("ListBundles = %+v, %v", rows, err)
+	}
+	oldHash := rows[0].BlobHash
+	miner.Bundle(ctx, "https://www.example.com/app.js", "www.example.com",
+		[]byte("new bundle"), http.StatusOK, false, "")
+	rows, err = db.ListBundles(ctx, "", 10)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("ListBundles after replace = %+v, %v", rows, err)
+	}
+	if rows[0].BlobHash == oldHash {
+		t.Fatalf("bundle body was not replaced: %+v", rows[0])
+	}
+	if err := db.CheckBlob(oldHash); err == nil {
+		t.Fatal("old bundle blob survived replacement")
+	}
+	miner.Bundle(ctx, "https://www.example.com/app.js", "www.example.com",
+		nil, 0, false, "fetch failed")
+	rows, err = db.ListBundles(ctx, "", 10)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("ListBundles after failure = %+v, %v", rows, err)
+	}
+	if rows[0].BlobHash != "" {
+		t.Fatalf("failed fetch left blob reference: %+v", rows[0])
+	}
+
+	miner.SourceMap(ctx, store.SourceMap{
+		BundleURL:  "https://www.example.com/app.js",
+		MapURL:     "https://www.example.com/app.js.map",
+		StatusCode: http.StatusOK,
+	}, []byte(`{"version":3}`))
+	maps, err := db.ListSourceMaps(ctx, 10)
+	if err != nil || len(maps) != 1 || maps[0].BlobHash == "" {
+		t.Fatalf("external map not stored: %+v, %v", maps, err)
+	}
+	mapHash := maps[0].BlobHash
+	miner.SourceMap(ctx, store.SourceMap{
+		BundleURL:  "https://www.example.com/app.js",
+		MapURL:     "https://www.example.com/app.js.map",
+		StatusCode: http.StatusNotFound,
+	}, []byte("not found"))
+	maps, err = db.ListSourceMaps(ctx, 10)
+	if err != nil || len(maps) != 1 {
+		t.Fatalf("ListSourceMaps after non-2xx = %+v, %v", maps, err)
+	}
+	if maps[0].BlobHash != "" {
+		t.Fatalf("non-2xx map stored blob: %+v", maps[0])
+	}
+	if err := db.CheckBlob(mapHash); err == nil {
+		t.Fatal("old map blob survived non-2xx replacement")
+	}
+	miner.SourceMap(ctx, store.SourceMap{
+		BundleURL: "https://www.example.com/app.js",
+	}, []byte(`{"version":3}`))
+	maps, err = db.ListSourceMaps(ctx, 10)
+	if err != nil || len(maps) != 1 {
+		t.Fatalf("ListSourceMaps after inline = %+v, %v", maps, err)
+	}
+	if maps[0].BlobHash == "" || maps[0].MapURL != "" {
+		t.Fatalf("inline map not stored: %+v", maps[0])
+	}
+	inlineHash := maps[0].BlobHash
+	miner.SourceMapAbsent(ctx, "https://www.example.com/app.js")
+	maps, err = db.ListSourceMaps(ctx, 10)
+	if err != nil || len(maps) != 0 {
+		t.Fatalf("absent map row survived: %+v, %v", maps, err)
+	}
+	if err := db.CheckBlob(inlineHash); err == nil {
+		t.Fatal("inline map blob survived absent callback")
+	}
+}
+
+func TestRecordingMinerSourceMapAbsentKeepsPriorStoredMap(t *testing.T) {
+	db, miner, ctx := newBlobRecordingMiner(t, nil, 1<<20)
+	miner.SourceMap(ctx, store.SourceMap{
+		BundleURL:  "https://www.example.com/app.js",
+		MapURL:     "https://www.example.com/app.js.map",
+		StatusCode: http.StatusOK,
+	}, []byte(`{"version":3}`))
+	maps, err := db.ListSourceMaps(ctx, 10)
+	if err != nil || len(maps) != 1 || maps[0].BlobHash == "" {
+		t.Fatalf("prior stored map missing: %+v, %v", maps, err)
+	}
+	miner.SourceMapAbsent(ctx, "https://www.example.com/app.js")
+	maps, err = db.ListSourceMaps(ctx, 10)
+	if err != nil || len(maps) != 0 {
+		t.Fatalf("proved-absent callback must remove the stored map: %+v, %v", maps, err)
+	}
+}
+
+func TestRecordingMinerBudgetSkipsBodyAndLogsOnce(t *testing.T) {
+	db, miner, ctx := newBlobRecordingMiner(t, nil, 4)
+	miner.Bundle(ctx, "https://www.example.com/a.js", "www.example.com",
+		[]byte("too large for budget"), http.StatusOK, false, "")
+	miner.Bundle(ctx, "https://www.example.com/b.js", "www.example.com",
+		[]byte("also too large"), http.StatusOK, false, "")
+	rows, err := db.ListBundles(ctx, "", 10)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("ListBundles = %+v, %v", rows, err)
+	}
+	for _, row := range rows {
+		if row.BlobHash != "" || row.BodyHash == "" {
+			t.Fatalf("budget skip row wrong: %+v", row)
+		}
+	}
+	events, err := db.ListLogEvents(ctx, store.LogFilter{RunID: miner.runID, Tail: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	warnings := 0
+	for _, event := range events {
+		if event.Event == "blob storage budget reached" {
+			warnings++
+		}
+	}
+	if warnings != 1 {
+		t.Fatalf("budget warnings = %d, want 1: %+v", warnings, events)
 	}
 }
 

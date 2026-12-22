@@ -37,7 +37,7 @@ headache, and the actual finding was in line 38,113.
 
 *SEVER* exists because that workflow is *insane*.
 
-It is a recon MCP server: six tools over stdio, one call starts a
+It is a recon MCP server: seven tools over stdio, one call starts a
 multi-stage background run per target, and the machine does the
 bleeding and sweating while the agent sleeps. Then it hands it a database of
 organized evidence.
@@ -58,9 +58,9 @@ This is a scout with binoculars, not a burglar with a crowbar,
 and the day it becomes the latter is the day you should
 build your own automation instead.
 
-## The six tools
+## The seven tools
 
-Everything you will ever need. Nothing else exists. Six is a
+Everything you will ever need. Nothing else exists. Seven is a
 feature; the tools your agent can't remember are the tools it will not use.
 
 - `scout(domain)`: one call and the thing is already moving. The run
@@ -122,9 +122,17 @@ feature; the tools your agent can't remember are the tools it will not use.
   filters. The gate decisions, the degradations, the stalls, all in
   here. Tail defaults to the newest 50.
 
+- `pull_bundles(domain, dir, query, limit)`: writes stored JavaScript
+  bundle and source map blobs into the local directory named by `dir`
+  (required, no default). Optional `query` filters by host or URL
+  substring and `limit` caps rows; maps land beside their bundles when
+  the bundle is part of the same pull, and `manifest.json` maps each
+  URL to its local path and hash. Reads stored blobs only.
+
 - `clear_targets(domain, confirm)`: cancels the active run, then
-  deletes the database. `confirm=true` required, `domain="all"` clears
-  everything. There is no undo, no trash can, no heartfelt apology.
+  deletes the target directory and its stored blobs. `confirm=true`
+  required, `domain="all"` clears everything. There is no undo, no
+  trash can, no heartfelt apology.
   Think first.
 
 The wordlist lane is signature data, not a tool argument: `scout`
@@ -194,10 +202,13 @@ below and edit the dirs with a steady hand.
 
 ## Storage
 
-One SQLite database per target at
-`~/.local/share/sever/targets/<domain>.db` (WAL mode). Everything the
-run learned is in there, queryable, sliced, yours- no longer a folder of
-half-remembered JSON exports from a tool you no longer remember by name.
+One directory per target at
+`~/.local/share/sever/targets/<domain>/`, holding `target.db` (WAL mode)
+and a content-addressed `blobs/` subdirectory for the newest in-scope
+JavaScript bundle and source map bodies per URL. SQLite keeps the
+metadata and mined evidence, queryable, sliced, yours; the blob budget
+lives under `[storage] max_blob_bytes_per_target` and the source map
+fetch cap under `[fetch] source_map_body_max_bytes`.
 
 Config lives under `~/.config/sever/config/`; pattern sets under
 `~/.config/sever/signatures/`. Both follow one ownership contract: the
@@ -272,7 +283,7 @@ sever/
 │       ├── main.go      The ignition switch: paths, seeding, recovery, stdio.
 │       └── wiring.go    The composition root. Wired once, wired right.
 └── internal/
-    ├── server/          Six tools. SIX. Handlers plus the lifecycle test and the embedded doc resource.
+    ├── server/          Seven tools. SEVEN. Handlers plus the lifecycle test and the embedded doc resource.
     ├── jobs/            Lifecycle: one run per target, cancel/resume/recovery.
     ├── scout/           Stage 1: subdomains, archives, DNS, mail, RDAP, search dorks. Ears.
     ├── ip/              Stage 2: PTR, ASN, fronting, InternetDB, RIPEstat.
@@ -287,7 +298,7 @@ sever/
     ├── cidrs/           Proxy-edge CIDR feeds, cached, fail-soft to last-good.
     ├── signatures/      The data layer: patterns, secrets, attribution, spec paths, enum paths, route parsers, bundler fingerprints, sink patterns, cat sightings.
     ├── config/          Paths, seeding, layered decode. Unknown keys fail loud.
-    └── store/           One SQLite DB per target. Everything learned is kept.
+    └── store/           One target directory per domain: SQLite DB plus content-addressed blobs.
 ```
 
 ## License
@@ -318,10 +329,3 @@ Got a few tricks left up my sleeve. :b
    enabled. Heaviest item on the list, new dependency class, ships
    last. Some doors you leave shut until you are sure you want to open
    them.
-
-2. **Local JS bundle and source-map mirror.** Bundle mining reads the
-   scripts in flight and keeps the extracted evidence, but the files
-   themselves are gone once the crawl ends. A bounded lane would save
-   each in-scope bundle alongside its source maps under the target's
-   local workspace for offline review, with the same scope checks and
-   per-host limits as the crawler.

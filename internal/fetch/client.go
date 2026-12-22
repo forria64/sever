@@ -129,6 +129,7 @@ type Result struct {
 	StatusCode  int
 	ContentType string
 	Body        []byte
+	Truncated   bool
 	Error       error
 	// Headers is the final response's header set. Wall-marker
 	// matching reads it; every other consumer keeps using the
@@ -168,7 +169,7 @@ func (c *Client) GetWithCap(ctx context.Context, rawURL string, maxBytes int64) 
 	}
 	defer func() { _ = res.Body.Close() }()
 
-	body, readErr := readBody(res.Body, maxBytes)
+	body, truncated, readErr := readBody(res.Body, maxBytes)
 	// A truncated body strands the connection: drain a bounded slice
 	// so small overflows return to the keep-alive pool instead of
 	// being discarded.
@@ -181,6 +182,7 @@ func (c *Client) GetWithCap(ctx context.Context, rawURL string, maxBytes int64) 
 		StatusCode:  res.StatusCode,
 		ContentType: res.Header.Get("Content-Type"),
 		Body:        body,
+		Truncated:   truncated,
 		Headers:     res.Header,
 	}
 	if readErr != nil {
@@ -232,13 +234,14 @@ func (c *Client) GetNoFollow(ctx context.Context, rawURL string) (Result, error)
 		}, nil
 	}
 
-	body, readErr := readBody(res.Body, c.maxBodyBytes)
+	body, truncated, readErr := readBody(res.Body, c.maxBodyBytes)
 	result := Result{
 		URL:         rawURL,
 		FinalURL:    rawURL,
 		StatusCode:  res.StatusCode,
 		ContentType: res.Header.Get("Content-Type"),
 		Body:        body,
+		Truncated:   truncated,
 		Headers:     res.Header,
 	}
 	if readErr != nil {
@@ -301,12 +304,27 @@ func (c *Client) setIdentityHeaders(req *http.Request) {
 	}
 }
 
-func readBody(body io.Reader, max int64) ([]byte, error) {
+func readBody(body io.Reader, max int64) ([]byte, bool, error) {
 	if max <= 0 {
-		return nil, errors.New("max body bytes must be positive")
+		return nil, false, errors.New("max body bytes must be positive")
 	}
-	limited := io.LimitReader(body, max)
-	return io.ReadAll(limited)
+	data, err := io.ReadAll(io.LimitReader(body, max))
+	if err != nil {
+		return nil, false, err
+	}
+	if int64(len(data)) < max {
+		return data, false, nil
+	}
+	var probe [1]byte
+	n, probeErr := io.ReadFull(body, probe[:])
+	if n > 0 {
+		return data, true, nil
+	}
+	if probeErr != nil && !errors.Is(probeErr, io.EOF) &&
+		!errors.Is(probeErr, io.ErrUnexpectedEOF) {
+		return nil, false, probeErr
+	}
+	return data, false, nil
 }
 
 // IsHTML reports whether a content type value names an HTML flavor.

@@ -2,9 +2,16 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 	"time"
 )
+
+// sqlExecer is the shared ExecContext surface of *sql.DB and *sql.Tx so
+// row upserts can run inside blob transactions.
+type sqlExecer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
 
 // UpsertPage writes one crawled page row. runID stamps provenance: the
 // inserting run owns first_run_id; a re-crawl stamps last_changed_run_id
@@ -188,24 +195,28 @@ type Doc struct {
 	StatusCode int
 }
 
-// UpsertBundle writes one JS bundle row. runID stamps provenance the
-// same way UpsertPage does.
-func (d *DB) UpsertBundle(ctx context.Context, bundle Bundle, runID int64) error {
-	_, err := d.db.ExecContext(ctx,
+// UpsertBundle writes one JS bundle row without touching blob
+// accounting; the blob-aware path is StoreBundle. runID stamps
+// provenance the same way UpsertPage does. Internal: kept unexported
+// for callers that own their own blob bookkeeping.
+func upsertBundle(ctx context.Context, exec sqlExecer, bundle Bundle, runID int64) error {
+	_, err := exec.ExecContext(ctx,
 		`INSERT INTO js_bundles (url, bundle_host, status_code, bundler, body_hash,
-		                         error, first_run_id)
-		 VALUES (?, ?, ?, ?, ?, ?, ?)
+		                         blob_hash, size_bytes, error, first_run_id)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT (url) DO UPDATE SET
 		   bundle_host = excluded.bundle_host,
 		   status_code = excluded.status_code,
 		   bundler = excluded.bundler,
 		   body_hash = excluded.body_hash,
+		   blob_hash = excluded.blob_hash,
+		   size_bytes = excluded.size_bytes,
 		   error = excluded.error,
 		   last_changed_run_id = CASE WHEN js_bundles.body_hash <> excluded.body_hash
 		                              OR js_bundles.status_code <> excluded.status_code
 		                             THEN ? ELSE js_bundles.last_changed_run_id END`,
 		bundle.URL, bundle.BundleHost, bundle.StatusCode, bundle.Bundler,
-		bundle.BodyHash, bundle.Error, runID, runID)
+		bundle.BodyHash, bundle.BlobHash, bundle.SizeBytes, bundle.Error, runID, runID)
 	return wrap("upsert bundle", err)
 }
 
@@ -216,12 +227,14 @@ type Bundle struct {
 	StatusCode int
 	Bundler    string
 	BodyHash   string
+	BlobHash   string
+	SizeBytes  int64
 	Error      string
 }
 
 // ListBundles returns bundle rows for one host (empty means all).
 func (d *DB) ListBundles(ctx context.Context, bundleHost string, limit int) ([]Bundle, error) {
-	query := `SELECT url, bundle_host, status_code, bundler, body_hash, error
+	query := `SELECT url, bundle_host, status_code, bundler, body_hash, blob_hash, size_bytes, error
 	          FROM js_bundles`
 	args := []any{}
 	if bundleHost != "" {
@@ -241,7 +254,7 @@ func (d *DB) ListBundles(ctx context.Context, bundleHost string, limit int) ([]B
 	for rows.Next() {
 		var row Bundle
 		if err := rows.Scan(&row.URL, &row.BundleHost, &row.StatusCode,
-			&row.Bundler, &row.BodyHash, &row.Error); err != nil {
+			&row.Bundler, &row.BodyHash, &row.BlobHash, &row.SizeBytes, &row.Error); err != nil {
 			return nil, wrap("scan bundle", err)
 		}
 		out = append(out, row)
@@ -340,19 +353,24 @@ type Secret struct {
 	Confidence string
 }
 
-// UpsertSourceMap records one source map outcome.
-func (d *DB) UpsertSourceMap(ctx context.Context, sourceMap SourceMap) error {
-	_, err := d.db.ExecContext(ctx,
-		`INSERT INTO js_source_maps (bundle_url, map_url, status_code, source_count, secret_labels, error)
-		 VALUES (?, ?, ?, ?, ?, ?)
+// upsertSourceMap records one source map row without touching blob
+// accounting; the blob-aware path is StoreSourceMap.
+func upsertSourceMap(ctx context.Context, exec sqlExecer, sourceMap SourceMap) error {
+	_, err := exec.ExecContext(ctx,
+		`INSERT INTO js_source_maps (bundle_url, map_url, status_code, source_count,
+		                              secret_labels, blob_hash, size_bytes, error)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT (bundle_url) DO UPDATE SET
 		   map_url = excluded.map_url,
 		   status_code = excluded.status_code,
 		   source_count = excluded.source_count,
 		   secret_labels = excluded.secret_labels,
+		   blob_hash = excluded.blob_hash,
+		   size_bytes = excluded.size_bytes,
 		   error = excluded.error`,
 		sourceMap.BundleURL, sourceMap.MapURL, sourceMap.StatusCode,
-		sourceMap.SourceCount, joinPack(sourceMap.SecretLabels), sourceMap.Error)
+		sourceMap.SourceCount, joinPack(sourceMap.SecretLabels),
+		sourceMap.BlobHash, sourceMap.SizeBytes, sourceMap.Error)
 	return wrap("upsert source map", err)
 }
 
@@ -363,13 +381,16 @@ type SourceMap struct {
 	StatusCode   int
 	SourceCount  int
 	SecretLabels []string
+	BlobHash     string
+	SizeBytes    int64
 	Error        string
 }
 
 // ListSourceMaps returns source map rows.
 func (d *DB) ListSourceMaps(ctx context.Context, limit int) ([]SourceMap, error) {
 	rows, err := d.db.QueryContext(ctx,
-		`SELECT bundle_url, map_url, status_code, source_count, secret_labels, error
+		`SELECT bundle_url, map_url, status_code, source_count, secret_labels,
+		        blob_hash, size_bytes, error
 		 FROM js_source_maps ORDER BY bundle_url LIMIT ?`, limit)
 	if err != nil {
 		return nil, wrap("list source maps", err)
@@ -381,7 +402,7 @@ func (d *DB) ListSourceMaps(ctx context.Context, limit int) ([]SourceMap, error)
 		var row SourceMap
 		var labels string
 		if err := rows.Scan(&row.BundleURL, &row.MapURL, &row.StatusCode,
-			&row.SourceCount, &labels, &row.Error); err != nil {
+			&row.SourceCount, &labels, &row.BlobHash, &row.SizeBytes, &row.Error); err != nil {
 			return nil, wrap("scan source map", err)
 		}
 		row.SecretLabels = splitPack(labels)

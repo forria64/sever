@@ -1,7 +1,7 @@
-// Package server wires the six MCP tools onto the official Go SDK
+// Package server wires the seven MCP tools onto the official Go SDK
 // over stdio: scout, list_targets, target_status, view_target, logs,
-// clear_targets. The model's role: one call to start, sliced reads,
-// judgment.
+// pull_bundles, clear_targets. The model's role: one call to start,
+// sliced reads, judgment.
 package server
 
 import (
@@ -37,7 +37,7 @@ type Server struct {
 	Runner jobs.Runner
 }
 
-// Register attaches the six tools to the MCP server.
+// Register attaches the seven tools to the MCP server.
 func (s *Server) Register(mcpServer *mcp.Server) {
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name: "scout",
@@ -91,16 +91,27 @@ func (s *Server) Register(mcpServer *mcp.Server) {
 	}, s.logs)
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
+		Name: "pull_bundles",
+		Description: Preamble + " Write stored JavaScript bundle and " +
+			"source map blobs for one target into a named local " +
+			"directory. dir is required with no default; query filters " +
+			"by host or URL substring and limit caps the rows. Reads " +
+			"stored blobs only, writes maps beside bundles, and writes " +
+			"manifest.json.",
+	}, s.pullBundles)
+
+	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name: "clear_targets",
-		Description: Preamble + " Delete one target database (or all with " +
-			"confirm=true). An active run is cancelled first, then the " +
-			"file is deleted. confirm=true is required.",
+		Description: Preamble + " Delete one stored target directory and " +
+			"its stored blobs (or all with confirm=true). An active run is " +
+			"cancelled first, then the target directory and its blobs are " +
+			"deleted. confirm=true is required.",
 	}, s.clearTargets)
 
 	mcpServer.AddResource(&mcp.Resource{
 		URI:  docResourceURI,
 		Name: "sever usage",
-		Description: Preamble + " The server's usage doctrine: the six " +
+		Description: Preamble + " The server's usage doctrine: the seven " +
 			"tools, the pipeline stages, the gate classes, the " +
 			"view_target sections, and the destructive-action discipline.",
 		MIMEType: "text/markdown",

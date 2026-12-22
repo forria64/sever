@@ -41,7 +41,29 @@ CREATE TABLE subdomains (
   first_seen TEXT NOT NULL,
   first_run_id INTEGER NOT NULL DEFAULT 0,
   live_run_id INTEGER NOT NULL DEFAULT 0
-);`); err != nil {
+);
+CREATE TABLE js_bundles (
+  url TEXT PRIMARY KEY,
+  bundle_host TEXT NOT NULL,
+  status_code INTEGER NOT NULL DEFAULT 0,
+  bundler TEXT NOT NULL DEFAULT '',
+  body_hash TEXT NOT NULL DEFAULT '',
+  error TEXT NOT NULL DEFAULT '',
+  first_run_id INTEGER NOT NULL DEFAULT 0,
+  last_changed_run_id INTEGER NOT NULL DEFAULT 0
+);
+INSERT INTO js_bundles (url, bundle_host, status_code, body_hash)
+VALUES ('https://example.com/app.js', 'example.com', 200, 'oldhash');
+CREATE TABLE js_source_maps (
+  bundle_url TEXT PRIMARY KEY,
+  map_url TEXT NOT NULL DEFAULT '',
+  status_code INTEGER NOT NULL DEFAULT 0,
+  source_count INTEGER NOT NULL DEFAULT 0,
+  secret_labels TEXT NOT NULL DEFAULT '',
+  error TEXT NOT NULL DEFAULT ''
+);
+INSERT INTO js_source_maps (bundle_url, map_url, status_code)
+VALUES ('https://example.com/app.js', 'https://example.com/app.js.map', 200);`); err != nil {
 		raw.Close()
 		t.Fatal(err)
 	}
@@ -61,5 +83,34 @@ CREATE TABLE subdomains (
 	}
 	if _, err := db.ListSpecs(context.Background(), "", 10); err != nil {
 		t.Fatalf("evidence table missing after migration: %v", err)
+	}
+	for _, table := range []string{"js_bundles", "js_source_maps"} {
+		for _, column := range []string{"blob_hash", "size_bytes"} {
+			var count int
+			if err := db.db.QueryRow(
+				`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`,
+				table, column).Scan(&count); err != nil {
+				t.Fatalf("read column %s.%s: %v", table, column, err)
+			}
+			if count != 1 {
+				t.Fatalf("column %s.%s missing after migration", table, column)
+			}
+		}
+	}
+	bundles, err := db.ListBundles(context.Background(), "", 10)
+	if err != nil || len(bundles) != 1 {
+		t.Fatalf("legacy bundle row lost: %+v, %v", bundles, err)
+	}
+	if bundles[0].URL != "https://example.com/app.js" || bundles[0].BodyHash != "oldhash" ||
+		bundles[0].BlobHash != "" || bundles[0].SizeBytes != 0 {
+		t.Fatalf("migrated bundle row wrong: %+v", bundles[0])
+	}
+	maps, err := db.ListSourceMaps(context.Background(), 10)
+	if err != nil || len(maps) != 1 {
+		t.Fatalf("legacy source map row lost: %+v, %v", maps, err)
+	}
+	if maps[0].MapURL != "https://example.com/app.js.map" || maps[0].BlobHash != "" ||
+		maps[0].SizeBytes != 0 {
+		t.Fatalf("migrated source map row wrong: %+v", maps[0])
 	}
 }

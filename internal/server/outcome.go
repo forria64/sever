@@ -21,6 +21,7 @@ const (
 const (
 	ReasonInvalidDomain   = "invalid_domain"
 	ReasonInvalidScope    = "invalid_scope"
+	ReasonInvalidDir      = "invalid_dir"
 	ReasonUnknownSection  = "unknown_section"
 	ReasonConfirmRequired = "confirm_required"
 	ReasonNoRuns          = "no_runs"
