@@ -25,6 +25,24 @@ var (
 	ErrCrossHostRedirect = errors.New("cross-host redirect")
 )
 
+// CrossHostRedirectError carries the source and destination hosts of a
+// redirect chain that left the initial host or attempted a same-host
+// https-to-http downgrade. Unwrap yields ErrCrossHostRedirect so
+// callers can classify and extract in one pass.
+type CrossHostRedirectError struct {
+	From string
+	To   string
+}
+
+func (e *CrossHostRedirectError) Error() string {
+	return fmt.Sprintf("%s: %s -> %s", ErrCrossHostRedirect, e.From, e.To)
+}
+
+// Unwrap exposes the policy sentinel to errors.Is.
+func (e *CrossHostRedirectError) Unwrap() error {
+	return ErrCrossHostRedirect
+}
+
 // redirectDrainBytes bounds how much of a redirect response body is
 // drained so the connection returns to the pool.
 const redirectDrainBytes = 4 << 10
@@ -119,7 +137,7 @@ func redirectPolicy(req *http.Request, via []*http.Request, maxHops int) error {
 	// body), so the caller distinguishes via Get's result instead of
 	// receiving the response directly. The scheme check on the same-host
 	// branch also refuses an https-to-http downgrade.
-	return fmt.Errorf("%w: %s -> %s", ErrCrossHostRedirect, first.Host, current.Host)
+	return &CrossHostRedirectError{From: first.Host, To: current.Host}
 }
 
 // Result captures everything the crawl, pulse, and mining layers need.
@@ -135,6 +153,9 @@ type Result struct {
 	// matching reads it; every other consumer keeps using the
 	// pre-parsed ContentType.
 	Headers http.Header
+	// SetCookies carries every Set-Cookie parsed from the redirect
+	// chain and the final response, with attributes preserved.
+	SetCookies []*http.Cookie
 	// RedirectedTo is set when the last response was a same-host
 	// redirect that the chain stopped on.
 	RedirectedTo string
@@ -150,15 +171,74 @@ func (c *Client) Get(ctx context.Context, rawURL string) (Result, error) {
 // GetWithCap performs one GET with an explicit body cap; bundle fetches
 // pass the larger bundle cap.
 func (c *Client) GetWithCap(ctx context.Context, rawURL string, maxBytes int64) (Result, error) {
+	return c.getWithCap(ctx, rawURL, maxBytes, nil)
+}
+
+// GetWithCapHeaders performs one GET with an explicit body cap and
+// extra request headers. The render bridge uses it to replay the
+// same-host Cookie header from the browser request. Configured
+// identity headers and the client User-Agent and Accept headers win
+// over an extra header of the same name.
+func (c *Client) GetWithCapHeaders(
+	ctx context.Context, rawURL string, maxBytes int64, headers http.Header,
+) (Result, error) {
+	return c.getWithCap(ctx, rawURL, maxBytes, headers)
+}
+
+// GetWithCapHeadersJar performs one GET with an explicit body cap, extra
+// request headers, and a cookie jar applied to any same-host redirect
+// chain. The render bridge uses a per-render jar so redirect Set-Cookie
+// headers reach the terminal request.
+func (c *Client) GetWithCapHeadersJar(
+	ctx context.Context, rawURL string, maxBytes int64, headers http.Header, jar http.CookieJar,
+) (Result, error) {
+	if jar == nil {
+		return c.getWithCap(ctx, rawURL, maxBytes, headers)
+	}
+	httpClient := *c.HTTP
+	httpClient.Jar = jar
+	var redirectCookies []*http.Cookie
+	originalCheck := httpClient.CheckRedirect
+	httpClient.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if req.Response != nil {
+			redirectCookies = append(redirectCookies, req.Response.Cookies()...)
+		}
+		if originalCheck != nil {
+			return originalCheck(req, via)
+		}
+		return nil
+	}
+	result, err := c.getWithCapOn(ctx, &httpClient, rawURL, maxBytes, headers)
+	if err == nil {
+		result.SetCookies = append(redirectCookies, result.SetCookies...)
+	}
+	return result, err
+}
+
+func (c *Client) getWithCap(
+	ctx context.Context, rawURL string, maxBytes int64, extraHeaders http.Header,
+) (Result, error) {
+	return c.getWithCapOn(ctx, c.HTTP, rawURL, maxBytes, extraHeaders)
+}
+
+func (c *Client) getWithCapOn(
+	ctx context.Context, httpClient *http.Client, rawURL string, maxBytes int64,
+	extraHeaders http.Header,
+) (Result, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return Result{URL: rawURL, Error: err}, fmt.Errorf("building request for %s: %w", rawURL, err)
+	}
+	for name, values := range extraHeaders {
+		for _, value := range values {
+			req.Header.Add(name, value)
+		}
 	}
 	req.Header.Set("User-Agent", c.userAgent)
 	req.Header.Set("Accept", "*/*")
 	c.setIdentityHeaders(req)
 
-	res, err := c.HTTP.Do(req)
+	res, err := httpClient.Do(req)
 	if err != nil {
 		policyErr := classifyPolicyError(err)
 		return Result{
@@ -184,6 +264,7 @@ func (c *Client) GetWithCap(ctx context.Context, rawURL string, maxBytes int64) 
 		Body:        body,
 		Truncated:   truncated,
 		Headers:     res.Header,
+		SetCookies:  res.Cookies(),
 	}
 	if readErr != nil {
 		result.Error = readErr
@@ -355,4 +436,18 @@ func parseMediaType(contentType string) string {
 // IsRedirectStatus exposes the redirect predicate to the pulse layer.
 func IsRedirectStatus(status int) bool {
 	return isRedirectStatus(status)
+}
+
+// RedirectTarget extracts the redirect destination from an error chain
+// carrying a CrossHostRedirectError for an actual host change. ok is
+// false for any other error, including non-cross-host failures, nil,
+// and a same-host scheme downgrade (From == To), which never left the
+// host.
+func RedirectTarget(err error) (target string, ok bool) {
+	var redirect *CrossHostRedirectError
+	if !errors.As(err, &redirect) || redirect.To == "" ||
+		strings.EqualFold(redirect.From, redirect.To) {
+		return "", false
+	}
+	return redirect.To, true
 }

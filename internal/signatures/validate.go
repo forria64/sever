@@ -337,8 +337,9 @@ func (b *builder) compile() (*Sets, error) {
 // compileSinkPattern validates one sink_pattern entry: a non-empty
 // name, a known kind, and receiver exclusivity - property kinds carry
 // property (plus an optional receiver object), global kinds carry
-// global. There are no regexes in this table: the AST walker matches
-// node kinds, and the receiver identity is the pattern.
+// global. first_arg is optional and only valid on call kinds. There
+// are no regexes in this table: the AST walker matches node kinds,
+// and the receiver identity is the pattern.
 func compileSinkPattern(entry rawSinkPatternEntry) (SinkPattern, error) {
 	compiled := SinkPattern{
 		Name:           strings.TrimSpace(entry.name),
@@ -346,6 +347,7 @@ func compileSinkPattern(entry rawSinkPatternEntry) (SinkPattern, error) {
 		Property:       strings.TrimSpace(entry.property),
 		Global:         strings.TrimSpace(entry.global),
 		ReceiverObject: strings.TrimSpace(entry.receiverObject),
+		FirstArg:       strings.TrimSpace(entry.firstArg),
 	}
 	if compiled.Name == "" {
 		return compiled, fmt.Errorf("sink_pattern: name must not be empty")
@@ -372,6 +374,18 @@ func compileSinkPattern(entry rawSinkPatternEntry) (SinkPattern, error) {
 		return compiled, fmt.Errorf(
 			"sink_pattern %s: kind must be property-assignment, method-call, global-call, or constructor, got %q",
 			compiled.Name, entry.kind)
+	}
+	if compiled.FirstArg != "" {
+		if compiled.FirstArg != SinkFirstArgString {
+			return compiled, fmt.Errorf(
+				"sink_pattern %s: first_arg must be %s, got %q",
+				compiled.Name, SinkFirstArgString, entry.firstArg)
+		}
+		if compiled.Kind != SinkGlobalCall && compiled.Kind != SinkMethodCall {
+			return compiled, fmt.Errorf(
+				"sink_pattern %s: kind %s must not carry first_arg",
+				compiled.Name, compiled.Kind)
+		}
 	}
 	return compiled, nil
 }
@@ -406,16 +420,21 @@ func compileCookieFingerprint(entry rawCookieFingerprint) (CookieFingerprint, er
 }
 
 // compileHeaderFingerprint validates one header_fingerprint entry: a
-// header name plus an optional value pattern; a group one in the
-// pattern carries the version. Header matching is exact by canonical
-// name, so the pattern only ever sees that header's value.
+// unique key name, the response header to read (defaulting to name),
+// and an optional value pattern; a group one in the pattern carries
+// the version. Header matching is exact by canonical name, so the
+// pattern only ever sees that header's value.
 func compileHeaderFingerprint(entry rawHeaderFingerprint) (HeaderFingerprint, error) {
 	compiled := HeaderFingerprint{
 		Name:    strings.TrimSpace(entry.Name),
+		Header:  strings.TrimSpace(entry.Header),
 		Product: strings.TrimSpace(entry.Product),
 	}
 	if compiled.Name == "" {
 		return compiled, fmt.Errorf("header_fingerprint: name must not be empty")
+	}
+	if compiled.Header == "" {
+		compiled.Header = compiled.Name
 	}
 	if compiled.Product == "" {
 		compiled.Product = nameToProduct(compiled.Name)

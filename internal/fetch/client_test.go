@@ -79,3 +79,33 @@ func TestTruncationFlagTracksBodyCap(t *testing.T) {
 		}
 	})
 }
+
+// TestGetWithCapHeadersForwardsExtraAndKeepsClientHeaders pins the
+// render-bridge header replay: an extra Cookie reaches the server while
+// the client User-Agent and Accept stay authoritative.
+func TestGetWithCapHeadersForwardsExtraAndKeepsClientHeaders(t *testing.T) {
+	var gotCookie, gotAgent, gotAccept string
+	server, client := testServer(t, func(w http.ResponseWriter, r *http.Request) {
+		gotCookie = r.Header.Get("Cookie")
+		gotAgent = r.Header.Get("User-Agent")
+		gotAccept = r.Header.Get("Accept")
+		_, _ = w.Write([]byte("ok"))
+	})
+	headers := http.Header{}
+	headers.Set("Cookie", "session=abc")
+	headers.Set("User-Agent", "untrusted")
+	headers.Set("Accept", "text/html")
+	result, err := client.GetWithCapHeaders(context.Background(), server.URL, 64, headers)
+	if err != nil {
+		t.Fatalf("GetWithCapHeaders: %v", err)
+	}
+	if string(result.Body) != "ok" {
+		t.Fatalf("body = %q, want ok", result.Body)
+	}
+	if gotCookie != "session=abc" {
+		t.Fatalf("cookie = %q, want session=abc", gotCookie)
+	}
+	if gotAgent != "sever-test" || gotAccept != "*/*" {
+		t.Fatalf("client headers overwritten: agent=%q accept=%q", gotAgent, gotAccept)
+	}
+}

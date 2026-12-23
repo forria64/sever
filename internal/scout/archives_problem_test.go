@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -60,6 +61,47 @@ func TestURLScanQueryBuildsSingleDomainPrefix(t *testing.T) {
 	}
 	if len(pull.Problems) != 0 {
 		t.Fatalf("healthy stub must not report problems: %v", pull.Problems)
+	}
+}
+
+// TestCommonCrawlQueryCarriesDomainAndOutput pins the Common Crawl
+// Index API contract: the index endpoint needs the url, matchType,
+// and output query parameters, not a bare path that answers 400.
+func TestCommonCrawlQueryCarriesDomainAndOutput(t *testing.T) {
+	var gotPath string
+	var gotQuery url.Values
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(r.URL.Path, "collinfo") {
+			_, _ = w.Write([]byte(`[{"id":"CC-MAIN-2026-01"}]`))
+			return
+		}
+		gotPath = r.URL.Path
+		gotQuery = r.URL.Query()
+		_, _ = w.Write([]byte("{\"url\":\"https://example.com/one\"}\n"))
+	}))
+	defer server.Close()
+	swapEndpoints(t, server.URL)
+
+	client := &http.Client{Timeout: 5 * time.Second}
+	urls, err := fetchCommonCrawl(context.Background(), client, "example.com", 10)
+	if err != nil {
+		t.Fatalf("fetchCommonCrawl: %v", err)
+	}
+	if len(urls) != 1 || urls[0] != "https://example.com/one" {
+		t.Fatalf("urls = %v, want one example URL", urls)
+	}
+	if !strings.HasSuffix(gotPath, "/CC-MAIN-2026-01-index") {
+		t.Fatalf("index path %q, want the collection index endpoint", gotPath)
+	}
+	if gotQuery.Get("url") != "example.com" {
+		t.Fatalf("url query = %q, want example.com", gotQuery.Get("url"))
+	}
+	if gotQuery.Get("matchType") != "domain" {
+		t.Fatalf("matchType query = %q, want domain", gotQuery.Get("matchType"))
+	}
+	if gotQuery.Get("output") != "json" {
+		t.Fatalf("output query = %q, want json", gotQuery.Get("output"))
 	}
 }
 

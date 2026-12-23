@@ -16,6 +16,10 @@ type Harvested struct {
 	Forms       []Form
 	MetaRefresh string
 	Title       string
+	// Routes carries framework routes mined from the page body by the
+	// headless render lane (the static pass leaves it empty: route
+	// mining over static bodies stays bundle territory).
+	Routes []RouteHit
 }
 
 // Form is one harvested form.

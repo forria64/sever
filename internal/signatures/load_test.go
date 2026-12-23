@@ -660,6 +660,24 @@ func TestWallMarkersShipped(t *testing.T) {
 	if len(cloudflare.BodyRegexes) == 0 {
 		t.Fatal("cloudflare marker missing body regexes")
 	}
+	// Legitimate third-party challenge embeds appear on real login
+	// pages; a wall marker must never match them or every Turnstile or
+	// captcha-protected page reads as a bot wall (live-target case).
+	legitimate := []string{
+		`<div class="cf-turnstile" data-sitekey="example"></div>`,
+		`https://challenges.cloudflare.com/turnstile/v0/api.js`,
+		`<script src="https://hcaptcha.com/1/api.js"></script>`,
+		`<script src="https://www.google.com/recaptcha/api.js"></script>`,
+	}
+	for _, marker := range sets.WallMarkers {
+		for _, re := range marker.BodyRegexes {
+			for _, sample := range legitimate {
+				if re.MatchString(sample) {
+					t.Fatalf("wall marker %s matches legitimate embed %q", marker.Name, sample)
+				}
+			}
+		}
+	}
 }
 
 // TestWallMarkerOverlayRules pins the merge and validation contract

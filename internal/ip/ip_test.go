@@ -49,6 +49,22 @@ func TestParseCymru(t *testing.T) {
 	}
 }
 
+func TestParseCymruASNName(t *testing.T) {
+	const record = "13335 | US | arin | 2010-07-14 | CLOUDFLARENET - Cloudflare, Inc., US"
+	name, err := parseCymruASNName(record)
+	if err != nil {
+		t.Fatalf("parseCymruASNName: %v", err)
+	}
+	if name != "CLOUDFLARENET - Cloudflare, Inc., US" {
+		t.Fatalf("name = %q", name)
+	}
+	for _, bad := range []string{"garbage", "13335 | US | arin | 2010-07-14 | "} {
+		if _, err := parseCymruASNName(bad); err == nil {
+			t.Fatalf("parseCymruASNName(%q) must fail", bad)
+		}
+	}
+}
+
 func TestCloudflareRangesCached(t *testing.T) {
 	ResetCloudflareCache()
 	var hits int

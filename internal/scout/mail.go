@@ -2,6 +2,7 @@ package scout
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -51,11 +52,15 @@ type MailRecord struct {
 	Value    string
 }
 
-// MailResult bundles findings and structured records.
+// MailResult bundles findings and structured records. Partial is set
+// when at least one resolver lookup failed for a reason other than
+// absence: the findings describe an outage-affected view, never a
+// clean current-state snapshot.
 type MailResult struct {
 	Findings  []MailFinding
 	Records   []MailRecord
 	Spoofable bool
+	Partial   bool
 }
 
 type mailCollector struct {
@@ -77,6 +82,16 @@ func (m *mailCollector) record(protocol, key, value string) {
 	m.result.Records = append(m.result.Records, MailRecord{
 		Protocol: protocol, Key: key, Value: value,
 	})
+}
+
+// noteLookupError marks the collection partial when a resolver lookup
+// failed for a reason other than absence: an outage must never pass
+// as a clean mail posture snapshot.
+func (m *mailCollector) noteLookupError(err error) {
+	if err == nil || isAbsence(err) {
+		return
+	}
+	m.result.Partial = true
 }
 
 // RunMail probes SPF (with the RFC 7208 lookup walk), DMARC (with the
@@ -103,6 +118,9 @@ func (m *mailCollector) runSPF(ctx context.Context, resolver Resolver, target st
 		if isAbsence(err) {
 			m.finding("high", "spf", "no SPF record published; sender domain is unprotected")
 			return
+		}
+		if !errors.Is(err, errSPFLookupCap) {
+			m.noteLookupError(err)
 		}
 		m.finding("warn", "spf", err.Error())
 		// Transport failure, never evidence: the verdict stays silent
@@ -250,7 +268,7 @@ func spendLookup(budget *int) bool {
 
 func (m *mailCollector) runDMARC(ctx context.Context, resolver Resolver, target string) {
 	owner := dmarcOwnerPrefix + "." + target
-	policy := dmarcRecord(ctx, resolver, owner, target, 0)
+	policy := m.dmarcRecord(ctx, resolver, owner, target, 0)
 	if policy == "" {
 		m.finding("high", "dmarc", "no DMARC record found on "+target)
 		return
@@ -262,7 +280,7 @@ func (m *mailCollector) runDMARC(ctx context.Context, resolver Resolver, target 
 }
 
 // dmarcRecord walks up the org-domain under the 5-level cap.
-func dmarcRecord(ctx context.Context, resolver Resolver, owner, target string, depth int) string {
+func (m *mailCollector) dmarcRecord(ctx context.Context, resolver Resolver, owner, target string, depth int) string {
 	if depth > dmarcMaxWalkUpLevels {
 		return ""
 	}
@@ -273,6 +291,8 @@ func dmarcRecord(ctx context.Context, resolver Resolver, owner, target string, d
 				return strings.TrimSpace(entry)
 			}
 		}
+	} else {
+		m.noteLookupError(err)
 	}
 	// Org-domain walk-up: strip the leftmost label and retry. The
 	// walk stops once nothing below the public suffix remains - a
@@ -287,7 +307,7 @@ func dmarcRecord(ctx context.Context, resolver Resolver, owner, target string, d
 	if !strings.Contains(orgDomain, ".") {
 		return ""
 	}
-	return dmarcRecord(ctx, resolver, dmarcOwnerPrefix+"."+orgDomain, orgDomain, depth+1)
+	return m.dmarcRecord(ctx, resolver, dmarcOwnerPrefix+"."+orgDomain, orgDomain, depth+1)
 }
 
 func policyTag(record, tag string) string {
@@ -305,7 +325,11 @@ func (m *mailCollector) runDKIM(ctx context.Context, resolver Resolver, target s
 	for _, selector := range dkimSelectors {
 		owner := selector + "._domainkey." + target
 		txt, err := resolver.LookupTXT(ctx, owner)
-		if err != nil || len(txt) == 0 {
+		if err != nil {
+			m.noteLookupError(err)
+			continue
+		}
+		if len(txt) == 0 {
 			continue
 		}
 		found++
@@ -318,7 +342,10 @@ func (m *mailCollector) runDKIM(ctx context.Context, resolver Resolver, target s
 
 func (m *mailCollector) runTLSRPT(ctx context.Context, resolver Resolver, target string) {
 	txt, err := resolver.LookupTXT(ctx, tlsRPToOwnerPrefix+"."+target)
-	if err != nil || len(txt) == 0 {
+	if err != nil {
+		m.noteLookupError(err)
+	}
+	if len(txt) == 0 {
 		m.record("tlsrpt", "present", "false")
 		return
 	}
@@ -334,7 +361,10 @@ func (m *mailCollector) runTLSRPT(ctx context.Context, resolver Resolver, target
 
 func (m *mailCollector) runBIMI(ctx context.Context, resolver Resolver, target string) {
 	txt, err := resolver.LookupTXT(ctx, bimiOwnerPrefix+"."+target)
-	if err != nil || len(txt) == 0 {
+	if err != nil {
+		m.noteLookupError(err)
+	}
+	if len(txt) == 0 {
 		m.record("bimi", "present", "false")
 		return
 	}
@@ -359,6 +389,8 @@ func (m *mailCollector) runMTASTS(ctx context.Context, resolver Resolver, target
 				break
 			}
 		}
+	} else {
+		m.noteLookupError(err)
 	}
 	if m.hasRecord("mta-sts", "dns") {
 		return nil

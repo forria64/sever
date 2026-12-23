@@ -3,6 +3,7 @@ package surface
 import (
 	"context"
 	"math/rand/v2"
+	"sync"
 	"time"
 
 	"golang.org/x/time/rate"
@@ -11,6 +12,7 @@ import (
 // Throttle is the per-host token bucket with jittered waits: two
 // goroutines crawling the same host never fire simultaneously.
 type Throttle struct {
+	mu      sync.Mutex
 	limiter *rate.Limiter
 	jitter  float64
 }
@@ -31,23 +33,37 @@ func NewThrottle(requestsPerSecond float64, burst int, jitter float64) *Throttle
 
 // Wait blocks until one token is available with the jitter applied.
 func (t *Throttle) Wait(ctx context.Context) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	reserve := t.limiter.Reserve()
 	if !reserve.OK() {
 		return context.Canceled
 	}
-	defer reserve.Cancel()
 	delay := reserve.Delay()
-	if t.jitter > 0 && delay > 0 {
+	if delay > 0 && t.jitter > 0 {
 		// Package-level rand/v2 functions are safe for concurrent use:
 		// one Throttle is shared by all pulse workers.
 		jittered := time.Duration(float64(delay) * (1 + t.jitter*rand.Float64()))
 		if jittered > delay {
-			delay = jittered
+			reserve.Cancel()
+			if err := waitThrottle(ctx, jittered); err != nil {
+				return err
+			}
+			reserve = t.limiter.Reserve()
+			if !reserve.OK() {
+				return context.Canceled
+			}
+			delay = reserve.Delay()
 		}
 	}
+	defer reserve.Cancel()
 	if delay <= 0 {
 		return nil
 	}
+	return waitThrottle(ctx, delay)
+}
+
+func waitThrottle(ctx context.Context, delay time.Duration) error {
 	timer := time.NewTimer(delay)
 	defer timer.Stop()
 	select {

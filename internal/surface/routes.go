@@ -16,6 +16,10 @@ type RouteHit struct {
 	Framework string
 }
 
+// RouteCapPerSource bounds the routes extracted from one bundle body
+// or rendered page body.
+const RouteCapPerSource = 100
+
 // maxRouteLength caps an accepted route string; longer captures are
 // code fragments, not routes (hardcoded law).
 const maxRouteLength = 200

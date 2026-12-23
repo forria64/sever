@@ -231,6 +231,23 @@ type EnumConfig struct {
 	Jitter               float64 `toml:"jitter"`
 }
 
+// RenderConfig controls the optional headless render lane: crawled
+// pages are re-rendered in a locally installed browser through
+// playwright-go, with browser HTTP traffic gated to the rendered host
+// and serviced by the fetch client. On by default, nmap-style: a
+// missing playwright driver or browser binary makes the lane skip
+// loudly, never fail the run.
+type RenderConfig struct {
+	Enabled              bool    `toml:"enabled"`
+	DriverPath           string  `toml:"driver_path"`
+	BrowserPath          string  `toml:"browser_path"`
+	TimeoutSeconds       float64 `toml:"timeout_seconds"`
+	MaxRendersPerHost    int     `toml:"max_renders_per_host"`
+	MaxConcurrent        int     `toml:"max_concurrent"`
+	MaxRequestsPerRender int     `toml:"max_requests_per_render"`
+	BodyBytesCap         int64   `toml:"body_bytes_cap"`
+}
+
 // HeaderConfig is one identity header: a name and value pair attached
 // to in-scope test traffic.
 type HeaderConfig struct {
@@ -269,6 +286,7 @@ type Config struct {
 	Logs       LogsConfig       `toml:"logs"`
 	Storage    StorageConfig    `toml:"storage"`
 	Nmap       NmapConfig       `toml:"nmap"`
+	Render     RenderConfig     `toml:"render"`
 	Identity   IdentityConfig   `toml:"identity"`
 }
 
@@ -578,6 +596,12 @@ func (c *Config) Validate() error {
 			errs = append(errs, fmt.Errorf("nmap.extra_ports entry %d is not a valid TCP port", port))
 		}
 	}
+
+	positiveFloat("render", "timeout_seconds", c.Render.TimeoutSeconds)
+	positiveInt("render", "max_renders_per_host", c.Render.MaxRendersPerHost)
+	positiveInt("render", "max_concurrent", c.Render.MaxConcurrent)
+	positiveInt("render", "max_requests_per_render", c.Render.MaxRequestsPerRender)
+	positiveInt64("render", "body_bytes_cap", c.Render.BodyBytesCap)
 
 	// dns.upstream: empty means the system resolver; anything set must
 	// be a host or host:port, so a malformed value fails startup

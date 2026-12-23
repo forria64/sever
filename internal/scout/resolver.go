@@ -93,33 +93,44 @@ func systemServers() []string {
 // LookupHost returns A/AAAA addresses for the name.
 func (r *DNSResolver) LookupHost(ctx context.Context, name string) ([]net.IPAddr, error) {
 	var addrs []net.IPAddr
+	nxdomain := false
+	sawNoError := false
 
 	aResponse, aErr := r.query(ctx, name, "A")
 	if aErr == nil {
+		sawNoError = true
 		for _, rr := range aResponse.Answer {
 			if a, ok := rr.(*dns.A); ok && a.A != nil {
 				addrs = append(addrs, net.IPAddr{IP: a.A})
 			}
 		}
-	} else if !isAbsence(aErr) {
+	} else if isAbsence(aErr) {
+		nxdomain = true
+	} else {
 		return nil, aErr
 	}
 
 	aaaaResponse, aaaaErr := r.query(ctx, name, "AAAA")
 	if aaaaErr == nil {
+		sawNoError = true
 		for _, rr := range aaaaResponse.Answer {
 			if aaaa, ok := rr.(*dns.AAAA); ok && aaaa.AAAA != nil {
 				addrs = append(addrs, net.IPAddr{IP: aaaa.AAAA})
 			}
 		}
-	} else if !isAbsence(aaaaErr) {
+	} else if isAbsence(aaaaErr) {
+		nxdomain = true
+	} else {
 		return nil, aaaaErr
 	}
 
 	if len(addrs) == 0 {
-		// The name answered NXDOMAIN-free but holds no A or AAAA
-		// records: existing-without-address, not absence. True absence
-		// arrives typed from the rcode layer above.
+		if nxdomain && !sawNoError {
+			return nil, &ResolveError{Kind: ErrorNXDomain, Name: name}
+		}
+		// The name answered NXDOMAIN-free on at least one family or
+		// holds no A or AAAA records: existing-without-address, not
+		// absence.
 		return nil, nil
 	}
 	return addrs, nil

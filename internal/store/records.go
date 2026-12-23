@@ -232,12 +232,29 @@ func (d *DB) ListTakeover(ctx context.Context, limit int) ([]Takeover, error) {
 	return out, wrap("iterate takeover", rows.Err())
 }
 
-// AddMailFinding records one mail posture finding.
-func (d *DB) AddMailFinding(ctx context.Context, severity, detail, protocol string) error {
-	_, err := d.db.ExecContext(ctx,
-		`INSERT INTO mail (severity, detail, protocol) VALUES (?, ?, ?)`,
-		severity, detail, protocol)
-	return wrap("add mail finding", err)
+// ReplaceMailFindings replaces the current mail posture findings with
+// one run's findings in a single transaction, so repeated runs never
+// accumulate duplicate rows.
+func (d *DB) ReplaceMailFindings(ctx context.Context, findings []MailFinding) error {
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return wrap("begin mail findings", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM mail`); err != nil {
+		return wrap("clear mail findings", err)
+	}
+	for _, finding := range findings {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO mail (severity, detail, protocol) VALUES (?, ?, ?)`,
+			finding.Severity, finding.Detail, finding.Protocol); err != nil {
+			return wrap("insert mail finding", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return wrap("commit mail findings", err)
+	}
+	return nil
 }
 
 // SetMailRecord records one per-protocol structured value.
@@ -248,6 +265,37 @@ func (d *DB) SetMailRecord(ctx context.Context, protocol, key, value string) err
 		 ON CONFLICT (protocol, detail_key, detail_value) DO NOTHING`,
 		protocol, key, value)
 	return wrap("set mail record", err)
+}
+
+// ReplaceMailRecords replaces the per-protocol structured record set in
+// one transaction. Mail records describe the current protocol posture:
+// a clean collection replaces the stored set wholesale so stale rows
+// (including absence evidence recorded during a resolver outage) are
+// evicted. RDAP rows are not part of this set and are upserted
+// separately; MX provider rows are part of the replacement set.
+func (d *DB) ReplaceMailRecords(ctx context.Context, records []MailRecord) error {
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return wrap("begin mail records", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM mail_records WHERE protocol <> 'rdap'`); err != nil {
+		return wrap("clear mail records", err)
+	}
+	for _, record := range records {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO mail_records (protocol, detail_key, detail_value)
+			 VALUES (?, ?, ?)
+			 ON CONFLICT (protocol, detail_key, detail_value) DO NOTHING`,
+			record.Protocol, record.Key, record.Value); err != nil {
+			return wrap("insert mail record", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return wrap("commit mail records", err)
+	}
+	return nil
 }
 
 // MailFinding is one row of mail.

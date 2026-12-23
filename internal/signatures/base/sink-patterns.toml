@@ -12,6 +12,10 @@ schema_version = 1
 # receiver_object (optional) narrows a property or method entry to one
 # receiver object (identifier name), so document.write fires on the
 # document object and not on every object with a write method.
+# first_arg (optional, "string") narrows a call entry to calls whose
+# first argument is a string literal, template literal, or string
+# concatenation - setTimeout("code", 0) is a string sink, while
+# setTimeout(fn, 0) is an ordinary callback.
 # Operator overlays add or override by name.
 
 [[sink_pattern]]
@@ -55,11 +59,13 @@ global = "Function"
 name = "set-timeout-string"
 kind = "global-call"
 global = "setTimeout"
+first_arg = "string"
 
 [[sink_pattern]]
 name = "set-interval-string"
 kind = "global-call"
 global = "setInterval"
+first_arg = "string"
 
 [[sink_pattern]]
 name = "post-message"

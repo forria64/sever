@@ -218,7 +218,9 @@ func fetchCommonCrawl(ctx context.Context, httpClient *http.Client, target strin
 		return nil, fmt.Errorf("no commoncrawl collections")
 	}
 
-	endpoint := fmt.Sprintf("%s/%s-index", ccEndpoint, collections[0].ID)
+	endpoint := fmt.Sprintf(
+		"%s/%s-index?url=%s&matchType=domain&output=json",
+		ccEndpoint, collections[0].ID, url.QueryEscape(target))
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, err

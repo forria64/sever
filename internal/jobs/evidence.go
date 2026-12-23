@@ -177,11 +177,11 @@ func (r *StageRunner) stageSpec(
 	return nil
 }
 
-// refreshHostTags derives and upserts host tags from crawl, form,
+// refreshHostTags derives and replaces host tags from crawl, form,
 // route, endpoint, enum, and spec existence evidence plus DNS CNAMEs
-// and ports. Upsert-only: tags are additive evidence and are never
-// removed when the underlying signal disappears, so a tag reflects
-// everything ever observed, not current state.
+// and ports. Tags are derived current state: tags that disappeared
+// from the evidence are removed, while surviving tags keep their
+// original first_run_id so delta reporting does not re-report them.
 func (r *StageRunner) refreshHostTags(ctx context.Context, db *store.DB, runID int64) error {
 	deps := r.Deps
 	subdomains, err := db.ListSubdomains(ctx, "", maxListRows)
@@ -275,6 +275,7 @@ func (r *StageRunner) refreshHostTags(ctx context.Context, db *store.DB, runID i
 	for _, spec := range specs {
 		specHosts[strings.ToLower(spec.Hostname)] = true
 	}
+	var tagRows []store.HostTagRow
 	for _, row := range subdomains {
 		host := strings.ToLower(row.Hostname)
 		portsForHost := append([]int{}, portsByHost[host]...)
@@ -284,21 +285,17 @@ func (r *StageRunner) refreshHostTags(ctx context.Context, db *store.DB, runID i
 		hits := surface.DeriveHostTags(host, pathsByHost[host], cnames[host],
 			portsForHost, deps.Sigs)
 		for _, hit := range hits {
-			if err := db.UpsertHostTag(ctx, store.HostTagRow{
+			tagRows = append(tagRows, store.HostTagRow{
 				Hostname: host, Tag: hit.Tag, Source: hit.Source,
-			}, runID); err != nil {
-				return err
-			}
+			})
 		}
 		if specHosts[host] {
-			if err := db.UpsertHostTag(ctx, store.HostTagRow{
+			tagRows = append(tagRows, store.HostTagRow{
 				Hostname: host, Tag: "api", Source: "spec",
-			}, runID); err != nil {
-				return err
-			}
+			})
 		}
 	}
-	return nil
+	return db.ReplaceHostTags(ctx, tagRows, runID)
 }
 
 func endpointHostAndPath(endpoint, bundleURL string) (string, string) {

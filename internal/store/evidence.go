@@ -329,6 +329,64 @@ func (d *DB) UpsertHostTag(ctx context.Context, row HostTagRow, runID int64) err
 	return wrap("upsert host tag", err)
 }
 
+// ReplaceHostTags replaces the derived host tag set with rows from the
+// current run in one transaction. Existing rows keep their original
+// first_run_id so delta reporting does not re-report them; tags that
+// disappeared from the evidence are removed.
+func (d *DB) ReplaceHostTags(ctx context.Context, rows []HostTagRow, runID int64) error {
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return wrap("begin host tags", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	firstRuns := map[HostTagRow]int64{}
+	existing, err := tx.QueryContext(ctx,
+		`SELECT hostname, tag, source, first_run_id FROM host_tags`)
+	if err != nil {
+		return wrap("read host tags", err)
+	}
+	for existing.Next() {
+		var row HostTagRow
+		var first int64
+		if err := existing.Scan(&row.Hostname, &row.Tag, &row.Source, &first); err != nil {
+			_ = existing.Close()
+			return wrap("scan host tag", err)
+		}
+		firstRuns[row] = first
+	}
+	if err := existing.Err(); err != nil {
+		_ = existing.Close()
+		return wrap("iterate host tags", err)
+	}
+	if err := existing.Close(); err != nil {
+		return wrap("close host tag rows", err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM host_tags`); err != nil {
+		return wrap("clear host tags", err)
+	}
+	seen := map[HostTagRow]bool{}
+	for _, row := range rows {
+		if seen[row] {
+			continue
+		}
+		seen[row] = true
+		first := runID
+		if prior, ok := firstRuns[row]; ok {
+			first = prior
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO host_tags (hostname, tag, source, first_run_id)
+			 VALUES (?, ?, ?, ?)`,
+			row.Hostname, row.Tag, row.Source, first); err != nil {
+			return wrap("insert host tag", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return wrap("commit host tags", err)
+	}
+	return nil
+}
+
 // ListHostTags returns host tag rows.
 func (d *DB) ListHostTags(ctx context.Context, query string, limit int) ([]HostTagRow, error) {
 	sqlQuery := `SELECT hostname, tag, source FROM host_tags`

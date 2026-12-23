@@ -79,6 +79,11 @@ func (e *ResolveError) Unwrap() error {
 	return e.Err
 }
 
+// IsNXDomain reports whether the error is typed DNS absence.
+func (e *ResolveError) IsNXDomain() bool {
+	return e != nil && e.Kind == ErrorNXDomain
+}
+
 // WildcardBaseline captures the apex's wildcard posture from two
 // random-label probes.
 type WildcardBaseline struct {
@@ -137,6 +142,48 @@ type SweepRecord struct {
 	Value string
 }
 
+// SweepError carries the owner and record type of one failed sweep
+// query so callers can classify partial sweep outcomes without
+// inspecting error text.
+type SweepError struct {
+	Owner string
+	RType string
+	Err   error
+}
+
+// Error renders the failed sweep query with its owner and record type.
+func (e *SweepError) Error() string {
+	return fmt.Sprintf("%s %s: %v", e.Owner, e.RType, e.Err)
+}
+
+// Unwrap exposes the underlying resolver error.
+func (e *SweepError) Unwrap() error {
+	return e.Err
+}
+
+// SweepHadMXError reports whether a SweepTarget error carries a failed
+// MX query, following joined and wrapped error trees.
+func SweepHadMXError(err error) bool {
+	if err == nil {
+		return false
+	}
+	switch wrapped := err.(type) {
+	case *SweepError:
+		return strings.EqualFold(wrapped.RType, "MX")
+	case interface{ Unwrap() []error }:
+		for _, child := range wrapped.Unwrap() {
+			if SweepHadMXError(child) {
+				return true
+			}
+		}
+		return false
+	case interface{ Unwrap() error }:
+		return SweepHadMXError(wrapped.Unwrap())
+	default:
+		return false
+	}
+}
+
 // SweepTarget runs the full DNS sweep over the target: A, AAAA, CNAME,
 // NS, MX, SOA, CAA, TXT, plus _dmarc TXT. Failures are per-record-type
 // fail-soft: a missing type is recorded as absent, a broken type is
@@ -151,7 +198,7 @@ func SweepTarget(ctx context.Context, resolver Resolver, target string) ([]Sweep
 			if isAbsence(err) {
 				return
 			}
-			errs = append(errs, fmt.Errorf("%s %s: %w", owner, rtype, err))
+			errs = append(errs, &SweepError{Owner: owner, RType: rtype, Err: err})
 			return
 		}
 		for _, value := range values {
@@ -164,7 +211,7 @@ func SweepTarget(ctx context.Context, resolver Resolver, target string) ([]Sweep
 
 	aRecords, aErr := resolveAddrs(ctx, resolver, target)
 	if aErr != nil && !isAbsence(aErr) {
-		errs = append(errs, fmt.Errorf("%s A/AAAA: %w", target, aErr))
+		errs = append(errs, &SweepError{Owner: target, RType: "A/AAAA", Err: aErr})
 	}
 	for _, addr := range aRecords {
 		rtype := "A"

@@ -14,6 +14,18 @@ func testSinkSets() *signatures.Sets {
 			{Name: "dom-document-write", Kind: signatures.SinkMethodCall, Property: "write", ReceiverObject: "document"},
 			{Name: "eval-call", Kind: signatures.SinkGlobalCall, Global: "eval"},
 			{Name: "function-constructor", Kind: signatures.SinkConstructor, Global: "Function"},
+			{
+				Name: "set-timeout-string", Kind: signatures.SinkGlobalCall,
+				Global: "setTimeout", FirstArg: signatures.SinkFirstArgString,
+			},
+			{
+				Name: "set-interval-string", Kind: signatures.SinkGlobalCall,
+				Global: "setInterval", FirstArg: signatures.SinkFirstArgString,
+			},
+			{
+				Name: "object-timeout-string", Kind: signatures.SinkMethodCall,
+				Property: "setTimeout", FirstArg: signatures.SinkFirstArgString,
+			},
 			{Name: "post-message", Kind: signatures.SinkMethodCall, Property: "postMessage"},
 		},
 	}
@@ -97,6 +109,43 @@ func TestDetectSinksTruncatesPreview(t *testing.T) {
 	}
 	if len(hits[0].Preview) > 16 {
 		t.Fatalf("preview not truncated: %q", hits[0].Preview)
+	}
+}
+
+// TestDetectSinksFirstArgStringGate pins the setTimeout/setInterval
+// argument-shape gate: callback and function-reference calls are not
+// string sinks, while string, template, and concatenation arguments
+// still match.
+func TestDetectSinksFirstArgStringGate(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{name: "callback identifier", src: `setTimeout(fn, 100);`},
+		{name: "arrow callback", src: `setInterval(() => {}, 10);`},
+		{name: "function expression", src: `setTimeout(function(){}, 100);`},
+		{name: "unknown identifier arg", src: `setTimeout(code, 100);`},
+		{name: "optional callback", src: `setTimeout?.(fn, 100);`},
+		{name: "method callback identifier", src: `timer.setTimeout(fn, 100);`},
+		{name: "string literal", src: `setTimeout("alert(1)", 100);`, want: "set-timeout-string"},
+		{name: "method string literal", src: `timer.setTimeout("alert(1)", 100);`, want: "object-timeout-string"},
+		{name: "template literal", src: "setInterval(`alert(1)`, 10);", want: "set-interval-string"},
+		{name: "string concatenation", src: `setTimeout("a" + b, 100);`, want: "set-timeout-string"},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			hits := DetectSinks([]byte(test.src), testSinkSets(), 160)
+			if test.want == "" {
+				if len(hits) != 0 {
+					t.Fatalf("src=%q hits = %+v, want none", test.src, hits)
+				}
+				return
+			}
+			if len(hits) != 1 || hits[0].Name != test.want {
+				t.Fatalf("src=%q hits = %+v, want %s", test.src, hits, test.want)
+			}
+		})
 	}
 }
 

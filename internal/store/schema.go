@@ -8,7 +8,7 @@ import (
 )
 
 // schemaVersion is the current store schema version.
-const schemaVersion = 2
+const schemaVersion = 3
 
 const schemaSQL = `
 CREATE TABLE IF NOT EXISTS schema_version (
@@ -78,6 +78,7 @@ CREATE TABLE IF NOT EXISTS pages (
 	cookie_issues            TEXT NOT NULL DEFAULT '',
 	private_range            INTEGER NOT NULL DEFAULT 0,
 	error                    TEXT NOT NULL DEFAULT '',
+	rendered                 INTEGER NOT NULL DEFAULT 0,
 	first_run_id             INTEGER NOT NULL DEFAULT 0,
 	last_changed_run_id      INTEGER NOT NULL DEFAULT 0
 );
@@ -508,6 +509,10 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	}
 	if err := ensureColumn(ctx, db, "pages", "denial_shape",
 		`ALTER TABLE pages ADD COLUMN denial_shape TEXT NOT NULL DEFAULT ''`); err != nil {
+		return err
+	}
+	if err := ensureColumn(ctx, db, "pages", "rendered",
+		`ALTER TABLE pages ADD COLUMN rendered INTEGER NOT NULL DEFAULT 0`); err != nil {
 		return err
 	}
 	if err := ensureColumn(ctx, db, "pulse_results", "denial_shape",

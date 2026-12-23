@@ -89,8 +89,8 @@ type WordlistProber struct {
 	Limits  WordlistLimits
 	// InScope re-checks every host before any request. Nil admits all.
 	InScope func(string) bool
-	// OnHit receives each differential hit as it is discovered; an
-	// error aborts the pass.
+	// OnHit receives each surviving differential hit after its host's
+	// pass completes; an error aborts the pass.
 	OnHit func(WordlistHit) error
 	// OnHost runs once per host the pass finishes handling; hosts left
 	// unhandled after budget exhaustion are not reported.
@@ -103,8 +103,8 @@ type WordlistProber struct {
 // order until the request budget is spent. Hosts are processed
 // sequentially; within one host, random baseline probes calibrate the
 // response shape first and each candidate compares against it. A 429
-// stops the pass; a bot-wall challenge stops the current host; a hit
-// calls OnHit.
+// stops the pass; a bot-wall challenge stops the current host;
+// surviving hits call OnHit after the host's pass completes.
 func (p *WordlistProber) Probe(
 	ctx context.Context, hosts, candidates []string,
 ) (WordlistSummary, error) {
@@ -198,6 +198,14 @@ func (p *enumPass) probeHost(ctx context.Context, host string) (stop bool, err e
 		return true, nil
 	case calibrationOK:
 	}
+	examined := 0
+	var pending []pendingHit
+	defer func() {
+		if flushErr := p.flushHits(host, pending, examined); flushErr != nil && err == nil {
+			stop = false
+			err = flushErr
+		}
+	}()
 	probed := false
 	for _, candidate := range p.candidates {
 		if ctx.Err() != nil {
@@ -212,6 +220,7 @@ func (p *enumPass) probeHost(ctx context.Context, host string) (stop bool, err e
 			p.summary.HostsProbed++
 			probed = true
 		}
+		examined++
 		targetPath := candidate
 		target := "https://" + host + targetPath
 		token := strings.TrimPrefix(candidate, "/")
@@ -227,9 +236,9 @@ func (p *enumPass) probeHost(ctx context.Context, host string) (stop bool, err e
 					Kind: HitKindRedirect, BaselineStatus: baseline.Status,
 					RedirectTo: redirectTo,
 				}
-				if err := p.emit(hit); err != nil {
-					return false, err
-				}
+				pending = append(pending, pendingHit{
+					hit: hit, signature: "redirect|" + redirectTo,
+				})
 			}
 			continue
 		}
@@ -248,11 +257,75 @@ func (p *enumPass) probeHost(ctx context.Context, host string) (stop bool, err e
 			continue
 		}
 		hit := hitFromResponse(host, targetPath, target, res, baseline.Status)
-		if err := p.emit(hit); err != nil {
-			return false, err
-		}
+		pending = append(pending, pendingHit{
+			hit:       hit,
+			signature: pendingSignature(hit, shape),
+		})
 	}
 	return false, nil
+}
+
+// pendingSignature groups differential answers for blanket dominance:
+// route-status hits group by kind and status because body variation
+// across a WAF block rule is noise, and everything else groups by its
+// exact normalized response shape.
+func pendingSignature(hit WordlistHit, shape responseShape) string {
+	if hit.Kind == HitKindRoute {
+		return fmt.Sprintf("%s|%d", hit.Kind, hit.StatusCode)
+	}
+	return fmt.Sprintf("%s|%d|%s", hit.Kind, hit.StatusCode, shape.NormHash)
+}
+
+// blanketShapeMinHits is the minimum number of same-signature
+// differential answers before a dominant shape is treated as a
+// blanket block.
+const blanketShapeMinHits = 4
+
+// pendingHit is one differential hit waiting for its host's pass to
+// finish so blanket response dominance can be judged first.
+type pendingHit struct {
+	hit       WordlistHit
+	signature string
+}
+
+// flushHits emits one host's surviving hits after suppressing any
+// dominant same-signature shape. Edge and WAF filters answer
+// suspicious paths with the same 403 page while random baseline paths
+// stay 404; storing a hit for every candidate turns one block rule
+// into a fake route inventory and buries real hits. A signature must
+// dominate both the hit set and the probed candidates, so a handful of
+// real protected routes among many absent paths survives.
+func (p *enumPass) flushHits(host string, pending []pendingHit, examined int) error {
+	if len(pending) == 0 {
+		return nil
+	}
+	counts := map[string]int{}
+	for _, item := range pending {
+		counts[item.signature]++
+	}
+	suppressed := map[string]bool{}
+	for _, item := range pending {
+		if suppressed[item.signature] {
+			continue
+		}
+		count := counts[item.signature]
+		if count < blanketShapeMinHits || count*2 < len(pending) || count*2 < examined {
+			continue
+		}
+		suppressed[item.signature] = true
+		p.logf("warn", host, "blanket response suppressed",
+			"%d of %d differential answers (%d probed) shared kind=%s status=%d; dropped as a blanket block",
+			count, len(pending), examined, item.hit.Kind, item.hit.StatusCode)
+	}
+	for _, item := range pending {
+		if suppressed[item.signature] {
+			continue
+		}
+		if err := p.emit(item.hit); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // request performs one paced GET inside the body cap.

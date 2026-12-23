@@ -72,6 +72,8 @@ func TestDocResourceCarriesDoctrine(t *testing.T) {
 		"`BlobHash`", "`SizeBytes`", "`dir` is required",
 		"recorded but never touched", "a force list cannot override scope",
 		"replaces the apex default", "an exact entry names it",
+		"playwright driver plus browser binary", "`Rendered` flag",
+		"blanket block",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("doc missing %q", want)

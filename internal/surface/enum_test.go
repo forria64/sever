@@ -248,6 +248,144 @@ func TestWordlistProbeRouteStatusOverridesRedirect(t *testing.T) {
 	}
 }
 
+func TestWordlistProbeSuppressesBlanketRouteHits(t *testing.T) {
+	candidates := []string{"/.env", "/.git/config", "/wp-admin", "/phpinfo.php", "/actuator/health"}
+	blocked := map[string]bool{}
+	for _, candidate := range candidates {
+		blocked[candidate] = true
+	}
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/wp-admin" {
+			w.Header().Set("Content-Type", "text/plain")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte("blocked"))
+			return
+		}
+		if blocked[r.URL.Path] {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte("blocked by edge rule"))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte("not found"))
+	}))
+	defer server.Close()
+	host := server.Listener.Addr().String()
+	var warnings []string
+	prober := &WordlistProber{
+		Fetch:  enumTestClient(),
+		Limits: defaultEnumLimits(),
+		Logf: func(level, _, event, _ string, _ ...any) {
+			if level == "warn" {
+				warnings = append(warnings, event)
+			}
+		},
+	}
+	var hits []WordlistHit
+	prober.OnHit = func(hit WordlistHit) error {
+		hits = append(hits, hit)
+		return nil
+	}
+	summary, err := prober.Probe(t.Context(), []string{host}, candidates)
+	if err != nil {
+		t.Fatalf("Probe: %v", err)
+	}
+	if len(hits) != 0 || summary.Hits != 0 {
+		t.Fatalf("blanket 403 block became hits: %+v (summary %+v)", hits, summary)
+	}
+	if summary.Requests != 3+len(candidates) || summary.HostsProbed != 1 {
+		t.Fatalf("summary = %+v, want 3 baseline plus %d candidate requests", summary, len(candidates))
+	}
+	found := false
+	for _, event := range warnings {
+		if event == "blanket response suppressed" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("missing blanket suppression warning, got %v", warnings)
+	}
+}
+
+func TestWordlistProbeKeepsDistinctHitBesideBlanketBlock(t *testing.T) {
+	candidates := []string{"/.env", "/.git/config", "/wp-admin", "/phpinfo.php", "/actuator/health", "/real"}
+	blocked := map[string]bool{}
+	for _, candidate := range candidates[:len(candidates)-1] {
+		blocked[candidate] = true
+	}
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/real" {
+			_, _ = w.Write([]byte("real page"))
+			return
+		}
+		if blocked[r.URL.Path] {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte("blocked by edge rule"))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte("not found"))
+	}))
+	defer server.Close()
+	host := server.Listener.Addr().String()
+	prober := &WordlistProber{Fetch: enumTestClient(), Limits: defaultEnumLimits()}
+	var hits []WordlistHit
+	prober.OnHit = func(hit WordlistHit) error {
+		hits = append(hits, hit)
+		return nil
+	}
+	if _, err := prober.Probe(t.Context(), []string{host}, candidates); err != nil {
+		t.Fatalf("Probe: %v", err)
+	}
+	if len(hits) != 1 || hits[0].Path != "/real" {
+		t.Fatalf("hits = %+v, want only /real beside the suppressed blanket block", hits)
+	}
+}
+
+func TestWordlistProbeKeepsSparseRouteHitsBesideAbsentPaths(t *testing.T) {
+	candidates := []string{
+		"/api/v1", "/api/v2", "/api/v3", "/admin",
+		"/missing-1", "/missing-2", "/missing-3", "/missing-4", "/missing-5", "/missing-6",
+	}
+	protected := map[string]bool{
+		"/api/v1": true, "/api/v2": true, "/api/v3": true, "/admin": true,
+	}
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if protected[r.URL.Path] {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte("auth required"))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte("not found"))
+	}))
+	defer server.Close()
+	host := server.Listener.Addr().String()
+	prober := &WordlistProber{Fetch: enumTestClient(), Limits: defaultEnumLimits()}
+	var hits []WordlistHit
+	prober.OnHit = func(hit WordlistHit) error {
+		hits = append(hits, hit)
+		return nil
+	}
+	summary, err := prober.Probe(t.Context(), []string{host}, candidates)
+	if err != nil {
+		t.Fatalf("Probe: %v", err)
+	}
+	if len(hits) != len(protected) || summary.Hits != len(protected) {
+		t.Fatalf("sparse route hits suppressed: %+v (summary %+v)", hits, summary)
+	}
+	got := map[string]bool{}
+	for _, hit := range hits {
+		if !protected[hit.Path] || hit.Kind != HitKindRoute || hit.StatusCode != http.StatusForbidden {
+			t.Fatalf("unexpected sparse hit: %+v", hit)
+		}
+		got[hit.Path] = true
+	}
+	if len(got) != len(protected) {
+		t.Fatalf("sparse hit paths = %v, want %v", got, protected)
+	}
+}
+
 func TestWordlistProbeStopsOnRateLimit(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusTooManyRequests)

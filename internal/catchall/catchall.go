@@ -353,6 +353,10 @@ func isNXDomainError(err error) bool {
 	if errors.As(err, &dnsErr) {
 		return dnsErr.IsNotFound
 	}
+	var nxdomain interface{ IsNXDomain() bool }
+	if errors.As(err, &nxdomain) {
+		return nxdomain.IsNXDomain()
+	}
 	return false
 }
 

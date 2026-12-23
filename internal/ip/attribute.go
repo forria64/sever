@@ -120,6 +120,15 @@ func (a *Attributor) Attribute(ctx context.Context, addr netip.Addr) (Attributio
 	attr.ASN, attr.Country, attr.Prefix = asn, country, prefix
 	if asnErr != nil {
 		attr.Error = fmt.Sprintf("cymru: %v", asnErr)
+	} else if asn > 0 {
+		asnName, nameErr := a.cymruASNName(ctx, asn)
+		if nameErr != nil {
+			if attr.Error == "" {
+				attr.Error = fmt.Sprintf("cymru asn name: %v", nameErr)
+			}
+		} else {
+			attr.ASNName = asnName
+		}
 	}
 
 	proxied, err := a.cloudflareProxied(ctx, addr)
@@ -165,6 +174,33 @@ func (a *Attributor) cymruASN(ctx context.Context, addr netip.Addr) (int, string
 		return 0, "", "", fmt.Errorf("no origin response")
 	}
 	return parseCymru(txts[0])
+}
+
+// cymruASNName queries Team Cymru's ASN-to-name record for one ASN.
+func (a *Attributor) cymruASNName(ctx context.Context, asn int) (string, error) {
+	txtCtx, cancel := context.WithTimeout(ctx, cymruQueryTimeout)
+	defer cancel()
+	txts, err := net.DefaultResolver.LookupTXT(txtCtx, fmt.Sprintf("AS%d.asn.cymru.com", asn))
+	if err != nil {
+		return "", err
+	}
+	if len(txts) == 0 {
+		return "", fmt.Errorf("no asn name response")
+	}
+	return parseCymruASNName(txts[0])
+}
+
+// parseCymruASNName parses "ASN | country | registry | allocated | name".
+func parseCymruASNName(record string) (string, error) {
+	parts := strings.SplitN(record, " | ", 5)
+	if len(parts) < 5 {
+		return "", fmt.Errorf("unexpected cymru asn format: %q", record)
+	}
+	name := strings.TrimSpace(parts[4])
+	if name == "" {
+		return "", fmt.Errorf("empty cymru asn name: %q", record)
+	}
+	return name, nil
 }
 
 // parseCymru parses "ASN | prefix | country | registry | allocated".

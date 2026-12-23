@@ -143,6 +143,7 @@ func run() error {
 		Scanner:  scanner,
 		Passer:   passer,
 		CIDRs:    cidrFetcher,
+		Render:   renderFactory(cfg, client, userAgent),
 	}}
 
 	mcpServer := mcp.NewServer(
@@ -168,7 +169,7 @@ func run() error {
 }
 
 // version is the reported server version.
-const version = "7.0.0"
+const version = "8.0.0"
 
 // userAgent composes the version constant so a bump cannot drift.
 const userAgent = "github.com/forria/sever/" + version + " (recon-target-only)"
