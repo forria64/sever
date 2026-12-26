@@ -22,10 +22,10 @@ import (
 	"github.com/forria64/sever/internal/store"
 )
 
-// Preamble is the RECON TARGET ONLY scope note carried in every tool
-// docstring: the server is for recon on declared bug bounty targets.
-const Preamble = "RECON TARGET ONLY: run against hosts you are " +
-	"authorized to test (declared bug bounty program scope)."
+const preamble = "DISCLAIMER: Run only against authorized targets. " +
+	"Point this thing anywhere else and the wreckage is yours; we will " +
+	"not answer the door when the lawyers knock, and we will claim to have " +
+	"never met you."
 
 // Server owns the tool handlers.
 type Server struct {
@@ -42,7 +42,7 @@ type Server struct {
 func (s *Server) Register(mcpServer *mcp.Server) {
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name: "scout",
-		Description: Preamble + " Start a background recon run for one " +
+		Description: preamble + " Start a background recon run for one " +
 			"target domain. Returns the run id immediately; results " +
 			"accumulate in the target database. A duplicate call on an " +
 			"active run returns the existing run id and ignores new " +
@@ -60,21 +60,21 @@ func (s *Server) Register(mcpServer *mcp.Server) {
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name: "list_targets",
-		Description: Preamble + " List stored target databases with the " +
+		Description: preamble + " List stored target databases with the " +
 			"latest run's state (running, interrupted, completed) and " +
 			"freshness. Poll target_status for one target's progress.",
 	}, s.listTargets)
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name: "target_status",
-		Description: Preamble + " Read one target's latest run status: " +
+		Description: preamble + " Read one target's latest run status: " +
 			"state, stage, and the stage's done/total counter. One domain " +
 			"per call; poll this rather than list_targets for progress.",
 	}, s.targetStatus)
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name: "view_target",
-		Description: Preamble + " Read one target database. section picks " +
+		Description: preamble + " Read one target database. section picks " +
 			"the slice (summary, subdomains, urls, dns, ips, pages, " +
 			"docs, bundles, endpoints, secrets, maps, routes, deps, " +
 			"forms, fields, versions, pulse, takeover, ports, mail, " +
@@ -88,7 +88,7 @@ func (s *Server) Register(mcpServer *mcp.Server) {
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name: "logs",
-		Description: Preamble + " Read the target log: server run events " +
+		Description: preamble + " Read the target log: server run events " +
 			"and agent entries, recent first. Filter by source, run, " +
 			"all_runs, phase, stage, level, scope, target, query, since, " +
 			"and until; cursor and limit page the result. Defaults to the " +
@@ -97,7 +97,7 @@ func (s *Server) Register(mcpServer *mcp.Server) {
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name: "log_event",
-		Description: Preamble + " Append one agent entry to the target log: " +
+		Description: preamble + " Append one agent entry to the target log: " +
 			"phase, target, event, observed, and optional typed refs. " +
 			"The server assigns id and timestamp and derives scope from " +
 			"the accepted scope.",
@@ -105,7 +105,7 @@ func (s *Server) Register(mcpServer *mcp.Server) {
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name: "pull_bundles",
-		Description: Preamble + " Write stored JavaScript bundle and " +
+		Description: preamble + " Write stored JavaScript bundle and " +
 			"source map blobs for one target into a named local " +
 			"directory. dir is required with no default; query filters " +
 			"by host or URL substring and limit caps the rows. Reads " +
@@ -115,7 +115,7 @@ func (s *Server) Register(mcpServer *mcp.Server) {
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name: "clear_targets",
-		Description: Preamble + " Delete one stored target directory and " +
+		Description: preamble + " Delete one stored target directory and " +
 			"its stored blobs (or all with confirm=true). An active run is " +
 			"cancelled first, then the target directory and its blobs are " +
 			"deleted. confirm=true is required.",
@@ -124,7 +124,7 @@ func (s *Server) Register(mcpServer *mcp.Server) {
 	mcpServer.AddResource(&mcp.Resource{
 		URI:  docResourceURI,
 		Name: "sever usage",
-		Description: Preamble + " The server's usage doctrine: the eight " +
+		Description: preamble + " The server's usage doctrine: the eight " +
 			"tools, the pipeline stages, the gate classes, the " +
 			"view_target sections, and the destructive-action discipline.",
 		MIMEType: "text/markdown",
@@ -182,7 +182,8 @@ func (s *Server) scout(
 	// behavior (existing run id, new arguments ignored) holds even for a
 	// duplicate with malformed arguments; the tiny exit-between-checks
 	// race fails loudly in Spawn, never spawning an unvalidated run.
-	if !s.Manager.IsActive(normalized) {
+	active := s.Manager.IsActive(normalized)
+	if !active {
 		if len(input.InScope) > 0 || len(input.OutOfScope) > 0 {
 			apex, apexErr := scope.ApexDomain(string(normalized))
 			if apexErr != nil {
@@ -203,10 +204,14 @@ func (s *Server) scout(
 	if err != nil {
 		return failedResult(err, string(domain)), scoutOutput{}, nil
 	}
+	status := "started"
+	if active {
+		status = "existing"
+	}
 	return nil, scoutOutput{
 		Domain: string(domain),
 		RunID:  runID,
-		Status: "started",
+		Status: status,
 	}, nil
 }
 
@@ -223,12 +228,17 @@ type targetRow struct {
 	StartedAt string `json:"started_at"`
 }
 
+// listTargetsOutput is the list_targets response envelope.
+type listTargetsOutput struct {
+	Targets []targetRow `json:"targets"`
+}
+
 func (s *Server) listTargets(
 	_ context.Context, _ *mcp.CallToolRequest, _ listTargetsInput,
-) (*mcp.CallToolResult, []targetRow, error) {
+) (*mcp.CallToolResult, listTargetsOutput, error) {
 	domains, err := s.Store.List()
 	if err != nil {
-		return failedResult(err, ""), nil, nil
+		return failedResult(err, ""), listTargetsOutput{}, nil
 	}
 	sort.Strings(domains)
 	out := make([]targetRow, 0, len(domains))
@@ -244,7 +254,7 @@ func (s *Server) listTargets(
 			StartedAt: status.StartedAt,
 		})
 	}
-	return nil, out, nil
+	return nil, listTargetsOutput{Targets: out}, nil
 }
 
 // targetStatusInput names one target.
@@ -544,5 +554,5 @@ func (s *Server) clearTargets(
 	if err := s.Manager.DeleteTarget(string(domain)); err != nil {
 		return failedResult(err, string(domain)), nil, nil
 	}
-	return nil, map[string]any{"deleted": string(domain)}, nil
+	return nil, map[string]any{"deleted": []string{string(domain)}}, nil
 }

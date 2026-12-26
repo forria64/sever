@@ -54,10 +54,8 @@ func TestDocResourceCarriesDoctrine(t *testing.T) {
 			t.Fatalf("doc missing section %q", section)
 		}
 	}
-	for _, want := range []string{"RECON TARGET ONLY", "confirm=true"} {
-		if !strings.Contains(text, want) {
-			t.Fatalf("doc missing %q", want)
-		}
+	if !strings.Contains(text, "confirm=true") {
+		t.Fatalf("doc missing %q", "confirm=true")
 	}
 	// The stage list, delta kinds, refusal vocabulary, and the scope
 	// carve-out are contract content: a stage renamed, a kind removed,

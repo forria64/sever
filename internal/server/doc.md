@@ -1,7 +1,8 @@
 # sever usage doctrine
 
-RECON TARGET ONLY: run against hosts you are authorized to test
-(declared bug bounty program scope). The server performs GET requests,
+DISCLAIMER: Run only against authorized targets. Point this thing anywhere else and the wreckage is yours; we will not answer the door when the lawyers knock, and we will claim to have never met you.
+
+The server performs GET requests,
 DNS queries, and keyless third-party API reads only. It takes no
 credentials, stores no keys, and performs no exploitation. Port
 scanning is optional and off unless nmap is present and enabled in
@@ -11,8 +12,9 @@ config.
 
 - `scout` - start a background recon run for one target domain.
   Returns the run id immediately; results accumulate in the target
-  database. A duplicate call on an active run returns the existing
-  run id and ignores new arguments. An optional `in_scope`
+  database. `status` is `started` for a new run and `existing` when a
+  duplicate call on an active run returns the existing run id and
+  ignores new arguments. An optional `in_scope`
   array carries the in-scope allowlist
   (hostnames and `*.wildcard` subdomains must be within the target
   apex; CIDR ranges may name any range), and an optional
@@ -29,8 +31,9 @@ config.
   reuses the stored set. Headers ride only hosts inside the accepted
   scope, and reserved request headers are refused.
 - `list_targets` - list stored target databases with the latest run's
-  state (running, interrupted, completed) and freshness. The glance
-  that says which targets exist and which are running.
+  state (running, interrupted, completed) and freshness. Returns
+  `{"targets": [...]}`. The glance that says which targets exist and
+  which are running.
 - `target_status` - read one target's latest run status: state, stage,
   and the stage's `done/total` counter. One domain per call; poll this
   rather than `list_targets` for progress.
@@ -65,7 +68,8 @@ config.
 - `clear_targets` - delete one stored target directory and its stored
   blobs, or all with domain `all`. An active run is cancelled first,
   then the target directory and its stored blobs are deleted.
-  `confirm=true` is required.
+  `confirm=true` is required. Returns `deleted` as an array of target
+  domains.
 
 ## The reading loop
 

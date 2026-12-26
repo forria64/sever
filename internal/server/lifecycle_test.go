@@ -87,12 +87,12 @@ func (h *harness) runOp(test op) error {
 		h.lastScout = &out
 		return nil
 	case "list_targets":
-		res, rows, err := h.server.listTargets(context.Background(), nil, listTargetsInput{})
+		res, out, err := h.server.listTargets(context.Background(), nil, listTargetsInput{})
 		if err != nil {
 			return err
 		}
 		h.lastOutcome = decodeOutcome(h.t, res)
-		h.lastList = rows
+		h.lastList = out.Targets
 		return nil
 	case "target_status":
 		res, out, err := h.server.targetStatus(context.Background(), nil, targetStatusInput{
@@ -180,6 +180,16 @@ func checkWant(t *testing.T, want map[string]any, h *harness, opErr error) {
 		case float64:
 			if toInt(got) != int(expectedValue) {
 				t.Fatalf("key %q: got %v want %v", key, got, expectedValue)
+			}
+		case []any:
+			gotList, ok := got.([]any)
+			if !ok || len(gotList) != len(expectedValue) {
+				t.Fatalf("key %q: got %v want %v", key, got, expectedValue)
+			}
+			for i := range expectedValue {
+				if toString(gotList[i]) != toString(expectedValue[i]) {
+					t.Fatalf("key %q[%d]: got %v want %v", key, i, gotList[i], expectedValue[i])
+				}
 			}
 		default:
 			t.Fatalf("unsupported want type for key %q: %T", key, expected)
