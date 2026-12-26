@@ -105,14 +105,18 @@ func (r *StageRunner) stageGate(
 	}
 	nxByOwner := map[string]bool{}
 	budget := scout.NewQueryBudget(deps.Config.Scout.MaxResolutionQueries)
+	resolvedCount := 0
 	for owner, targets := range cnameByOwner {
 		target := resolveTarget(targets)
 		if target == "" {
 			continue
 		}
 		if !budget.Spend() {
+			progress.Logf(ctx, "gate", "warn", target, "cname resolution budget exhausted",
+				"%d re-resolves issued", resolvedCount)
 			break
 		}
+		resolvedCount++
 		resolveCtx, cancel := context.WithTimeout(ctx, dnsQueryTimeout)
 		_, resolveErr := deps.Resolver.LookupHost(resolveCtx, target)
 		cancel()

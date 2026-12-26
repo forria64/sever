@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"strings"
 
+	"github.com/forria64/sever/internal/fetch"
 	"github.com/forria64/sever/internal/signatures"
 )
 
@@ -171,31 +172,7 @@ func (c *Classifier) matchIPCIDR(ips []netip.Addr) (netip.Prefix, *signatures.At
 // screen identically, or a ::ffff: form falls through to platform
 // classification.
 func isPrivateIP(ip netip.Addr) bool {
-	if ip.Is4In6() {
-		ip = ip.Unmap()
-	}
-	return ip.IsPrivate() ||
-		ip.IsLoopback() ||
-		ip.IsLinkLocalUnicast() ||
-		ip.IsLinkLocalMulticast() ||
-		ip.IsUnspecified() ||
-		isCGNAT(ip) ||
-		ip.Is4() && documentationReserved(ip)
-}
-
-func isCGNAT(ip netip.Addr) bool {
-	if !ip.Is4() {
-		return false
-	}
-	octets := ip.As4()
-	return octets[0] == 100 && octets[1] >= 64 && octets[1] <= 127
-}
-
-func documentationReserved(ip netip.Addr) bool {
-	octets := ip.As4()
-	return octets[0] == 192 && octets[1] == 0 && octets[2] == 2 ||
-		octets[0] == 198 && octets[1] == 51 && octets[2] == 100 ||
-		octets[0] == 203 && octets[1] == 0 && octets[2] == 113
+	return fetch.IsBlockedDestination(ip)
 }
 
 func classificationToClass(c signatures.Classification) Class {

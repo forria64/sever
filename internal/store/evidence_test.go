@@ -175,7 +175,7 @@ func TestResolutionAndDerivedQueries(t *testing.T) {
 	if err := db.UpsertRoute(ctx, "/v3/orders", ":id", "https://api.example.com/app.js", "react-router"); err != nil {
 		t.Fatal(err)
 	}
-	versions, err := db.APIVersions(ctx)
+	versions, _, err := db.APIVersions(ctx, 100000)
 	if err != nil || len(versions) == 0 {
 		t.Fatalf("api versions=%+v err=%v", versions, err)
 	}
@@ -190,7 +190,7 @@ func TestResolutionAndDerivedQueries(t *testing.T) {
 	}, 1); err != nil {
 		t.Fatal(err)
 	}
-	grammar, err := db.Grammar(ctx, "example.com")
+	grammar, _, err := db.Grammar(ctx, "example.com", 100000)
 	if err != nil {
 		t.Fatal(err)
 	}

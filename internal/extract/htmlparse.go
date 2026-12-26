@@ -10,12 +10,14 @@ import (
 
 // Harvested carries what one page's HTML yielded.
 type Harvested struct {
-	Links       []string
-	Assets      []string
-	Bundles     []string
-	Forms       []Form
-	MetaRefresh string
-	Title       string
+	Links          []string
+	Assets         []string
+	Bundles        []string
+	Forms          []Form
+	MetaRefresh    string
+	Title          string
+	LinksTruncated int
+	FormsTruncated int
 	// Routes carries framework routes mined from the page body by the
 	// headless render lane (the static pass leaves it empty: route
 	// mining over static bodies stays bundle territory).
@@ -109,6 +111,8 @@ func Harvest(page *html.Node, baseURL string, maxLinks, maxForms int) Harvested 
 		case "form":
 			if len(out.Forms) < maxForms {
 				out.Forms = append(out.Forms, harvestForm(node, effectiveBase))
+			} else {
+				out.FormsTruncated++
 			}
 		case "meta":
 			var httpEquiv, content string
@@ -132,6 +136,7 @@ func Harvest(page *html.Node, baseURL string, maxLinks, maxForms int) Harvested 
 	}
 
 	if len(out.Links) > maxLinks {
+		out.LinksTruncated = len(out.Links) - maxLinks
 		out.Links = out.Links[:maxLinks]
 	}
 	return out

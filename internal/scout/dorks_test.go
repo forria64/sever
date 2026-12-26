@@ -312,7 +312,7 @@ func TestRunDorkSourceMergesDorksAndHonorsCeiling(t *testing.T) {
 	}
 }
 
-func TestRunDorkSourceCeilingTruncatesSilently(t *testing.T) {
+func TestRunDorkSourceCeilingWarns(t *testing.T) {
 	stub := newStubFetch(map[string][]stubResponse{
 		"https://www.bing.com/search": {
 			{status: 200, body: `<a href="https://a.example.com">`},
@@ -325,8 +325,8 @@ func TestRunDorkSourceCeilingTruncatesSilently(t *testing.T) {
 	opts.Dorks = []string{"site:{domain}", "site:staging.{domain}"}
 	opts.MaxRequests = 1
 	_, _, err := runDorkSource(context.Background(), stub.fetch, engine, "example.com", opts)
-	if err != nil {
-		t.Fatalf("ceiling hit must stay silent, got %v", err)
+	if err == nil || !strings.Contains(err.Error(), "request cap reached") {
+		t.Fatalf("ceiling hit must warn, got %v", err)
 	}
 	if len(stub.requests) != 1 {
 		t.Fatalf("ceiling did not bound requests: %d", len(stub.requests))
@@ -778,7 +778,7 @@ func TestBlockReasonMatchesEngineSignals(t *testing.T) {
 		{"ddg anomaly 202", func() dorkEngine { return ddgEngine(0) }, http.StatusAccepted, "", true, "anomaly page"},
 		{"bing 403", func() dorkEngine { return bingEngine(0) }, http.StatusForbidden, "", true, "http 403"},
 		{"bing 429", func() dorkEngine { return bingEngine(0) }, http.StatusTooManyRequests, "", true, "http 429"},
-		{"ddg 403 transport-shaped", func() dorkEngine { return ddgEngine(0) }, http.StatusForbidden, "", false, ""},
+		{"ddg 403", func() dorkEngine { return ddgEngine(0) }, http.StatusForbidden, "", true, "http 403"},
 		{
 			"captcha under 200", func() dorkEngine { return bingEngine(0) },
 			http.StatusOK, "solve the CAPTCHA", true, "captcha page",

@@ -2,6 +2,7 @@ package scout
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"strings"
@@ -97,6 +98,7 @@ func (r *DNSResolver) LookupHost(ctx context.Context, name string) ([]net.IPAddr
 	sawNoError := false
 
 	aResponse, aErr := r.query(ctx, name, "A")
+	var familyErr error
 	if aErr == nil {
 		sawNoError = true
 		for _, rr := range aResponse.Answer {
@@ -107,7 +109,7 @@ func (r *DNSResolver) LookupHost(ctx context.Context, name string) ([]net.IPAddr
 	} else if isAbsence(aErr) {
 		nxdomain = true
 	} else {
-		return nil, aErr
+		familyErr = aErr
 	}
 
 	aaaaResponse, aaaaErr := r.query(ctx, name, "AAAA")
@@ -120,20 +122,23 @@ func (r *DNSResolver) LookupHost(ctx context.Context, name string) ([]net.IPAddr
 		}
 	} else if isAbsence(aaaaErr) {
 		nxdomain = true
-	} else {
-		return nil, aaaaErr
+	} else if familyErr == nil {
+		familyErr = aaaaErr
 	}
 
-	if len(addrs) == 0 {
-		if nxdomain && !sawNoError {
-			return nil, &ResolveError{Kind: ErrorNXDomain, Name: name}
-		}
-		// The name answered NXDOMAIN-free on at least one family or
-		// holds no A or AAAA records: existing-without-address, not
-		// absence.
-		return nil, nil
+	if len(addrs) > 0 {
+		return addrs, nil
 	}
-	return addrs, nil
+	if familyErr != nil {
+		return nil, familyErr
+	}
+	if nxdomain && !sawNoError {
+		return nil, &ResolveError{Kind: ErrorNXDomain, Name: name}
+	}
+	// The name answered NXDOMAIN-free on at least one family or
+	// holds no A or AAAA records: existing-without-address, not
+	// absence.
+	return nil, nil
 }
 
 // LookupCNAME returns the canonical target, empty when none.
@@ -247,15 +252,19 @@ func resolveWrap(name string, err error) error {
 	if err == nil {
 		return nil
 	}
-	message := strings.ToLower(err.Error())
-	switch {
-	case strings.Contains(message, "nxdomain") ||
-		strings.Contains(message, "no such host"):
-		return &ResolveError{Kind: ErrorNXDomain, Name: name, Err: err}
-	case strings.Contains(message, "server misbehaving") ||
-		strings.Contains(message, "servfail"):
-		return &ResolveError{Kind: ErrorServerFailure, Name: name, Err: err}
-	default:
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		if dnsErr.IsNotFound {
+			return &ResolveError{Kind: ErrorNXDomain, Name: name, Err: err}
+		}
+		return &ResolveError{Kind: ErrorOther, Name: name, Err: err}
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		return &ResolveError{Kind: ErrorTimeout, Name: name, Err: err}
 	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return &ResolveError{Kind: ErrorTimeout, Name: name, Err: err}
+	}
+	return &ResolveError{Kind: ErrorOther, Name: name, Err: err}
 }

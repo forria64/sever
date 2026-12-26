@@ -48,15 +48,16 @@ type JobsConfig struct {
 
 // ScoutConfig bounds the passive enumeration stage.
 type ScoutConfig struct {
-	MaxResolutionQueries   int     `toml:"max_resolution_queries"`
-	EnumTimeoutSeconds     int     `toml:"enum_timeout_seconds"`
-	ArchiveTimeoutSeconds  int     `toml:"archive_timeout_seconds"`
-	ArchiveWorkers         int     `toml:"archive_workers"`
-	ResolutionWorkers      int     `toml:"resolution_workers"`
-	DNSQueryTimeoutSeconds float64 `toml:"dns_query_timeout_seconds"`
-	ArchiveURLCap          int     `toml:"archive_url_cap"`
-	TakeoverMaxSubdomains  int     `toml:"takeover_max_subdomains"`
-	TakeoverMaxCandidates  int     `toml:"takeover_max_candidates"`
+	MaxResolutionQueries      int     `toml:"max_resolution_queries"`
+	EnumTimeoutSeconds        int     `toml:"enum_timeout_seconds"`
+	ArchiveTimeoutSeconds     int     `toml:"archive_timeout_seconds"`
+	ArchiveWorkers            int     `toml:"archive_workers"`
+	ResolutionWorkers         int     `toml:"resolution_workers"`
+	DNSQueryTimeoutSeconds    float64 `toml:"dns_query_timeout_seconds"`
+	ArchiveURLCap             int     `toml:"archive_url_cap"`
+	TakeoverMaxSubdomains     int     `toml:"takeover_max_subdomains"`
+	TakeoverMaxCandidates     int     `toml:"takeover_max_candidates"`
+	TakeoverRequestsPerSecond float64 `toml:"takeover_requests_per_second"`
 	// Dorks holds the site: dork templates the search-engine sources
 	// run. The {domain} token is replaced with the target. An empty
 	// list disables every dork source.
@@ -177,6 +178,7 @@ type GateConfig struct {
 // CVEConfig paces and caps the CVE pass.
 type CVEConfig struct {
 	NVDPaceSeconds     float64 `toml:"nvd_pace_seconds"`
+	EPSSPaceSeconds    float64 `toml:"epss_pace_seconds"`
 	MaxProductsPerPass int     `toml:"max_products_per_pass"`
 	ResultCap          int     `toml:"result_cap"`
 	EPSSBatchSize      int     `toml:"epss_batch_size"`
@@ -198,6 +200,7 @@ type LogsConfig struct {
 type StorageConfig struct {
 	MaxSectionRecords     int   `toml:"max_section_records"`
 	MaxBlobBytesPerTarget int64 `toml:"max_blob_bytes_per_target"`
+	MaxEvidenceScanRows   int   `toml:"max_evidence_scan_rows"`
 }
 
 // NmapConfig controls the optional lane C.
@@ -289,8 +292,12 @@ type Config struct {
 // the filesystem.
 func LoadDefault() (*Config, error) {
 	cfg := &Config{}
-	if err := toml.Unmarshal([]byte(defaultConfigTOML), cfg); err != nil {
+	metadata, err := toml.Decode(defaultConfigTOML, cfg)
+	if err != nil {
 		return nil, fmt.Errorf("decoding embedded defaults: %w", err)
+	}
+	if err := strictCheck(metadata); err != nil {
+		return nil, err
 	}
 	if err := cfg.Validate(); err != nil {
 		return nil, err
@@ -310,8 +317,12 @@ func Load(dir string) (*Config, error) {
 	}
 
 	cfg := &Config{}
-	if err := toml.Unmarshal([]byte(defaultConfigTOML), cfg); err != nil {
+	embeddedMeta, err := toml.Decode(defaultConfigTOML, cfg)
+	if err != nil {
 		return nil, fmt.Errorf("decoding embedded defaults: %w", err)
+	}
+	if err := strictCheck(embeddedMeta); err != nil {
+		return nil, err
 	}
 
 	defaultPath := filepath.Join(dir, "default.toml")
@@ -408,6 +419,7 @@ func (c *Config) Validate() error {
 	nonNegativeInt("scout", "archive_url_cap", c.Scout.ArchiveURLCap)
 	positiveInt("scout", "takeover_max_subdomains", c.Scout.TakeoverMaxSubdomains)
 	positiveInt("scout", "takeover_max_candidates", c.Scout.TakeoverMaxCandidates)
+	positiveFloat("scout", "takeover_requests_per_second", c.Scout.TakeoverRequestsPerSecond)
 	positiveInt("scout", "dork_timeout_seconds", c.Scout.DorkTimeoutSeconds)
 	positiveFloat("scout", "ddg_pace_seconds", c.Scout.DDGPaceSeconds)
 	positiveFloat("scout", "bing_pace_seconds", c.Scout.BingPaceSeconds)
@@ -567,6 +579,7 @@ func (c *Config) Validate() error {
 	nonNegativeFloat("enum", "jitter", c.Enum.Jitter)
 
 	positiveFloat("cve", "nvd_pace_seconds", c.CVE.NVDPaceSeconds)
+	positiveFloat("cve", "epss_pace_seconds", c.CVE.EPSSPaceSeconds)
 	positiveInt("cve", "max_products_per_pass", c.CVE.MaxProductsPerPass)
 	positiveInt("cve", "result_cap", c.CVE.ResultCap)
 	positiveInt("cve", "epss_batch_size", c.CVE.EPSSBatchSize)
@@ -579,6 +592,7 @@ func (c *Config) Validate() error {
 
 	positiveInt("storage", "max_section_records", c.Storage.MaxSectionRecords)
 	positiveInt64("storage", "max_blob_bytes_per_target", c.Storage.MaxBlobBytesPerTarget)
+	positiveInt("storage", "max_evidence_scan_rows", c.Storage.MaxEvidenceScanRows)
 
 	positiveFloat("nmap", "timeout_seconds", c.Nmap.TimeoutSeconds)
 	positiveInt("nmap", "max_ips_per_run", c.Nmap.MaxIPsPerRun)

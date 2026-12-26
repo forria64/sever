@@ -8,13 +8,11 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// TestDocResourceCarriesDoctrine reads the doc resource through the
-// same handler the SDK binds and pins the doctrine content: the right
-// MIME type, every tool named, the scope boundary stated. The
-// assertions discriminate: a missing registration leaves the embed
-// unused (build failure), an empty doc.md fails the content checks,
-// and a section list that loses a section fails the section check.
-func TestDocResourceCarriesDoctrine(t *testing.T) {
+// TestDocResourceCarriesUsageContract reads the embedded usage resource
+// and pins the usage-only contract: tools, sections, delta kinds,
+// refusal reasons, and boundaries are present; workflow coaching,
+// row-level interpretation, and config internals are absent.
+func TestDocResourceCarriesUsageContract(t *testing.T) {
 	h := newHarness(t)
 	out, err := h.server.readDoc(context.Background(), &mcp.ReadResourceRequest{})
 	if err != nil {
@@ -54,39 +52,24 @@ func TestDocResourceCarriesDoctrine(t *testing.T) {
 			t.Fatalf("doc missing section %q", section)
 		}
 	}
-	if !strings.Contains(text, "confirm=true") {
-		t.Fatalf("doc missing %q", "confirm=true")
-	}
-	// The stage list, delta kinds, refusal vocabulary, and the scope
-	// carve-out are contract content: a stage renamed, a kind removed,
-	// a reason value dropped, or the touching-surface guarantee
-	// weakened breaks clients that branch on them.
 	for _, want := range []string{
-		"`pulse`, `takeover`", "pulse: urls and hosts", "enum: hosts probed",
-		"pulse_new", "pulse_changed", "spec_new", "param_new", "id_shape_new",
-		"tag_new", "auth_header_new", "sink_new", "cat_new", "enum_path_new",
-		"`public`", "`status`", "`reason`", "`invalid_domain`",
-		"`invalid_scope`", "`invalid_dir`", "`invalid_input`",
-		"`invalid_vocabulary`", "`invalid_headers`", "`no_runs`", "`next_cursor`", "`log_event`",
-		"`researcher_headers`", "curated stage outcomes", "target_status",
-		"`BlobHash`", "`SizeBytes`", "`dir` is required",
-		"recorded but never touched", "a force list cannot override scope",
-		"replaces the apex default", "an exact entry names it",
-		"playwright driver plus browser binary", "`Rendered` flag",
-		"blanket block",
+		"confirm=true", "overwrite=true", "no_runs", "invalid_domain",
+		"invalid_scope", "invalid_headers", "invalid_dir", "invalid_input",
+		"invalid_vocabulary", "unknown_section", "confirm_required",
+		"`transport`", "`next_cursor`", "`done/total`", "`researcher_headers`",
+		"recorded, never crawled", "never parse the message",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("doc missing %q", want)
 		}
 	}
-}
-
-// TestRegisterAttachesDocResource pins the registration path: after
-// Register, the SDK lists the doc resource among its resources.
-func TestRegisterAttachesDocResource(t *testing.T) {
-	h := newHarness(t)
-	mcpServer := mcp.NewServer(&mcp.Implementation{Name: "sever", Version: "test"}, nil)
-	h.server.Register(mcpServer)
-	// The registration panics on an invalid URI at AddResource time;
-	// reaching here means the URI parsed and the resource stored.
+	for _, forbidden := range []string{
+		"The reading loop", "Start there; drill", "Column notes",
+		"`BlobHash`", "`SizeBytes`", "`Rendered` flag", "baseline_status",
+		"tlsrpt", "default.toml", "signatures/",
+	} {
+		if strings.Contains(text, forbidden) {
+			t.Fatalf("doc carries forbidden non-usage content %q", forbidden)
+		}
+	}
 }

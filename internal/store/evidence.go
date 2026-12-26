@@ -628,7 +628,11 @@ func isDigits(value string) bool {
 }
 
 // APIVersions aggregates version-prefixed path segments per host.
-func (d *DB) APIVersions(ctx context.Context) ([]APIVersionRow, error) {
+func (d *DB) APIVersions(ctx context.Context, scanLimit int) ([]APIVersionRow, bool, error) {
+	if scanLimit <= 0 {
+		scanLimit = maxEvidenceScanRows
+	}
+	truncated := false
 	counts := map[string]map[string]int{}
 	add := func(host, path string) {
 		host = strings.ToLower(strings.TrimSpace(host))
@@ -644,9 +648,12 @@ func (d *DB) APIVersions(ctx context.Context) ([]APIVersionRow, error) {
 		}
 		counts[host][version]++
 	}
-	endpoints, err := d.ListEndpoints(ctx, "", maxEvidenceScanRows)
+	endpoints, err := d.ListEndpoints(ctx, "", scanLimit)
 	if err != nil {
-		return nil, err
+		return nil, false, err
+	}
+	if len(endpoints) >= scanLimit {
+		truncated = true
 	}
 	for _, endpoint := range endpoints {
 		host := ""
@@ -659,9 +666,12 @@ func (d *DB) APIVersions(ctx context.Context) ([]APIVersionRow, error) {
 		}
 		add(host, path)
 	}
-	routes, err := d.ListRoutes(ctx, maxEvidenceScanRows)
+	routes, err := d.ListRoutes(ctx, scanLimit)
 	if err != nil {
-		return nil, err
+		return nil, false, err
+	}
+	if len(routes) >= scanLimit {
+		truncated = true
 	}
 	for _, route := range routes {
 		add(urlHost(route.BundleURL), route.Route)
@@ -678,7 +688,7 @@ func (d *DB) APIVersions(ctx context.Context) ([]APIVersionRow, error) {
 		}
 		return out[i].Version < out[j].Version
 	})
-	return out, nil
+	return out, truncated, nil
 }
 
 func urlHost(raw string) string {
@@ -711,11 +721,18 @@ type Grammar struct {
 }
 
 // Grammar aggregates local host tokens, path prefixes, parameter names, and ID shapes.
-func (d *DB) Grammar(ctx context.Context, domain string) (Grammar, error) {
+func (d *DB) Grammar(ctx context.Context, domain string, scanLimit int) (Grammar, bool, error) {
+	if scanLimit <= 0 {
+		scanLimit = maxEvidenceScanRows
+	}
+	truncated := false
 	grammar := Grammar{}
-	subdomains, err := d.ListSubdomains(ctx, "", maxEvidenceScanRows)
+	subdomains, err := d.ListSubdomains(ctx, "", scanLimit)
 	if err != nil {
-		return grammar, err
+		return grammar, false, err
+	}
+	if len(subdomains) >= scanLimit {
+		truncated = true
 	}
 	suffix := "." + strings.ToLower(strings.TrimSpace(domain))
 	hostTokens := map[string]int{}
@@ -738,9 +755,12 @@ func (d *DB) Grammar(ctx context.Context, domain string) (Grammar, error) {
 	grammar.HostTokens = sortedCounts(hostTokens)
 
 	pathPrefixes := map[string]int{}
-	endpoints, err := d.ListEndpoints(ctx, "", maxEvidenceScanRows)
+	endpoints, err := d.ListEndpoints(ctx, "", scanLimit)
 	if err != nil {
-		return grammar, err
+		return grammar, false, err
+	}
+	if len(endpoints) >= scanLimit {
+		truncated = true
 	}
 	collectPrefix := func(path string) {
 		segments := strings.Split(strings.Trim(path, "/"), "/")
@@ -760,18 +780,24 @@ func (d *DB) Grammar(ctx context.Context, domain string) (Grammar, error) {
 		}
 		collectPrefix(path)
 	}
-	routes, err := d.ListRoutes(ctx, maxEvidenceScanRows)
+	routes, err := d.ListRoutes(ctx, scanLimit)
 	if err != nil {
-		return grammar, err
+		return grammar, false, err
+	}
+	if len(routes) >= scanLimit {
+		truncated = true
 	}
 	for _, route := range routes {
 		collectPrefix(route.Route)
 	}
 	grammar.PathPrefixes = sortedCounts(pathPrefixes)
 
-	params, err := d.ListParams(ctx, "", maxEvidenceScanRows)
+	params, err := d.ListParams(ctx, "", scanLimit)
 	if err != nil {
-		return grammar, err
+		return grammar, false, err
+	}
+	if len(params) >= scanLimit {
+		truncated = true
 	}
 	paramCounts := map[string]int{}
 	for _, param := range params {
@@ -779,9 +805,12 @@ func (d *DB) Grammar(ctx context.Context, domain string) (Grammar, error) {
 	}
 	grammar.Params = sortedCounts(paramCounts)
 
-	shapes, err := d.ListIDShapes(ctx, "", maxEvidenceScanRows)
+	shapes, err := d.ListIDShapes(ctx, "", scanLimit)
 	if err != nil {
-		return grammar, err
+		return grammar, false, err
+	}
+	if len(shapes) >= scanLimit {
+		truncated = true
 	}
 	shapeCounts := map[string]int{}
 	shapePrefix := map[string]string{}
@@ -802,7 +831,7 @@ func (d *DB) Grammar(ctx context.Context, domain string) (Grammar, error) {
 		}
 		return grammar.IDShapes[i].Prefix < grammar.IDShapes[j].Prefix
 	})
-	return grammar, nil
+	return grammar, truncated, nil
 }
 
 func sortedCounts(counts map[string]int) []CountRow {

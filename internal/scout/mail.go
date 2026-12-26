@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"golang.org/x/net/publicsuffix"
 )
 
 // errSPFLookupCap is the RFC 7208 10-lookup cap sentinel: expandSPF
@@ -294,17 +296,10 @@ func (m *mailCollector) dmarcRecord(ctx context.Context, resolver Resolver, owne
 	} else {
 		m.noteLookupError(err)
 	}
-	// Org-domain walk-up: strip the leftmost label and retry. The
-	// walk stops once nothing below the public suffix remains - a
-	// TLD-level _dmarc answer would be public DNS noise, never the
-	// target's record.
-	next := target
-	idx := strings.Index(next, ".")
-	if idx <= 0 {
-		return ""
-	}
-	orgDomain := next[idx+1:]
-	if !strings.Contains(orgDomain, ".") {
+	// Org-domain walk-up: stop at the registrable domain. A walk into
+	// the public suffix would adopt a suffix operator's record.
+	orgDomain, err := publicsuffix.EffectiveTLDPlusOne(target)
+	if err != nil || orgDomain == target {
 		return ""
 	}
 	return m.dmarcRecord(ctx, resolver, dmarcOwnerPrefix+"."+orgDomain, orgDomain, depth+1)
@@ -344,6 +339,9 @@ func (m *mailCollector) runTLSRPT(ctx context.Context, resolver Resolver, target
 	txt, err := resolver.LookupTXT(ctx, tlsRPToOwnerPrefix+"."+target)
 	if err != nil {
 		m.noteLookupError(err)
+		if !isAbsence(err) {
+			return
+		}
 	}
 	if len(txt) == 0 {
 		m.record("tlsrpt", "present", "false")
@@ -363,6 +361,9 @@ func (m *mailCollector) runBIMI(ctx context.Context, resolver Resolver, target s
 	txt, err := resolver.LookupTXT(ctx, bimiOwnerPrefix+"."+target)
 	if err != nil {
 		m.noteLookupError(err)
+		if !isAbsence(err) {
+			return
+		}
 	}
 	if len(txt) == 0 {
 		m.record("bimi", "present", "false")

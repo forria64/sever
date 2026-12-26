@@ -93,63 +93,90 @@ type specParameter struct {
 	} `json:"schema" yaml:"schema"`
 }
 
+// SpecProbeResult carries the findings and coverage counts from one
+// probe pass.
+type SpecProbeResult struct {
+	Findings        []SpecFinding
+	HostsProbed     int
+	HostsSkipped    int
+	PathsSkipped    int
+	RoutesSkipped   int
+	ParamsSkipped   int
+	BodiesTruncated int
+}
+
 // ProbeSpecs probes the signature-listed spec paths on the supplied
 // hosts. The caller has already selected and capped the hosts; the
 // predicate re-checks scope per host before any request.
 func ProbeSpecs(
 	ctx context.Context, client *fetch.Client, sigs *signatures.Sets,
 	limits SpecProbeLimits, hosts []string, inScope func(string) bool,
-) []SpecFinding {
+) (SpecProbeResult, error) {
+	var result SpecProbeResult
 	if !limits.Enabled || client == nil || sigs == nil || len(sigs.APISpecPaths) == 0 {
-		return nil
+		return result, nil
 	}
 	if limits.MaxHosts > 0 && len(hosts) > limits.MaxHosts {
+		result.HostsSkipped = len(hosts) - limits.MaxHosts
 		hosts = hosts[:limits.MaxHosts]
 	}
 	throttle := pacing.NewThrottle(limits.RatePerSecond, limits.Burst, limits.Jitter)
-	var findings []SpecFinding
 	for _, host := range hosts {
+		if ctx.Err() != nil {
+			return result, ctx.Err()
+		}
 		if inScope != nil && !inScope(host) {
 			continue
 		}
 		paths := sigs.APISpecPaths
 		if limits.MaxPathsPerHost > 0 && len(paths) > limits.MaxPathsPerHost {
+			result.PathsSkipped += len(paths) - limits.MaxPathsPerHost
 			paths = paths[:limits.MaxPathsPerHost]
 		}
 		for _, entry := range paths {
 			if ctx.Err() != nil {
-				return findings
+				return result, ctx.Err()
 			}
 			if err := throttle.Wait(ctx); err != nil {
-				return findings
+				if ctx.Err() != nil {
+					return result, ctx.Err()
+				}
+				return result, err
 			}
 			target := "https://" + host + entry.Path
-			result, err := client.GetWithCap(ctx, target, limits.MaxBodyBytes)
+			fetched, err := client.GetWithCap(ctx, target, limits.MaxBodyBytes)
 			if err != nil {
+				if ctx.Err() != nil {
+					return result, ctx.Err()
+				}
 				continue
 			}
-			if result.StatusCode < 200 || result.StatusCode >= 300 {
+			if fetched.StatusCode < 200 || fetched.StatusCode >= 300 {
 				continue
 			}
 			// A 2xx HTML answer on a spec path is an SPA catch-all
 			// page answering every path, never a spec: record nothing.
-			if strings.Contains(strings.ToLower(result.ContentType), "text/html") {
+			if strings.Contains(strings.ToLower(fetched.ContentType), "text/html") {
 				continue
+			}
+			if fetched.Truncated {
+				result.BodiesTruncated++
 			}
 			finding := SpecFinding{Spec: store.Spec{
 				Hostname: host, URL: target, Kind: entry.Kind,
-				StatusCode: result.StatusCode,
+				StatusCode: fetched.StatusCode,
 			}}
 			if entry.Kind == "openapi" || entry.Kind == "swagger" {
-				parsed, routes, params, format := parseSpecDocument(
-					result.Body, limits.MaxRoutes, limits.MaxParamsPerRoute)
-				if parsed.Spec.Kind == "" {
-					// The body parses as neither OpenAPI nor
-					// Swagger: a SPA shell or other non-spec
-					// answer. Fail closed - no spec row and no
-					// endpoint mining over non-spec content.
+				parsed, routes, params, format, routesSkipped, paramsSkipped := parseSpecDocumentCounts(
+					fetched.Body, limits.MaxRoutes, limits.MaxParamsPerRoute)
+				if parsed.Spec.Kind == "" || parsed.Spec.Kind != entry.Kind {
+					// The body parses as neither a spec or as the
+					// wrong declared dialect. Fail closed - no spec
+					// row and no endpoint mining over non-spec content.
 					continue
 				}
+				result.RoutesSkipped += routesSkipped
+				result.ParamsSkipped += paramsSkipped
 				finding.Parsed = true
 				finding.Spec.Format = format
 				finding.Spec.Title = parsed.Spec.Title
@@ -161,10 +188,13 @@ func ProbeSpecs(
 				finding.Routes = routes
 				finding.Params = params
 			} else {
+				if len(strings.TrimSpace(string(fetched.Body))) == 0 {
+					continue
+				}
 				// Unparsed kinds carry the media type as format
 				// evidence, so a status-only row is distinguishable
 				// from a verified one.
-				finding.Spec.Format = extract.DocTypeFromContentType(result.ContentType)
+				finding.Spec.Format = extract.DocTypeFromContentType(fetched.ContentType)
 			}
 			// Scope follows the endpoint's own host: an absolute
 			// URL literal answers for itself, a hostless endpoint
@@ -172,7 +202,7 @@ func ProbeSpecs(
 			// the scope predicate above. Mining happens either way.
 			specHost := host
 			finding.Endpoints = extract.ExtractEndpoints(
-				result.Body, sigs, limits.MaxRoutes, func(endpoint string) bool {
+				fetched.Body, sigs, limits.MaxRoutes, func(endpoint string) bool {
 					if inScope == nil {
 						return true
 					}
@@ -181,10 +211,11 @@ func ProbeSpecs(
 					}
 					return inScope(specHost)
 				})
-			findings = append(findings, finding)
+			result.Findings = append(result.Findings, finding)
 		}
+		result.HostsProbed++
 	}
-	return findings
+	return result, nil
 }
 
 type parsedSpec struct {
@@ -194,8 +225,17 @@ type parsedSpec struct {
 func parseSpecDocument(
 	body []byte, maxRoutes, maxParamsPerRoute int,
 ) (parsedSpec, []store.SpecRoute, []store.PageParam, string) {
+	parsed, routes, params, format, _, _ := parseSpecDocumentCounts(body, maxRoutes, maxParamsPerRoute)
+	return parsed, routes, params, format
+}
+
+func parseSpecDocumentCounts(
+	body []byte, maxRoutes, maxParamsPerRoute int,
+) (parsedSpec, []store.SpecRoute, []store.PageParam, string, int, int) {
+	routesSkipped := 0
+	paramsSkipped := 0
 	if len(body) == 0 {
-		return parsedSpec{}, nil, nil, ""
+		return parsedSpec{}, nil, nil, "", 0, 0
 	}
 	var doc specDocument
 	format := ""
@@ -211,7 +251,7 @@ func parseSpecDocument(
 		}
 	}
 	if format == "" {
-		return parsedSpec{}, nil, nil, ""
+		return parsedSpec{}, nil, nil, "", 0, 0
 	}
 	dialect := ""
 	switch {
@@ -220,7 +260,7 @@ func parseSpecDocument(
 	case doc.Swagger != "":
 		dialect = "swagger"
 	default:
-		return parsedSpec{}, nil, nil, ""
+		return parsedSpec{}, nil, nil, "", 0, 0
 	}
 	result := parsedSpec{Spec: store.Spec{
 		Kind:        "openapi",
@@ -260,14 +300,19 @@ func parseSpecDocument(
 			{"patch", item.Patch}, {"trace", item.Trace},
 		}
 		for _, method := range methods {
-			if method.op == nil || (maxRoutes > 0 && len(routes) >= maxRoutes) {
+			if method.op == nil {
+				continue
+			}
+			if maxRoutes > 0 && len(routes) >= maxRoutes {
+				routesSkipped++
 				continue
 			}
 			merged := mergeParameters(item.Parameters, method.op.Parameters,
 				doc.Components.Parameters, doc.Parameters)
 			var paramValues []string
-			for _, param := range merged {
+			for index, param := range merged {
 				if maxParamsPerRoute > 0 && len(paramValues) >= maxParamsPerRoute {
+					paramsSkipped += len(merged) - index
 					break
 				}
 				paramType := param.Type
@@ -291,7 +336,7 @@ func parseSpecDocument(
 			})
 		}
 	}
-	return result, routes, params, format
+	return result, routes, params, format, routesSkipped, paramsSkipped
 }
 
 func mergeParameters(

@@ -269,27 +269,31 @@ func TestPulseHostWithFallback(t *testing.T) {
 		URL: target.URL, Classification: pulse.ClassificationFailed,
 		ErrorText: probeErr.Error(),
 	}
-	result := pulse.HostWithFallback(ctx, pulseStageInput(runner, db, runID, progress, nil, nil), progress, target, first)
+	result := pulse.HostWithFallback(
+		ctx, pulseStageInput(runner, db, runID, progress, nil, nil),
+		progress, nil, target, first)
 	if result.Classification != pulse.ClassificationAlive {
 		t.Fatalf("fallback must classify alive, got %q (%+v)", result.Classification, result)
 	}
-	if result.URL != "http://"+addr+"/" {
-		t.Fatalf("fallback URL wrong: %q", result.URL)
+	if result.URL != target.URL || result.FinalURL != "http://"+addr+"/" {
+		t.Fatalf("fallback URL wrong: %q final %q", result.URL, result.FinalURL)
 	}
 
 	// A non-failed first attempt is returned untouched.
 	alive := pulse.PulseResult{URL: target.URL, Classification: pulse.ClassificationAlive}
-	same := pulse.HostWithFallback(ctx, pulseStageInput(runner, db, runID, progress, nil, nil), progress, target, alive)
+	same := pulse.HostWithFallback(
+		ctx, pulseStageInput(runner, db, runID, progress, nil, nil),
+		progress, nil, target, alive)
 	if same.Classification != pulse.ClassificationAlive {
 		t.Fatalf("non-failed attempt must pass through: %+v", same)
 	}
 }
 
 // TestPulseDormancyFeedback pins the dormancy decision helper against
-// a real store: a host-queue customer failure with typed NXDOMAIN text
+// a real store: a host-queue customer failure with typed DNS absence
 // marks the subdomain dormant, a non-failed classification does not,
 // and unknown-class hosts are exempt. The gate under test is the
-// production pulseMarksDormant helper, the same decision the stage
+// production MarksDormant helper, the same decision the stage
 // applies per target.
 func TestPulseDormancyFeedback(t *testing.T) {
 	db, runner, server := pulseTestHarness(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -321,6 +325,7 @@ func TestPulseDormancyFeedback(t *testing.T) {
 		"https://dead.example.com/": {
 			URL: "https://dead.example.com/", Classification: pulse.ClassificationFailed,
 			ErrorText: "dial tcp: lookup dead.example.com: no such host",
+			DNSAbsent: true,
 		},
 		"https://alive.example.com/": {
 			URL: "https://alive.example.com/", Classification: pulse.ClassificationAlive,

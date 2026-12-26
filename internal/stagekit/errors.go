@@ -2,10 +2,27 @@ package stagekit
 
 import (
 	"errors"
+	"net"
 	"strings"
 
 	"github.com/forria64/sever/internal/scout"
 )
+
+// IsDNSAbsence reports whether an error is typed DNS absence.
+func IsDNSAbsence(err error) bool {
+	if err == nil {
+		return false
+	}
+	var resolveErr *scout.ResolveError
+	if errors.As(err, &resolveErr) {
+		return resolveErr.Kind == scout.ErrorNXDomain
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return dnsErr.IsNotFound
+	}
+	return false
+}
 
 // IsTypedNXDomain reports whether the resolve error is the typed
 // NXDOMAIN kind - genuine "name does not exist", never a transport
@@ -27,7 +44,7 @@ func IsTypedNXDomain(err error) bool {
 // and timeouts are transport noise and never match.
 func IsNXDomainErrorText(errorText string) bool {
 	lower := strings.ToLower(errorText)
-	return strings.Contains(lower, "no such host") || strings.Contains(lower, "nxdomain")
+	return strings.Contains(lower, "no such host") || strings.Contains(lower, ": nxdomain")
 }
 
 // IsSchemeFallbackErrorText classifies a host pulse failure as worth

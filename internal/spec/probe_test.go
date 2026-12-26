@@ -119,8 +119,9 @@ func TestParseSpecDocumentMarksBadInputEmpty(t *testing.T) {
 }
 
 func TestProbeSpecsDisabled(t *testing.T) {
-	if got := ProbeSpecs(t.Context(), nil, nil, SpecProbeLimits{Enabled: false}, nil, nil); got != nil {
-		t.Fatalf("disabled probe returned %+v", got)
+	got, err := ProbeSpecs(t.Context(), nil, nil, SpecProbeLimits{Enabled: false}, nil, nil)
+	if err != nil || len(got.Findings) != 0 {
+		t.Fatalf("disabled probe returned %+v, %v", got, err)
 	}
 }
 
@@ -138,9 +139,13 @@ func TestProbeSpecsRecordsOnlySuccess(t *testing.T) {
 	sigs := &signatures.Sets{APISpecPaths: []signatures.APISpecPath{
 		{Name: "openapi-json", Path: "/openapi.json", Kind: "openapi"},
 	}}
-	findings := ProbeSpecs(t.Context(), client, sigs,
+	result, probeErr := ProbeSpecs(t.Context(), client, sigs,
 		SpecProbeLimits{Enabled: true, MaxBodyBytes: 1024, RatePerSecond: 1000,
 			Burst: 10, MaxRoutes: 100}, []string{host}, nil)
+	if probeErr != nil {
+		t.Fatal(probeErr)
+	}
+	findings := result.Findings
 	if len(findings) != 0 {
 		t.Fatalf("404 probe recorded findings: %+v", findings)
 	}
@@ -172,9 +177,13 @@ func TestProbeSpecsRejectsHTMLCatchAllAndRecordsTypedJSON(t *testing.T) {
 		},
 		EndpointPatterns: testEndpointPatterns(),
 	}
-	findings := ProbeSpecs(t.Context(), client, sigs,
+	result, probeErr := ProbeSpecs(t.Context(), client, sigs,
 		SpecProbeLimits{Enabled: true, MaxBodyBytes: 1024, RatePerSecond: 1000,
 			Burst: 10, MaxRoutes: 100}, []string{host}, nil)
+	if probeErr != nil {
+		t.Fatal(probeErr)
+	}
+	findings := result.Findings
 	if len(findings) != 1 {
 		t.Fatalf("findings = %+v, want only the JSON spec row", findings)
 	}
@@ -209,9 +218,13 @@ func TestProbeSpecsDropsUnparsedOpenAPIBody(t *testing.T) {
 		},
 		EndpointPatterns: testEndpointPatterns(),
 	}
-	findings := ProbeSpecs(t.Context(), client, sigs,
+	result, probeErr := ProbeSpecs(t.Context(), client, sigs,
 		SpecProbeLimits{Enabled: true, MaxBodyBytes: 1024, RatePerSecond: 1000,
 			Burst: 10, MaxRoutes: 100}, []string{host}, nil)
+	if probeErr != nil {
+		t.Fatal(probeErr)
+	}
+	findings := result.Findings
 	if len(findings) != 0 {
 		t.Fatalf("unparsed spec bodies recorded findings: %+v", findings)
 	}
@@ -235,11 +248,15 @@ func TestProbeSpecsScopeFollowsEndpointHost(t *testing.T) {
 		},
 		EndpointPatterns: testEndpointPatterns(),
 	}
-	findings := ProbeSpecs(t.Context(), client, sigs,
+	result, probeErr := ProbeSpecs(t.Context(), client, sigs,
 		SpecProbeLimits{Enabled: true, MaxBodyBytes: 1024, RatePerSecond: 1000,
 			Burst: 10, MaxRoutes: 100}, []string{host}, func(h string) bool {
 			return h == host
 		})
+	if probeErr != nil {
+		t.Fatal(probeErr)
+	}
+	findings := result.Findings
 	if len(findings) != 1 || len(findings[0].Endpoints) != 1 {
 		t.Fatalf("findings = %+v", findings)
 	}
@@ -262,10 +279,14 @@ func TestProbeSpecsEnforcesHostCap(t *testing.T) {
 	sigs := &signatures.Sets{APISpecPaths: []signatures.APISpecPath{
 		{Name: "openapi-json", Path: "/openapi.json", Kind: "openapi"},
 	}}
-	findings := ProbeSpecs(t.Context(), client, sigs,
+	result, probeErr := ProbeSpecs(t.Context(), client, sigs,
 		SpecProbeLimits{Enabled: true, MaxBodyBytes: 1024, MaxHosts: 1,
 			RatePerSecond: 1000, Burst: 10, MaxRoutes: 100},
 		[]string{host, host}, nil)
+	if probeErr != nil {
+		t.Fatal(probeErr)
+	}
+	findings := result.Findings
 	if len(findings) != 1 {
 		t.Fatalf("findings = %+v, want the cap of 1", findings)
 	}

@@ -43,12 +43,25 @@ func Run(ctx context.Context, in StageInput) error {
 	if in.Limits.MaxHosts > 0 && len(hosts) > in.Limits.MaxHosts {
 		progress.Logf(ctx, "spec", "warn", in.Target, "spec host cap applied",
 			"%d of %d hosts", in.Limits.MaxHosts, len(hosts))
+		hosts = hosts[:in.Limits.MaxHosts]
 	}
 	progress.SetStage(ctx, "spec", 0, len(hosts))
-	findings := ProbeSpecs(ctx, in.Fetch, in.Sigs, in.Limits, hosts,
+	result, err := ProbeSpecs(ctx, in.Fetch, in.Sigs, in.Limits, hosts,
 		func(host string) bool { return in.Matcher.MatchesHost(host) })
+	if err != nil {
+		return err
+	}
+	if result.HostsSkipped > 0 || result.PathsSkipped > 0 ||
+		result.RoutesSkipped > 0 || result.ParamsSkipped > 0 || result.BodiesTruncated > 0 {
+		progress.Logf(ctx, "spec", "warn", in.Target, "spec coverage truncated",
+			"skipped hosts=%d paths=%d routes=%d params=%d truncated_bodies=%d",
+			result.HostsSkipped, result.PathsSkipped, result.RoutesSkipped,
+			result.ParamsSkipped, result.BodiesTruncated)
+	}
+	findings := result.Findings
 	paramsCap := in.ParamsCap
 	processed := 0
+	seenHosts := map[string]bool{}
 	for _, finding := range findings {
 		specDoc := finding.Spec
 		if err := in.DB.UpsertSpec(ctx, specDoc, in.RunID); err != nil {
@@ -84,15 +97,10 @@ func Run(ctx context.Context, in StageInput) error {
 				return err
 			}
 		}
-		if finding.Parsed {
-			if err := in.DB.UpsertHostTag(ctx, store.HostTagRow{
-				Hostname: specDoc.Hostname, Tag: "api", Source: "spec",
-			}, in.RunID); err != nil {
-				progress.SetStage(ctx, "spec", processed, len(hosts))
-				return err
-			}
+		if !seenHosts[specDoc.Hostname] {
+			seenHosts[specDoc.Hostname] = true
+			processed++
 		}
-		processed++
 		progress.SetStage(ctx, "spec", processed, len(hosts))
 	}
 	progress.SetStage(ctx, "spec", len(hosts), len(hosts))

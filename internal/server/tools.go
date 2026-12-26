@@ -108,7 +108,8 @@ func (s *Server) Register(mcpServer *mcp.Server) {
 		Description: preamble + " Write stored JavaScript bundle and " +
 			"source map blobs for one target into a named local " +
 			"directory. dir is required with no default; query filters " +
-			"by host or URL substring and limit caps the rows. Reads " +
+			"by host or URL substring and limit caps the rows. Existing " +
+			"output files are refused unless overwrite=true. Reads " +
 			"stored blobs only, writes maps beside bundles, and writes " +
 			"manifest.json.",
 	}, s.pullBundles)
@@ -226,6 +227,7 @@ type targetRow struct {
 	RunID     int64  `json:"run_id"`
 	State     string `json:"state"`
 	StartedAt string `json:"started_at"`
+	Error     string `json:"error,omitempty"`
 }
 
 // listTargetsOutput is the list_targets response envelope.
@@ -245,6 +247,12 @@ func (s *Server) listTargets(
 	for _, domain := range domains {
 		status, err := s.Manager.StatusOf(jobs.Domain(domain))
 		if err != nil {
+			if errors.Is(err, jobs.ErrNoRuns) {
+				out = append(out, targetRow{Domain: domain, State: "no_runs"})
+				continue
+			}
+			slog.Error("listing target failed", "domain", domain, "error", err)
+			out = append(out, targetRow{Domain: domain, State: "error", Error: "target database unreadable"})
 			continue
 		}
 		out = append(out, targetRow{
@@ -281,6 +289,14 @@ func (s *Server) targetStatus(
 	if err != nil {
 		return refusedResult(ReasonInvalidDomain, input.Domain, err.Error()), targetStatusOutput{}, nil
 	}
+	exists, err := s.Store.Exists(string(domain))
+	if err != nil {
+		return failedResult(err, string(domain)), targetStatusOutput{}, nil
+	}
+	if !exists {
+		return refusedResult(ReasonNoRuns, string(domain),
+			fmt.Sprintf("no stored target for %s", domain)), targetStatusOutput{}, nil
+	}
 	status, err := s.Manager.StatusOf(jobs.Domain(domain))
 	if err != nil {
 		if errors.Is(err, jobs.ErrNoRuns) {
@@ -310,15 +326,28 @@ type viewTargetInput struct {
 	// specs, spec_routes, api_versions, params, id_shapes, host_tags,
 	// grammar, resolution, headers, cookies, auth_headers, sinks, cats,
 	// enum_paths.
-	Section string `json:"section" jsonschema:"section slice to read"`
+	Section string `json:"section,omitempty" jsonschema:"section slice to read"`
 	// Kind is delta-only: one delta kind (subdomain, live, page_new,
 	// page_changed, bundle_new, bundle_changed, secret, endpoint,
 	// takeover_new, takeover_changed, pulse_new, pulse_changed,
 	// spec_new, param_new, id_shape_new, tag_new, auth_header_new,
 	// sink_new, cat_new, enum_path_new); empty means all.
-	Kind  string `json:"kind" jsonschema:"delta section only: optional kind filter"`
-	Query string `json:"query" jsonschema:"optional substring filter"`
-	Limit int    `json:"limit" jsonschema:"row cap, defaults to fetch.default_view_limit"`
+	Kind  string `json:"kind,omitempty" jsonschema:"delta section only: optional kind filter"`
+	Query string `json:"query,omitempty" jsonschema:"optional substring filter"`
+	Limit int    `json:"limit,omitempty" jsonschema:"row cap, defaults to fetch.default_view_limit"`
+}
+
+var viewTargetSections = map[string]bool{
+	"": true, "summary": true, "subdomains": true, "urls": true, "dns": true,
+	"ips": true, "pages": true, "docs": true, "bundles": true, "endpoints": true,
+	"secrets": true, "maps": true, "routes": true, "deps": true, "forms": true,
+	"fields": true, "versions": true, "pulse": true, "takeover": true, "ports": true,
+	"mail": true, "mail_records": true, "cves": true, "source_health": true,
+	"scope": true, "researcher_headers": true, "crawl_health": true,
+	"catch_all": true, "delta": true, "specs": true, "spec_routes": true,
+	"api_versions": true, "params": true, "id_shapes": true, "host_tags": true,
+	"grammar": true, "resolution": true, "headers": true, "cookies": true,
+	"auth_headers": true, "sinks": true, "cats": true, "enum_paths": true,
 }
 
 func (s *Server) viewTarget(
@@ -327,6 +356,18 @@ func (s *Server) viewTarget(
 	domain, err := jobs.NormalizeDomain(input.Domain)
 	if err != nil {
 		return refusedResult(ReasonInvalidDomain, input.Domain, err.Error()), nil, nil
+	}
+	if !viewTargetSections[input.Section] {
+		return refusedResult(ReasonUnknownSection, string(domain),
+			fmt.Sprintf("unknown section %q", input.Section)), nil, nil
+	}
+	exists, err := s.Store.Exists(string(domain))
+	if err != nil {
+		return failedResult(err, string(domain)), nil, nil
+	}
+	if !exists {
+		return refusedResult(ReasonNoRuns, string(domain),
+			fmt.Sprintf("no stored target for %s", domain)), nil, nil
 	}
 	db, err := s.Store.Open(ctx, string(domain))
 	if err != nil {
@@ -448,7 +489,11 @@ func (s *Server) viewTarget(
 		rows, err := db.ListSpecRoutes(ctx, input.Query, limit)
 		return rowsOf(rows, err, string(domain))
 	case "api_versions":
-		rows, err := db.APIVersions(ctx)
+		rows, truncated, err := db.APIVersions(ctx, s.Config.Storage.MaxEvidenceScanRows)
+		if err == nil && truncated {
+			slog.Warn("api_versions evidence scan truncated", "domain", string(domain),
+				"limit", s.Config.Storage.MaxEvidenceScanRows)
+		}
 		return rowsOf(rows, err, string(domain))
 	case "params":
 		rows, err := db.ListParams(ctx, input.Query, limit)
@@ -460,9 +505,13 @@ func (s *Server) viewTarget(
 		rows, err := db.ListHostTags(ctx, input.Query, limit)
 		return rowsOf(rows, err, string(domain))
 	case "grammar":
-		grammar, err := db.Grammar(ctx, string(domain))
+		grammar, truncated, err := db.Grammar(ctx, string(domain), s.Config.Storage.MaxEvidenceScanRows)
 		if err != nil {
 			return failedResult(err, string(domain)), nil, nil
+		}
+		if truncated {
+			slog.Warn("grammar evidence scan truncated", "domain", string(domain),
+				"limit", s.Config.Storage.MaxEvidenceScanRows)
 		}
 		return nil, map[string]any{
 			"host_tokens":   grammar.HostTokens,

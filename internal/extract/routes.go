@@ -28,7 +28,8 @@ const maxRouteLength = 200
 // whitespace-free path starting with a slash. Everything else is
 // string-literal noise such as SVG path data or minified code.
 func routeShaped(route string) bool {
-	if !strings.HasPrefix(route, "/") || len(route) > maxRouteLength {
+	if !strings.HasPrefix(route, "/") || strings.HasPrefix(route, "//") ||
+		len(route) > maxRouteLength {
 		return false
 	}
 	return !strings.ContainsAny(route, " \t\n\r")

@@ -198,6 +198,39 @@ pattern = 'sample@([\d.]+)/'
 	}
 }
 
+func TestHeaderFingerprintGuardRejectsWideCapture(t *testing.T) {
+	dir := writeDir(t, map[string]string{
+		"base/header-fingerprints.toml": `
+schema_version = 1
+
+[[header_fingerprint]]
+name = "sample"
+pattern = '^(.+)$'
+product = "sample"
+`,
+	})
+	_, err := loadFrom(t, dir)
+	if err == nil || !strings.Contains(err.Error(), "group 1 is not version-shaped") {
+		t.Fatalf("wide header capture must fail the group-1 guard: %v", err)
+	}
+}
+
+func TestCookieFingerprintRejectsBareSessionWord(t *testing.T) {
+	dir := writeDir(t, map[string]string{
+		"base/cookie-fingerprints.toml": `
+schema_version = 1
+
+[[cookie_fingerprint]]
+name = "sample"
+pattern = 'session'
+`,
+	})
+	_, err := loadFrom(t, dir)
+	if err == nil || !strings.Contains(err.Error(), "bare session-word") {
+		t.Fatalf("bare session-word cookie pattern must fail: %v", err)
+	}
+}
+
 func TestAliasFieldLoadsAcrossEntryKinds(t *testing.T) {
 	dir := writeDir(t, map[string]string{
 		"base/tech-regex.toml": `

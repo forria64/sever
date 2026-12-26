@@ -86,7 +86,8 @@ func Run(ctx context.Context, in StageInput) error {
 		},
 		InScope: func(host string) bool { return in.Matcher.MatchesHost(host) },
 		OnHit: func(hit WordlistHit) error {
-			return in.DB.UpsertEnumPath(ctx, store.EnumPath{
+			writeCtx := context.WithoutCancel(ctx)
+			return in.DB.UpsertEnumPath(writeCtx, store.EnumPath{
 				Hostname:       hit.Hostname,
 				Path:           hit.Path,
 				URL:            hit.URL,

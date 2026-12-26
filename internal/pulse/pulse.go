@@ -17,6 +17,7 @@ import (
 	"github.com/forria64/sever/internal/extract"
 	"github.com/forria64/sever/internal/fetch"
 	"github.com/forria64/sever/internal/signatures"
+	"github.com/forria64/sever/internal/stagekit"
 )
 
 // Pulse classifications (hardcoded law).
@@ -59,9 +60,10 @@ type PulseResult struct {
 	Title          string
 	FinalURL       string
 	// ErrorText carries the fetch error behind ClassificationFailed,
-	// empty otherwise. Callers gate follow-up work (scheme fallback,
-	// dormancy marking) on the failure's shape without re-probing.
+	// empty otherwise. DNSAbsent is the typed DNS-absence fact that
+	// gates dormancy marking without reparsing error text.
 	ErrorText   string
+	DNSAbsent   bool
 	DenialShape string
 }
 
@@ -139,6 +141,7 @@ func (p *PulseChecker) check(ctx context.Context, rawURL string) PulseResult {
 		out.DenialShape = extract.ClassifyDenial(result.StatusCode, result.Headers, result.Body, "", p.Sigs)
 	} else if result.Error != nil {
 		out.ErrorText = result.Error.Error()
+		out.DNSAbsent = stagekit.IsDNSAbsence(result.Error)
 		out.DenialShape = extract.ClassifyDenial(result.StatusCode, result.Headers, result.Body,
 			out.ErrorText, p.Sigs)
 	}

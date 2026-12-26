@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/forria64/sever/internal/gate"
+	"github.com/forria64/sever/internal/pacing"
 	"github.com/forria64/sever/internal/scout"
 	"github.com/forria64/sever/internal/stagekit"
 	"github.com/forria64/sever/internal/store"
@@ -19,9 +20,16 @@ func (r *StageRunner) stageTakeover(
 	decisions []gate.Decision, target string,
 ) error {
 	deps := r.Deps
-	subdomains, err := db.ListSubdomains(ctx, "", deps.Config.Scout.TakeoverMaxSubdomains)
+	subdomainLimit := deps.Config.Scout.TakeoverMaxSubdomains
+	subdomains, err := db.ListSubdomains(ctx, "", subdomainLimit+1)
 	if err != nil {
 		return err
+	}
+	if len(subdomains) > subdomainLimit {
+		dropped := len(subdomains) - subdomainLimit
+		subdomains = subdomains[:subdomainLimit]
+		progress.Logf(ctx, "takeover", "warn", target, "takeover subdomain cap applied",
+			"%d subdomains dropped by takeover_max_subdomains", dropped)
 	}
 	dnsRecords, err := db.ListDNS(ctx, "CNAME", stagekit.MaxListRows)
 	if err != nil {
@@ -38,19 +46,30 @@ func (r *StageRunner) stageTakeover(
 		}
 	}
 
-	confirmer := &takeover.Confirmer{Client: deps.Fetch, Sets: deps.Sigs}
+	confirmer := &takeover.Confirmer{
+		Client: deps.Fetch,
+		Sets:   deps.Sigs,
+		Limiter: pacing.NewThrottle(
+			deps.Config.Scout.TakeoverRequestsPerSecond, 1, 0),
+	}
 	var candidates []takeover.Candidate
+	skippedCandidates := 0
 	for _, row := range subdomains {
 		cnameTarget, exists := cnameByOwner[strings.ToLower(row.Hostname)]
 		if !exists || outOfScope[strings.ToLower(row.Hostname)] {
 			continue
 		}
+		if len(candidates) >= deps.Config.Scout.TakeoverMaxCandidates {
+			skippedCandidates++
+			continue
+		}
 		candidates = append(candidates, takeover.Candidate{
 			Hostname: row.Hostname, CNAMETarget: cnameTarget,
 		})
-		if len(candidates) >= deps.Config.Scout.TakeoverMaxCandidates {
-			break
-		}
+	}
+	if skippedCandidates > 0 {
+		progress.Logf(ctx, "takeover", "warn", target, "takeover candidate cap applied",
+			"%d candidates dropped by takeover_max_candidates", skippedCandidates)
 	}
 	// One typed re-resolve per candidate target: NXDOMAIN absence is
 	// the takeover evidence, so it must be fresh and typed, not
@@ -58,6 +77,8 @@ func (r *StageRunner) stageTakeover(
 	budget := scout.NewQueryBudget(deps.Config.Scout.MaxResolutionQueries)
 	for i := range candidates {
 		if !budget.Spend() {
+			progress.Logf(ctx, "takeover", "warn", target, "takeover resolution budget exhausted",
+				"%d of %d candidates re-resolved", i, len(candidates))
 			break
 		}
 		resolveCtx, cancel := context.WithTimeout(ctx, dnsQueryTimeout)

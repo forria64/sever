@@ -25,10 +25,11 @@ const (
 )
 
 type pullBundlesInput struct {
-	Domain string `json:"domain" jsonschema:"the target domain"`
-	Dir    string `json:"dir" jsonschema:"required local directory to write bundles and maps into"`
-	Query  string `json:"query,omitempty" jsonschema:"optional host or URL substring filter"`
-	Limit  int    `json:"limit,omitempty" jsonschema:"row cap, defaults to storage.max_section_records"`
+	Domain    string `json:"domain" jsonschema:"the target domain"`
+	Dir       string `json:"dir" jsonschema:"required local directory to write bundles and maps into"`
+	Query     string `json:"query,omitempty" jsonschema:"optional host or URL substring filter"`
+	Limit     int    `json:"limit,omitempty" jsonschema:"row cap, defaults to storage.max_section_records"`
+	Overwrite bool   `json:"overwrite,omitempty" jsonschema:"replace existing output files when true"`
 }
 
 type pullBundlesOutput struct {
@@ -74,7 +75,15 @@ func (s *Server) pullBundles(
 		return refusedResult(ReasonInvalidDir, domainName,
 			"dir must name a local output directory"), pullBundlesOutput{}, nil
 	}
-	dir = filepath.Clean(dir)
+	absDir, err := filepath.Abs(dir)
+	if err != nil {
+		return refusedResult(ReasonInvalidDir, domainName,
+			fmt.Sprintf("dir %q cannot be resolved: %v", dir, err)), pullBundlesOutput{}, nil
+	}
+	dir = filepath.Clean(absDir)
+	if err := validateOutputDir(dir); err != nil {
+		return refusedResult(ReasonInvalidDir, domainName, err.Error()), pullBundlesOutput{}, nil
+	}
 	maxRecords := s.Config.Storage.MaxSectionRecords
 	limit := input.Limit
 	if limit <= 0 || limit > maxRecords {
@@ -101,9 +110,8 @@ func (s *Server) pullBundles(
 	}
 	for _, asset := range assets {
 		if err := db.CheckBlob(asset.BlobHash); err != nil {
-			return failedResult(
-				fmt.Errorf("stored blob for %s unavailable: %w", asset.BundleURL, err),
-				domainName), pullBundlesOutput{}, nil
+			message := fmt.Sprintf("stored blob for %s unavailable: %v", asset.BundleURL, err)
+			return failedResultWithMessage(err, domainName, message), pullBundlesOutput{}, nil
 		}
 	}
 	if err := os.MkdirAll(dir, 0o750); err != nil {
@@ -114,6 +122,13 @@ func (s *Server) pullBundles(
 		return failedResult(err, domainName), pullBundlesOutput{}, nil
 	}
 	defer func() { _ = root.Close() }()
+	if exists, statErr := rootPathExists(root, manifestName); statErr != nil {
+		return failedResult(statErr, domainName), pullBundlesOutput{}, nil
+	} else if exists && !input.Overwrite {
+		return refusedResult(ReasonInvalidInput, domainName,
+				fmt.Sprintf("output file %q already exists; pass overwrite=true", manifestName)),
+			pullBundlesOutput{}, nil
+	}
 
 	claimedBy := map[string]string{}
 	bundlePaths := map[string]string{}
@@ -146,22 +161,30 @@ func (s *Server) pullBundles(
 			}
 		}
 		relative := uniqueRelativePath(planned, ownerKey, claimedBy)
+		if exists, statErr := rootPathExists(root, relative); statErr != nil {
+			cleanup()
+			return failedResult(statErr, domainName), pullBundlesOutput{}, nil
+		} else if exists && !input.Overwrite {
+			cleanup()
+			return refusedResult(ReasonInvalidInput, domainName,
+					fmt.Sprintf("output file %q already exists; pass overwrite=true", relative)),
+				pullBundlesOutput{}, nil
+		}
 		if asset.Kind == store.StoredAssetKindBundle {
 			bundlePaths[asset.BundleURL] = relative
 		}
 		body, err := db.ReadBlob(asset.BlobHash)
 		if err != nil {
 			cleanup()
-			return failedResult(
-				fmt.Errorf("stored blob for %s unavailable: %w", asset.BundleURL, err),
-				domainName), pullBundlesOutput{}, nil
+			message := fmt.Sprintf("stored blob for %s unavailable: %v", asset.BundleURL, err)
+			return failedResultWithMessage(err, domainName, message), pullBundlesOutput{}, nil
 		}
 		if digest := store.HashBlob(body); digest != asset.BlobHash {
 			cleanup()
-			return failedResult(
-				fmt.Errorf("stored blob for %s failed hash check: got %s, want %s",
-					asset.BundleURL, digest, asset.BlobHash),
-				domainName), pullBundlesOutput{}, nil
+			message := fmt.Sprintf("stored blob for %s failed hash check: got %s, want %s",
+				asset.BundleURL, digest, asset.BlobHash)
+			return failedResultWithMessage(
+				fmt.Errorf("%s", message), domainName, message), pullBundlesOutput{}, nil
 		}
 		temp, err := stageRootFile(root, relative, body)
 		if err != nil {
@@ -338,6 +361,48 @@ func stageRootFile(root *os.Root, relative string, body []byte) (string, error) 
 		return "", fmt.Errorf("closing output %s: %w", relative, err)
 	}
 	return tempRel, nil
+}
+
+// rootPathExists reports whether a path already exists inside the root.
+func rootPathExists(root *os.Root, relative string) (bool, error) {
+	file, err := root.Open(filepath.FromSlash(relative))
+	if err == nil {
+		_ = file.Close()
+		return true, nil
+	}
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	return false, err
+}
+
+// validateOutputDir rejects symlink components in an existing output
+// directory path and refuses a non-directory target.
+func validateOutputDir(dir string) error {
+	volume := filepath.VolumeName(dir)
+	rest := strings.TrimPrefix(dir, volume)
+	current := volume + string(filepath.Separator)
+	trimmed := strings.TrimPrefix(rest, string(filepath.Separator))
+	for _, part := range strings.Split(trimmed, string(filepath.Separator)) {
+		if part == "" || part == "." {
+			continue
+		}
+		current = filepath.Join(current, part)
+		info, err := os.Lstat(current)
+		if os.IsNotExist(err) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("inspecting dir %q: %w", dir, err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("dir %q contains a symlink component %q", dir, current)
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("dir %q component %q is not a directory", dir, current)
+		}
+	}
+	return nil
 }
 
 func commitRootFiles(root *os.Root, staged []stagedFile) error {

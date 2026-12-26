@@ -187,7 +187,7 @@ schema_version = 1
 
 [[header_fingerprint]]
 name = "x-aspnet-version"
-pattern = '^(.+)$'
+pattern = '^([\d.]+)$'
 product = "microsoft-asp.net"
 
 [[header_fingerprint]]
@@ -229,7 +229,7 @@ schema_version = 1
 
 [[header_fingerprint]]
 name = "x-aspnet-version"
-pattern = '^(.+)$'
+pattern = '^([\d.]+)$'
 product = "microsoft-asp.net"
 
 [[header_fingerprint]]

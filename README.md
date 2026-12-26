@@ -62,7 +62,7 @@ The first six tools send the machine out and bring the evidence back; the last t
   `researcher_headers` is an optional list of `{ name, value }` identification headers stored with the target; a non-empty list replaces the stored set, while omitting it reuses the last stored set.
   They ride only requests whose host is inside the target's accepted scope.
 
-- `list_targets()`: lists every stored target with its latest run state (`running`, `interrupted`, `completed`) and freshness.
+- `list_targets()`: lists every stored target with its latest run state (`running`, `interrupted`, `completed`, `no_runs`, `error`) and freshness.
   The glance that says what the machine remembers and what is still moving.
 
 - `target_status(domain)`: reports one target's latest run state, current stage, and the stage's `done/total` counter.
@@ -75,8 +75,9 @@ The first six tools send the machine out and bring the evidence back; the last t
   `delta` reports what appeared or changed in the latest run, with an optional `kind` narrowing it to one kind.
   Where supported, `query` filters rows by field substring; `limit` caps the row count.
 
-- `pull_bundles(domain, dir, query, limit)`: writes stored JavaScript bundle and source map blobs into the local directory named by `dir` (required, no default).
+- `pull_bundles(domain, dir, query, limit, overwrite)`: writes stored JavaScript bundle and source map blobs into the local directory named by `dir` (required, no default).
   Optional `query` filters by host or URL substring and `limit` caps rows; maps land beside their bundles when the bundle is part of the same pull, and `manifest.json` maps each URL to its local path and hash.
+  Existing output files and `manifest.json` are refused unless `overwrite=true`; `dir` may not contain symlink components.
   Reads stored blobs only.
 
 - `clear_targets(domain, confirm)`: cancels the active run, then deletes the target directory, its stored blobs, and the target's memory.
@@ -120,7 +121,7 @@ The render lane and port scanning also fail soft when their external dependency 
   The lane is on by default; a missing driver or browser logs a warning and skips the lane.
   Set `[render] enabled = false` in an operator config file to disable it.
 
-- **Port scanning.** When `[nmap] enabled` is on and nmap is on PATH (or `[nmap] binary_path` is set), eligible customer and proxy IPs are scanned on 18 pinned ports with three service-detection NSE scripts.
+- **Port scanning.** When `[nmap] enabled` is on and nmap is on PATH (or `[nmap] binary_path` is set), eligible customer-owned non-proxied IPs are scanned on 18 pinned ports with three service-detection NSE scripts.
   Private ranges are never scanned.
   Missing nmap logs a warning and skips the lane.
 

@@ -49,17 +49,19 @@ func TestRecordingMinerDormantAndRedirect(t *testing.T) {
 
 	r := &StageRunner{Deps: StageDeps{Config: cfg, Sigs: &signatures.Sets{}, Fetch: fetch.New(fetch.Config{})}}
 	m := &recordingMiner{
-		db: db, apex: "example.com", sigs: r.Deps.Sigs, cfg: cfg,
+		db: db, sigs: r.Deps.Sigs, cfg: cfg,
 		runID: runID, progress: Progress{Store: db, RunID: runID},
 	}
 
 	m.Page(ctx, store.Page{
 		Hostname: "dead.example.com", URL: "https://dead.example.com/",
-		Error: "fetching https://dead.example.com/: dial tcp: lookup dead.example.com: no such host",
+		Error:    "fetching https://dead.example.com/: dial tcp: lookup dead.example.com: no such host",
+		NXDomain: true,
 	}, extract.Harvested{})
 	m.Page(ctx, store.Page{
 		Hostname: "docs.example.com", URL: "https://docs.example.com/",
-		Error: "fetching https://docs.example.com/: cross-host redirect: docs.example.com -> docs.google.com",
+		Error:          "fetching https://docs.example.com/: cross-host redirect: docs.example.com -> docs.google.com",
+		RedirectTarget: "docs.google.com",
 	}, extract.Harvested{})
 
 	dormant, err := db.DormantHostnames(ctx, 10)
@@ -119,7 +121,7 @@ func TestRecordingMinerTechVersions(t *testing.T) {
 
 	r := &StageRunner{Deps: StageDeps{Config: cfg, Sigs: &signatures.Sets{}, Fetch: fetch.New(fetch.Config{})}}
 	m := &recordingMiner{
-		db: db, apex: "example.com", sigs: r.Deps.Sigs, cfg: cfg,
+		db: db, sigs: r.Deps.Sigs, cfg: cfg,
 		runID: runID, progress: Progress{Store: db, RunID: runID},
 	}
 
@@ -287,7 +289,7 @@ func newBlobRecordingMiner(
 		t.Fatal(err)
 	}
 	miner := &recordingMiner{
-		db: db, apex: "example.com", matcher: matcher, sigs: &signatures.Sets{},
+		db: db, matcher: matcher, sigs: &signatures.Sets{},
 		cfg: cfg, runID: runID, progress: Progress{Store: db, RunID: runID},
 	}
 	return db, miner, ctx

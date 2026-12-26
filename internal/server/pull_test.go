@@ -450,7 +450,7 @@ func TestPullBundlesHashFailurePreservesManifestAndCleansStagedFiles(t *testing.
 		t.Fatal(err)
 	}
 	res, _, err := server.pullBundles(ctx, nil, pullBundlesInput{
-		Domain: "example.com", Dir: outDir,
+		Domain: "example.com", Dir: outDir, Overwrite: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -496,7 +496,7 @@ func TestPullBundlesOverwritesAndPreservesUnrelatedFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, _, err := h.server.pullBundles(t.Context(), nil, pullBundlesInput{
-		Domain: "example.com", Dir: outDir,
+		Domain: "example.com", Dir: outDir, Overwrite: true,
 	}); err != nil {
 		t.Fatal(err)
 	}

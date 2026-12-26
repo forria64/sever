@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"strings"
 	"sync"
+	"time"
 
 	"golang.org/x/sync/errgroup"
 
@@ -27,9 +28,16 @@ func (r *StageRunner) stageIP(
 		RIPEstatTimeout: secondsToDuration(deps.Config.IP.RipestatTimeoutSeconds),
 	}
 
-	hostnames, err := db.UnresolvedHostnames(ctx, deps.Config.IP.MaxUniqueIPs)
+	limit := deps.Config.IP.MaxUniqueIPs
+	hostnames, err := db.UnresolvedHostnames(ctx, limit+1)
 	if err != nil {
 		return err
+	}
+	if len(hostnames) > limit {
+		dropped := len(hostnames) - limit
+		hostnames = hostnames[:limit]
+		progress.Logf(ctx, "ip", "warn", target, "unresolved host cap applied",
+			"%d hostnames dropped by max_unique_ips", dropped)
 	}
 
 	// Resolve every subdomain for real A/AAAA (paced by the same
@@ -98,13 +106,15 @@ func (r *StageRunner) stageIP(
 	}
 	unique = ip.DedupeIPs(unique)
 	if len(unique) > deps.Config.IP.MaxUniqueIPs {
+		progress.Logf(ctx, "ip", "warn", target, "ip unique cap applied",
+			"%d of %d IPs kept", deps.Config.IP.MaxUniqueIPs, len(unique))
 		unique = unique[:deps.Config.IP.MaxUniqueIPs]
 	}
 
 	// InternetDB paced walker.
 	internetdb := &ip.InternetDBClient{
 		HTTP:     deps.Fetch.HTTP,
-		Interval: secondsToDuration(deps.Config.InternetDB.RequestsPerSecond),
+		Interval: time.Duration(float64(time.Second) / deps.Config.InternetDB.RequestsPerSecond),
 		Backoff:  secondsToDuration(deps.Config.InternetDB.BackoffSeconds),
 	}
 	attributed := 0

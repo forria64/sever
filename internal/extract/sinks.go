@@ -31,7 +31,7 @@ func DetectSinks(body []byte, sets *signatures.Sets, maxSnippetBytes int) (hits 
 	if sets == nil || len(sets.SinkPatterns) == 0 || len(body) == 0 {
 		return nil
 	}
-	program, err := parser.ParseFile(nil, "", body, 0)
+	program, err := parser.ParseFile(nil, "", body, 0, parser.WithDisableSourceMaps)
 	if err != nil || program == nil {
 		return nil
 	}

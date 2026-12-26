@@ -234,15 +234,17 @@ func (p *enumPass) probeHost(ctx context.Context, host string) (stop bool, err e
 				return false, ctx.Err()
 			}
 			if errors.Is(fetchErr, fetch.ErrCrossHostRedirect) {
-				redirectTo, _ := extract.CrossHostRedirectTarget(fetchErr.Error())
-				hit := WordlistHit{
-					Hostname: host, Path: targetPath, URL: target,
-					Kind: HitKindRedirect, BaselineStatus: baseline.Status,
-					RedirectTo: redirectTo,
+				var redirectErr *fetch.CrossHostRedirectError
+				if errors.As(fetchErr, &redirectErr) {
+					hit := WordlistHit{
+						Hostname: host, Path: targetPath, URL: target,
+						Kind: HitKindRedirect, BaselineStatus: baseline.Status,
+						RedirectTo: redirectErr.To,
+					}
+					pending = append(pending, pendingHit{
+						hit: hit, signature: "redirect|" + redirectErr.To,
+					})
 				}
-				pending = append(pending, pendingHit{
-					hit: hit, signature: "redirect|" + redirectTo,
-				})
 			}
 			continue
 		}

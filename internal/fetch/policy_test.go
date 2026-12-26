@@ -293,7 +293,8 @@ func TestTargetSetHeadersForHost(t *testing.T) {
 	targets := NewTargetSet()
 	headers := []Header{{Name: "X-HackerOne-Research", Value: "h1username"}}
 	allowed := func(host string) bool {
-		return host == "example.com" || strings.HasSuffix(host, ".example.com") ||
+		return host == "example.com" ||
+			(host != "blocked.example.com" && strings.HasSuffix(host, ".example.com")) ||
 			host == "192.0.2.9"
 	}
 	targets.Add("example.com", headers, allowed)

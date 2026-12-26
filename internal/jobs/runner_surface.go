@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/netip"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/forria64/sever/internal/config"
@@ -38,12 +39,8 @@ func (r *StageRunner) stageSurface(
 ) (crawlFailed map[string]bool, err error) {
 	deps := r.Deps
 	target := string(domain)
-	apex, err := scope.ApexDomain(target)
-	if err != nil {
-		return nil, err
-	}
 	miner := &recordingMiner{
-		db: db, apex: apex, matcher: matcher, sigs: deps.Sigs, cfg: deps.Config,
+		db: db, matcher: matcher, sigs: deps.Sigs, cfg: deps.Config,
 		runID: runID, progress: progress,
 	}
 
@@ -73,6 +70,7 @@ func (r *StageRunner) stageSurface(
 		Jitter:                deps.Config.Surface.CrawlJitter,
 		MaxRendersPerHost:     deps.Config.Render.MaxRendersPerHost,
 	}, miner, deps.Logger, deps.Config.Surface.MaxMapFetchesPerRun)
+	crawler.HostInScope = matcher.MatchesHost
 	crawler.OnStats = func(ctx context.Context, stats surface.CrawlStats) {
 		progress.Logf(ctx, "surface", "info", stats.Host, "crawl stats",
 			"pages %d, bundles %d, elapsed %s",
@@ -169,10 +167,13 @@ func (r *StageRunner) stageSurface(
 	crawler.OnTruncated = func(ctx context.Context, host string, t surface.TruncatedCoverage) {
 		progress.Logf(ctx, "surface", "warn", host, "crawl coverage truncated",
 			"%d links queued over page budget, %d links past depth, "+
-				"%d bundles unmined, %d renders skipped, %d render requests over budget, "+
-				"%d renders over body cap, %d doc paths unprobed",
-			t.Queued, t.DepthBlocked, t.Bundles, t.Renders, t.RenderRequests,
-			t.RenderTruncated, t.Docs)
+				"%d bundles unmined, %d chunks unmined, %d maps skipped, "+
+				"%d renders skipped, %d render requests over budget, "+
+				"%d renders over body cap, %d doc paths unprobed, "+
+				"%d links/%d forms/%d headers/%d cookies/%d params/%d shapes/%d sitemaps dropped",
+			t.Queued, t.DepthBlocked, t.Bundles, t.Chunks, t.Maps,
+			t.Renders, t.RenderRequests, t.RenderTruncated, t.Docs,
+			t.Links, t.Forms, t.Headers, t.Cookies, t.Params, t.Shapes, t.Sitemaps)
 	}
 	// Render-lane diagnostics route into the run log: render failures
 	// and wall hits are invisible in the vault otherwise.
@@ -306,6 +307,16 @@ func (r *StageRunner) stageSurface(
 				SubdomainCount: subdomainWeight[record.IP],
 			})
 		}
+		eligibleTotal := 0
+		for _, candidate := range candidates {
+			if !candidate.Proxied && !candidate.Private && candidate.Class == "customer" {
+				eligibleTotal++
+			}
+		}
+		if eligibleTotal > deps.Config.Nmap.MaxIPsPerRun {
+			progress.Logf(ctx, "surface", "warn", target, "nmap ip cap applied",
+				"%d of %d eligible IPs scanned", deps.Config.Nmap.MaxIPsPerRun, eligibleTotal)
+		}
 		eligible := nmap.EligibleIPs(candidates, deps.Config.Nmap.MaxIPsPerRun)
 		// Lane C announces itself: a healthy scan is otherwise
 		// invisible between the pulse and the run's tail stages.
@@ -339,7 +350,6 @@ func (r *StageRunner) stageSurface(
 // running the mining passes over bundle bodies.
 type recordingMiner struct {
 	db      *store.DB
-	apex    string
 	matcher scope.Matcher
 	sigs    *signatures.Sets
 	cfg     *config.Config
@@ -350,28 +360,51 @@ type recordingMiner struct {
 	pagesDone  atomic.Int64
 	hostsTotal int64
 	blobWarned atomic.Bool
+
+	writeMu     sync.Mutex
+	writeWarned map[string]bool
+}
+
+func (m *recordingMiner) writeFailed(ctx context.Context, host, operation string, err error) {
+	if err == nil {
+		return
+	}
+	key := strings.ToLower(host)
+	m.writeMu.Lock()
+	if m.writeWarned == nil {
+		m.writeWarned = map[string]bool{}
+	}
+	if m.writeWarned[key] {
+		m.writeMu.Unlock()
+		return
+	}
+	m.writeWarned[key] = true
+	m.writeMu.Unlock()
+	m.progress.Logf(ctx, "surface", "warn", host, "mining write failed", "%s: %v", operation, err)
 }
 
 func (m *recordingMiner) Page(ctx context.Context, page store.Page, harvested extract.Harvested) {
 	if err := m.db.UpsertPage(ctx, page, m.runID); err != nil {
+		m.writeFailed(ctx, page.Hostname, "page", err)
 		return
 	}
 	// A typed NXDOMAIN on a crawl fetch is DNS absence, not a page
 	// error: recorded as a dormant marker on the subdomain row so
 	// resumption and triage read the host as dead, not broken.
-	if page.Error != "" && stagekit.IsNXDomainErrorText(page.Error) {
-		_ = m.db.MarkSubdomainDormant(ctx, page.Hostname)
+	if page.NXDomain {
+		err := m.db.MarkSubdomainDormant(ctx, page.Hostname)
+		m.writeFailed(ctx, page.Hostname, "dormancy marker", err)
 	}
 	m.pagesDone.Add(1)
 	for _, form := range harvested.Forms {
-		_ = m.db.UpsertForm(ctx, page.URL, form.Action, form.Method, form.Enctype, form.Fields)
+		err := m.db.UpsertForm(ctx, page.URL, form.Action, form.Method, form.Enctype, form.Fields)
+		m.writeFailed(ctx, page.Hostname, "page form", err)
 	}
-	// Cross-host redirect intel: the fetch layer refuses to follow, the
-	// target lands in the error string, and the structured fact is
-	// extracted here into a dns row (owner = page host, rtype
-	// redirect, value = target).
-	if target, ok := extract.CrossHostRedirectTarget(page.Error); ok {
-		_ = m.db.UpsertDNS(ctx, stagekit.HostOfURL(page.URL), "redirect", target, 0)
+	// Cross-host redirect intel: the fetch layer refuses to follow and
+	// carries the structured destination into the page callback.
+	if page.RedirectTarget != "" {
+		err := m.db.UpsertDNS(ctx, stagekit.HostOfURL(page.URL), "redirect", page.RedirectTarget, 0)
+		m.writeFailed(ctx, page.Hostname, "redirect record", err)
 	}
 	// Page-body routes from the render lane: attribution follows the
 	// source, so the routes table carries the page URL where a bundle
@@ -385,13 +418,14 @@ func (m *recordingMiner) Page(ctx context.Context, page store.Page, harvested ex
 			return
 		}
 		writtenParams[key] = true
-		_ = m.db.UpsertParam(ctx, store.PageParam{
+		m.writeFailed(ctx, page.Hostname, "page param", m.db.UpsertParam(ctx, store.PageParam{
 			Name: name, Location: extract.ParamLocationPath,
 			Hostname: page.Hostname, SourceURL: page.URL,
-		}, m.runID)
+		}, m.runID))
 	}
 	for _, route := range harvested.Routes {
-		_ = m.db.UpsertRoute(ctx, route.Route, route.Params, page.URL, route.Framework)
+		err := m.db.UpsertRoute(ctx, route.Route, route.Params, page.URL, route.Framework)
+		m.writeFailed(ctx, page.Hostname, "page route", err)
 		for _, name := range extract.ExtractPathParams(route.Params) {
 			writeParam(name)
 		}
@@ -403,7 +437,7 @@ func (m *recordingMiner) Page(ctx context.Context, page store.Page, harvested ex
 
 // Cat records one cat sighting: the smallest unit of joy in the vault.
 func (m *recordingMiner) Cat(ctx context.Context, row store.CatRow) {
-	_ = m.db.UpsertCat(ctx, row, m.runID)
+	m.writeFailed(ctx, row.Hostname, "cat sighting", m.db.UpsertCat(ctx, row, m.runID))
 }
 
 func (m *recordingMiner) Bundle(
@@ -428,8 +462,8 @@ func (m *recordingMiner) Bundle(
 	if len(body) == 0 {
 		return
 	}
-	if !extract.InScope("https://"+bundleHost, m.apex) {
-		// Off-apex bundle: recorded as inventory, never mined for
+	if !m.matcher.MatchesHost(bundleHost) {
+		// Out-of-scope bundle: recorded as inventory, never mined for
 		// endpoints, secrets, or dependencies.
 		return
 	}
@@ -439,9 +473,9 @@ func (m *recordingMiner) Bundle(
 		// check above, so inherit its decision instead of failing
 		// the endpoint for having no host of its own.
 		if extract.URLHost(endpoint) == "" {
-			return extract.InScope("https://"+bundleHost, m.apex)
+			return m.matcher.MatchesHost(bundleHost)
 		}
-		return extract.InScope(endpoint, m.apex)
+		return m.matcher.MatchesHost(extract.URLHost(endpoint))
 	}
 	endpointHits := extract.ExtractEndpoints(body, m.sigs, m.cfg.Surface.MaxEndpointsPerSource, inScope)
 	paramBudget := m.cfg.Surface.MaxParamsPerSource
@@ -450,29 +484,36 @@ func (m *recordingMiner) Bundle(
 	shapeCount := 0
 	sinksWritten := map[string]bool{}
 	writtenParams := map[string]bool{}
+	skippedParams, skippedShapes, skippedSinks := 0, 0, 0
 	writeParam := func(name, location string) {
 		key := name + "\x00" + location
-		if writtenParams[key] || (paramBudget > 0 && len(writtenParams) >= paramBudget) {
+		if writtenParams[key] {
+			return
+		}
+		if paramBudget > 0 && len(writtenParams) >= paramBudget {
+			skippedParams++
 			return
 		}
 		writtenParams[key] = true
-		_ = m.db.UpsertParam(ctx, store.PageParam{
+		m.writeFailed(ctx, bundleHost, "bundle param", m.db.UpsertParam(ctx, store.PageParam{
 			Name: name, Location: location,
 			Hostname: bundleHost, SourceURL: bundleURL,
-		}, m.runID)
+		}, m.runID))
 	}
 	writeShape := func(shape extract.IDShapeHit) {
 		if shapeBudget > 0 && shapeCount >= shapeBudget {
+			skippedShapes++
 			return
 		}
 		shapeCount++
-		_ = m.db.UpsertIDShape(ctx, store.PageIDShape{
+		m.writeFailed(ctx, bundleHost, "id shape", m.db.UpsertIDShape(ctx, store.PageIDShape{
 			Shape: shape.Shape, Prefix: shape.Prefix,
 			Hostname: bundleHost, SourceURL: bundleURL,
-		}, m.runID)
+		}, m.runID))
 	}
 	for _, hit := range endpointHits {
-		_ = m.db.UpsertEndpoint(ctx, hit.Endpoint, bundleURL, hit.InScope, m.runID)
+		err := m.db.UpsertEndpoint(ctx, hit.Endpoint, bundleURL, hit.InScope, m.runID)
+		m.writeFailed(ctx, bundleHost, "endpoint", err)
 		for _, param := range extract.ExtractURLParams(hit.Endpoint) {
 			writeParam(param.Name, param.Location)
 		}
@@ -485,27 +526,35 @@ func (m *recordingMiner) Bundle(
 	}
 	for _, sink := range extract.DetectSinks(body, m.sigs, m.cfg.Surface.MaxSinkSnippetBytes) {
 		if sinkCap > 0 && len(sinksWritten) >= sinkCap {
-			break
+			skippedSinks++
+			continue
 		}
 		sinkKey := sink.Name + "\x00" + fmt.Sprint(sink.Offset)
 		if sinksWritten[sinkKey] {
 			continue
 		}
 		sinksWritten[sinkKey] = true
-		_ = m.db.UpsertSink(ctx, store.SinkRow{
+		m.writeFailed(ctx, bundleHost, "sink", m.db.UpsertSink(ctx, store.SinkRow{
 			BundleURL: bundleURL, Name: sink.Name, Receiver: sink.Receiver,
 			Preview: sink.Preview, Offset: sink.Offset, Hostname: bundleHost,
-		}, m.runID)
+		}, m.runID))
+	}
+	if skippedParams+skippedShapes+skippedSinks > 0 {
+		m.progress.Logf(ctx, "surface", "warn", bundleHost, "mining cap applied",
+			"params=%d shapes=%d sinks=%d", skippedParams, skippedShapes, skippedSinks)
 	}
 	for _, hit := range extract.FindSecrets(body, m.sigs, m.cfg.Surface.MaxSecretsPerSource) {
-		_ = m.db.UpsertSecret(ctx, hit.Label, hit.Preview, bundleURL, hit.Confidence, m.runID)
+		err := m.db.UpsertSecret(ctx, hit.Label, hit.Preview, bundleURL, hit.Confidence, m.runID)
+		m.writeFailed(ctx, bundleHost, "secret", err)
 	}
 	for _, dep := range extract.ExtractDeps(body, 200) {
-		_ = m.db.UpsertBundleDep(ctx, dep.Package, dep.Version, bundleURL, bundleHost,
+		err := m.db.UpsertBundleDep(ctx, dep.Package, dep.Version, bundleURL, bundleHost,
 			bundleDepProvenance(dep.Source))
+		m.writeFailed(ctx, bundleHost, "bundle dep", err)
 	}
 	for _, route := range extract.ExtractRoutes(body, m.sigs, extract.RouteCapPerSource) {
-		_ = m.db.UpsertRoute(ctx, route.Route, route.Params, bundleURL, route.Framework)
+		err := m.db.UpsertRoute(ctx, route.Route, route.Params, bundleURL, route.Framework)
+		m.writeFailed(ctx, bundleHost, "bundle route", err)
 		for _, name := range extract.ExtractPathParams(route.Params) {
 			writeParam(name, extract.ParamLocationPath)
 		}
@@ -515,29 +564,32 @@ func (m *recordingMiner) Bundle(
 	}
 	for _, name := range extract.ExtractAuthHeaderHints(
 		body, m.sigs, m.cfg.Surface.MaxAuthHeadersPerSource) {
-		_ = m.db.UpsertAuthHeader(ctx, store.AuthHeaderRow{
+		m.writeFailed(ctx, bundleHost, "auth header", m.db.UpsertAuthHeader(ctx, store.AuthHeaderRow{
 			Name: name, BundleURL: bundleURL, Hostname: bundleHost,
-		}, m.runID)
+		}, m.runID))
 	}
 	// Client-rendered form reconstruction: forms the browser builds
 	// from JS are invisible to HTML harvest. The lead carries the
 	// bundle URL as page_url so triage reads it as reconstructed, not
 	// server-rendered.
 	for _, lead := range extract.ExtractFormLeads(body, m.cfg.Surface.MaxFormsPerPage) {
-		_ = m.db.UpsertForm(ctx, bundleURL, lead.Action, lead.Method, "", lead.Fields)
+		err := m.db.UpsertForm(ctx, bundleURL, lead.Action, lead.Method, "", lead.Fields)
+		m.writeFailed(ctx, bundleHost, "form lead", err)
 	}
 	for _, hit := range extract.FindResources(body) {
-		_ = m.db.UpsertCustomField(ctx, hit.Label, hit.Value, "resource", bundleURL)
+		err := m.db.UpsertCustomField(ctx, hit.Label, hit.Value, "resource", bundleURL)
+		m.writeFailed(ctx, bundleHost, "resource field", err)
 	}
 	for _, hit := range extract.ExtractAssetVersions(body, m.sigs, m.cfg.Surface.MaxAssetVersionsPerSource) {
-		_ = m.db.UpsertTechVersion(ctx, store.TechVersion{
+		m.writeFailed(ctx, bundleHost, "asset version", m.db.UpsertTechVersion(ctx, store.TechVersion{
 			Product: hit.Product, Version: hit.Version,
 			Source: extract.TechVersionSourceAssetURL, SourceURL: bundleURL,
-		})
+		}))
 	}
 	if extract.IsServiceWorkerName(bundleURL) {
 		for _, hit := range extract.ExtractServiceWorkerCaches(body) {
-			_ = m.db.UpsertCustomField(ctx, hit.Label, hit.Value, "service-worker", bundleURL)
+			err := m.db.UpsertCustomField(ctx, hit.Label, hit.Value, "service-worker", bundleURL)
+			m.writeFailed(ctx, bundleHost, "service worker cache", err)
 		}
 	}
 }
@@ -579,7 +631,7 @@ func (m *recordingMiner) SourceMap(ctx context.Context, record store.SourceMap, 
 // callback fires only when the crawl proved no map exists, never on
 // fetch-budget exhaustion, so evidence from earlier runs survives.
 func (m *recordingMiner) SourceMapAbsent(ctx context.Context, bundleURL string) {
-	_ = m.db.DeleteSourceMap(ctx, bundleURL)
+	m.writeFailed(ctx, extract.URLHost(bundleURL), "source map delete", m.db.DeleteSourceMap(ctx, bundleURL))
 }
 
 func (m *recordingMiner) warnBlobBudget(ctx context.Context, host string) {
@@ -592,11 +644,12 @@ func (m *recordingMiner) warnBlobBudget(ctx context.Context, host string) {
 }
 
 func (m *recordingMiner) Doc(ctx context.Context, record store.Doc) {
-	_ = m.db.UpsertDoc(ctx, record.Hostname, record.URL, record.DocType, record.StatusCode)
+	err := m.db.UpsertDoc(ctx, record.Hostname, record.URL, record.DocType, record.StatusCode)
+	m.writeFailed(ctx, record.Hostname, "doc", err)
 }
 
 func (m *recordingMiner) TechVersion(ctx context.Context, record store.TechVersion) {
-	_ = m.db.UpsertTechVersion(ctx, record)
+	m.writeFailed(ctx, extract.URLHost(record.SourceURL), "tech version", m.db.UpsertTechVersion(ctx, record))
 }
 
 // groupHostsByIP buckets crawl hosts by their first resolved IP; a

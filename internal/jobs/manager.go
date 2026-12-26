@@ -486,6 +486,13 @@ var ErrNoRuns = errors.New("no runs")
 // ErrNoRuns when the target simply has no runs; anything else is a
 // transport failure the caller reports as failed, not refused.
 func (m *Manager) StatusOf(domain Domain) (Status, error) {
+	exists, err := m.store.Exists(string(domain))
+	if err != nil {
+		return Status{}, fmt.Errorf("checking %s: %w", domain, err)
+	}
+	if !exists {
+		return Status{}, fmt.Errorf("no runs for %s: %w", domain, ErrNoRuns)
+	}
 	db, err := m.store.Open(context.Background(), string(domain))
 	if err != nil {
 		return Status{}, fmt.Errorf("opening %s: %w", domain, err)

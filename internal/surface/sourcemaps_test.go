@@ -227,8 +227,9 @@ func TestMineBundleFetchErrorMarksMapAbsent(t *testing.T) {
 	bundleURL := server.URL + "/app.js"
 	crawler.mineBundle(context.Background(), pacing.NewThrottle(1000, 10, 0),
 		extract.URLHost(bundleURL), bundleURL, map[string]bool{}, &budget)
-	if len(miner.maps) != 0 || len(miner.absent) != 1 || miner.absent[0] != bundleURL {
-		t.Fatalf("bundle fetch error must mark map absent: maps=%+v absent=%v",
+	if len(miner.maps) != 1 || miner.maps[0].body != nil ||
+		miner.maps[0].record.Error == "" || len(miner.absent) != 0 {
+		t.Fatalf("bundle fetch error must record error without absent: maps=%+v absent=%v",
 			miner.maps, miner.absent)
 	}
 }

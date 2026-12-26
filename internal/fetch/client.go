@@ -5,14 +5,18 @@
 package fetch
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"mime"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -75,6 +79,9 @@ type Config struct {
 	// HeaderProvider returns the researcher headers for one request
 	// host, or nil when the host is not inside a live target scope.
 	HeaderProvider func(host string) []Header
+	// BlockPrivate rejects dial destinations in private, loopback,
+	// link-local, multicast, unspecified, and reserved ranges.
+	BlockPrivate bool
 }
 
 // New builds one client. The redirect policy follows redirects within
@@ -85,6 +92,24 @@ func New(cfg Config) *Client {
 		MaxIdleConns:        32,
 		MaxIdleConnsPerHost: 8,
 		IdleConnTimeout:     60 * time.Second,
+	}
+	if cfg.BlockPrivate {
+		dialer := &net.Dialer{
+			Timeout:   30 * time.Second,
+			KeepAlive: 30 * time.Second,
+			Control: func(_, address string, _ syscall.RawConn) error {
+				host, _, err := net.SplitHostPort(address)
+				if err != nil {
+					return err
+				}
+				addr, err := netip.ParseAddr(host)
+				if err != nil || IsBlockedDestination(addr) {
+					return fmt.Errorf("blocked destination %q", host)
+				}
+				return nil
+			},
+		}
+		transport.DialContext = dialer.DialContext
 	}
 	client := &Client{
 		HTTP: &http.Client{
@@ -152,6 +177,28 @@ type Result struct {
 	// RedirectedTo is set when the last response was a same-host
 	// redirect that the chain stopped on.
 	RedirectedTo string
+}
+
+// DoRaw executes an arbitrary third-party request through the shared
+// fetch package with an explicit body cap. Callers keep their own
+// headers and client, while body reads and truncation stay centralized.
+func DoRaw(httpClient *http.Client, req *http.Request, maxBytes int64) (*http.Response, error) {
+	if httpClient == nil {
+		return nil, fmt.Errorf("raw request: nil http client")
+	}
+	//nolint:gosec // DoRaw is the shared raw-request boundary; callers pass fixed third-party endpoints.
+	res, err := httpClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	body, _, readErr := readBody(res.Body, maxBytes)
+	_ = res.Body.Close()
+	if readErr != nil {
+		return nil, readErr
+	}
+	res.Body = io.NopCloser(bytes.NewReader(body))
+	res.ContentLength = int64(len(body))
+	return res, nil
 }
 
 // Get performs one GET with the body cap. Errors carry the URL and the
@@ -371,6 +418,58 @@ func classifyPolicyError(err error) error {
 		return urlErr.Err
 	}
 	return err
+}
+
+// IsBlockedDestination reports whether an address is outside the
+// public internet: loopback, private, link-local, multicast,
+// unspecified, carrier-grade NAT, documentation, benchmarking, or
+// reserved space.
+func IsBlockedDestination(addr netip.Addr) bool {
+	if addr.Is4In6() {
+		addr = addr.Unmap()
+	}
+	if !addr.IsValid() {
+		return true
+	}
+	if addr.IsPrivate() || addr.IsLoopback() || addr.IsLinkLocalUnicast() ||
+		addr.IsLinkLocalMulticast() || addr.IsMulticast() || addr.IsUnspecified() {
+		return true
+	}
+	if addr.Is4() {
+		octets := addr.As4()
+		if octets[0] == 0 || octets[0] >= 240 {
+			return true
+		}
+		if octets[0] == 100 && octets[1] >= 64 && octets[1] <= 127 {
+			return true
+		}
+		if octets[0] == 192 && octets[1] == 0 && (octets[2] == 0 || octets[2] == 2) {
+			return true
+		}
+		if octets[0] == 192 && octets[1] == 88 && octets[2] == 99 {
+			return true
+		}
+		if octets[0] == 198 && octets[1] == 18 && octets[2] <= 19 {
+			return true
+		}
+		if octets[0] == 198 && octets[1] == 51 && octets[2] == 100 {
+			return true
+		}
+		if octets[0] == 203 && octets[1] == 0 && octets[2] == 113 {
+			return true
+		}
+	}
+	if addr.Is6() {
+		octets := addr.As16()
+		if octets[0] == 0x20 && octets[1] == 0x01 &&
+			octets[2] == 0x0d && octets[3] == 0xb8 {
+			return true
+		}
+		if octets[0] == 0xfe && octets[1]&0xc0 == 0xc0 {
+			return true
+		}
+	}
+	return false
 }
 
 // statusCodeFrom extracts the HTTP status from a transport error when

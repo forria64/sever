@@ -49,6 +49,7 @@ func run() error {
 	// Operational logs go to stderr: stdout belongs to the MCP
 	// JSON-RPC stream once serving starts.
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	slog.SetDefault(logger)
 
 	paths, err := config.ResolvePaths()
 	if err != nil {
@@ -90,6 +91,7 @@ func run() error {
 		MaxBodyBytes:    cfg.Fetch.MaxBodyBytes,
 		MaxRedirectHops: cfg.Fetch.MaxRedirectHops,
 		HeaderProvider:  targetHeaders.HeadersForHost,
+		BlockPrivate:    true,
 	})
 
 	// Dynamic proxy CIDR feeds: an adapter over the shared fetch
@@ -115,9 +117,11 @@ func run() error {
 	passer := &cve.Passer{
 		HTTP:          client.HTTP,
 		NVDPace:       secondsToDuration(cfg.CVE.NVDPaceSeconds),
+		EPSSPace:      secondsToDuration(cfg.CVE.EPSSPaceSeconds),
 		NVDTimeout:    secondsToDuration(cfg.Fetch.TimeoutSeconds),
 		EPSSBatchSize: cfg.CVE.EPSSBatchSize,
 		UserAgent:     userAgent,
+		Logger:        logger,
 		Synonyms:      sets.ProductSynonyms,
 	}
 

@@ -233,8 +233,10 @@ func TestStageSurfaceLogsCrawlCoverageTruncated(t *testing.T) {
 			t.Fatalf("truncation event wrong: %+v", event)
 		}
 		const wantDetail = "2 links queued over page budget, 0 links past depth, " +
-			"0 bundles unmined, 0 renders skipped, " +
-			"0 render requests over budget, 0 renders over body cap, 0 doc paths unprobed"
+			"0 bundles unmined, 0 chunks unmined, 0 maps skipped, " +
+			"0 renders skipped, 0 render requests over budget, " +
+			"0 renders over body cap, 0 doc paths unprobed, " +
+			"0 links/0 forms/0 headers/0 cookies/0 params/0 shapes/0 sitemaps dropped"
 		if event.Detail != wantDetail {
 			t.Fatalf("truncation detail = %q, want %q", event.Detail, wantDetail)
 		}

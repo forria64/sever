@@ -3,6 +3,7 @@ package scout
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/forria64/sever/internal/fetch"
 )
 
 // Archive caps (hardcoded law). Timeout and worker counts are config
@@ -28,6 +31,7 @@ type ArchiveResult struct {
 	Source string
 	URLs   []string
 	Error  string
+	Notes  []string
 }
 
 // URLRecord is the merged archive output.
@@ -44,6 +48,7 @@ type ArchivePull struct {
 	Records  []URLRecord
 	Problems []string
 	Stats    []SourceStat
+	Skipped  int
 }
 
 // RunArchives pulls Wayback, CommonCrawl, and urlscan concurrently,
@@ -63,10 +68,30 @@ func RunArchives(
 	}
 	fetchers := []fetcher{
 		{"wayback", func(ctx context.Context) ([]string, error) {
-			return fetchWayback(ctx, httpClient, target, waybackRowLimit)
+			urls, err := fetchWayback(ctx, httpClient, target, waybackRowLimit+1)
+			if err != nil {
+				return urls, err
+			}
+			if len(urls) > waybackRowLimit {
+				urls = urls[:waybackRowLimit]
+				return urls, &TruncationWarning{
+					Message: fmt.Sprintf("wayback row cap reached at %d rows", waybackRowLimit),
+				}
+			}
+			return urls, nil
 		}},
 		{"commoncrawl", func(ctx context.Context) ([]string, error) {
-			return fetchCommonCrawl(ctx, httpClient, target, commonCrawlResultLimit)
+			urls, err := fetchCommonCrawl(ctx, httpClient, target, commonCrawlResultLimit+1)
+			if err != nil {
+				return urls, err
+			}
+			if len(urls) > commonCrawlResultLimit {
+				urls = urls[:commonCrawlResultLimit]
+				return urls, &TruncationWarning{
+					Message: fmt.Sprintf("commoncrawl result cap reached at %d rows", commonCrawlResultLimit),
+				}
+			}
+			return urls, nil
 		}},
 		{"urlscan", func(ctx context.Context) ([]string, error) {
 			return fetchURLScan(ctx, httpClient, target, urlscanPageSize*urlscanPageLimit)
@@ -87,18 +112,26 @@ func RunArchives(
 			urls, err := f.run(sourceCtx)
 			result := ArchiveResult{Source: f.name, URLs: urls}
 			if err != nil {
-				result.Error = err.Error()
+				var warning *TruncationWarning
+				if errors.As(err, &warning) {
+					result.Notes = append(result.Notes, warning.Message)
+				} else {
+					result.Error = err.Error()
+				}
 			}
 			results[i] = result
 		}(i, f)
 	}
 	wg.Wait()
 
-	records := mergeArchiveResults(results, target, cap)
-	pull := ArchivePull{Records: records, Stats: archiveStats(results, records)}
+	records, skipped := mergeArchiveResults(results, target, cap)
+	pull := ArchivePull{Records: records, Stats: archiveStats(results, records), Skipped: skipped}
 	for _, result := range results {
 		if result.Error != "" {
 			pull.Problems = append(pull.Problems, fmt.Sprintf("%s: %s", result.Source, result.Error))
+		}
+		for _, note := range result.Notes {
+			pull.Problems = append(pull.Problems, fmt.Sprintf("%s: %s", result.Source, note))
 		}
 	}
 	return pull, nil
@@ -123,11 +156,11 @@ func archiveStats(results []ArchiveResult, records []URLRecord) []SourceStat {
 	return stats
 }
 
-func mergeArchiveResults(results []ArchiveResult, target string, cap int) []URLRecord {
+func mergeArchiveResults(results []ArchiveResult, target string, cap int) ([]URLRecord, int) {
 	target = strings.ToLower(strings.TrimSuffix(target, "."))
 	merged := map[string]*URLRecord{}
 	var order []string
-	capped := false
+	skipped := 0
 
 	for _, result := range results {
 		for _, raw := range result.URLs {
@@ -143,23 +176,20 @@ func mergeArchiveResults(results []ArchiveResult, target string, cap int) []URLR
 			if !withinTargetScope(host, target) {
 				continue
 			}
-			if len(merged) >= cap {
-				capped = true
-				break
-			}
 			// The dedup key canonicalizes scheme and host case so the
 			// same URL with a differently-cased host counts once.
 			key := strings.ToLower(parsed.Scheme) + "://" + host + parsed.RequestURI()
 			record, exists := merged[key]
 			if !exists {
+				if len(merged) >= cap {
+					skipped++
+					continue
+				}
 				record = &URLRecord{URL: raw}
 				merged[key] = record
 				order = append(order, key)
 			}
 			record.Sources = appendUnique(record.Sources, result.Source)
-		}
-		if capped {
-			break
 		}
 	}
 
@@ -167,7 +197,7 @@ func mergeArchiveResults(results []ArchiveResult, target string, cap int) []URLR
 	for _, key := range order {
 		out = append(out, *merged[key])
 	}
-	return out
+	return out, skipped
 }
 
 // Archive source endpoints as package vars: tests redirect them at
@@ -226,7 +256,7 @@ func fetchCommonCrawl(ctx context.Context, httpClient *http.Client, target strin
 		return nil, err
 	}
 	req.Header.Set("User-Agent", enumUserAgent)
-	res, err := httpClient.Do(req)
+	res, err := fetch.DoRaw(httpClient, req, maxEnumBodyBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -267,7 +297,13 @@ func fetchCommonCrawl(ctx context.Context, httpClient *http.Client, target strin
 func fetchURLScan(ctx context.Context, httpClient *http.Client, target string, limit int) ([]string, error) {
 	var urls []string
 	searchAfter := ""
-	for page := 0; page < urlscanPageLimit && len(urls) < limit; page++ {
+	pageCapHit := false
+	resultCapHit := false
+	for page := 0; page < urlscanPageLimit; page++ {
+		if len(urls) >= limit {
+			resultCapHit = true
+			break
+		}
 		endpoint := fmt.Sprintf(
 			"%s?q=%s&size=%d",
 			urlscanEndpoint, url.QueryEscape("domain:"+target), urlscanPageSize)
@@ -300,9 +336,23 @@ func fetchURLScan(ctx context.Context, httpClient *http.Client, target string, l
 			break
 		}
 		searchAfter = payload.SearchAfter
+		if page == urlscanPageLimit-1 {
+			pageCapHit = true
+		}
 	}
 	if len(urls) > limit {
 		urls = urls[:limit]
+		resultCapHit = true
+	}
+	switch {
+	case resultCapHit:
+		return urls, &TruncationWarning{
+			Message: fmt.Sprintf("urlscan result cap reached at %d rows", limit),
+		}
+	case pageCapHit:
+		return urls, &TruncationWarning{
+			Message: fmt.Sprintf("urlscan page cap reached at %d pages", urlscanPageLimit),
+		}
 	}
 	return urls, nil
 }

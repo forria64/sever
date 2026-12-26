@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/forria64/sever/internal/fetch"
 )
 
 // enumUserAgent identifies the scanner to sources that care.
@@ -26,12 +28,21 @@ const (
 	maxScrapeBodyBytes = 32 << 20
 )
 
+// TruncationWarning is a non-fatal cap notice carried alongside a
+// successful source result.
+type TruncationWarning struct {
+	Message string
+}
+
+func (e *TruncationWarning) Error() string { return e.Message }
+
 // EnumResult carries one source's output.
 type EnumResult struct {
 	Source        string
 	Hostnames     []string
 	IssuanceCount int
 	Error         string
+	Notes         []string
 }
 
 // EnumPull is the merged enum outcome: partial-safe records plus one
@@ -42,6 +53,7 @@ type EnumPull struct {
 	Records  []HostnameRecord
 	Problems []string
 	Stats    []SourceStat
+	Skipped  int
 }
 
 // SourceStat is one source's per-run health record: how much it
@@ -172,18 +184,29 @@ func RunEnum(
 			hostnames, count, err := runWithTimeout(ctx, f.timeout, f.run)
 			result := EnumResult{Source: f.name, Hostnames: hostnames, IssuanceCount: count}
 			if err != nil {
-				result.Error = err.Error()
+				var warning *TruncationWarning
+				if errors.As(err, &warning) {
+					result.Notes = append(result.Notes, warning.Message)
+					if err.Error() != warning.Message {
+						result.Error = err.Error()
+					}
+				} else {
+					result.Error = err.Error()
+				}
 			}
 			results[i] = result
 		}(i, f)
 	}
 	wg.Wait()
 
-	records := mergeEnumResults(results, target, urlCap)
-	pull := EnumPull{Records: records, Stats: sourceStats(results, records)}
+	records, skipped := mergeEnumResults(results, target, urlCap)
+	pull := EnumPull{Records: records, Stats: sourceStats(results, records), Skipped: skipped}
 	for _, result := range results {
 		if result.Error != "" {
 			pull.Problems = append(pull.Problems, fmt.Sprintf("%s: %s", result.Source, result.Error))
+		}
+		for _, note := range result.Notes {
+			pull.Problems = append(pull.Problems, fmt.Sprintf("%s: %s", result.Source, note))
 		}
 	}
 	return pull, nil
@@ -222,7 +245,7 @@ func sourceStats(results []EnumResult, records []HostnameRecord) []SourceStat {
 
 // mergeEnumResults scopes every hostname strictly to the target suffix
 // and dedupes sources per hostname.
-func mergeEnumResults(results []EnumResult, target string, urlCap int) []HostnameRecord {
+func mergeEnumResults(results []EnumResult, target string, urlCap int) ([]HostnameRecord, int) {
 	target = strings.ToLower(strings.TrimSuffix(target, "."))
 	type entry struct {
 		record   HostnameRecord
@@ -230,6 +253,7 @@ func mergeEnumResults(results []EnumResult, target string, urlCap int) []Hostnam
 	}
 	merged := map[string]*entry{}
 	var order []string
+	skipped := 0
 
 	add := func(source, hostname string, issuance int) {
 		hostname = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(hostname), "."))
@@ -239,11 +263,12 @@ func mergeEnumResults(results []EnumResult, target string, urlCap int) []Hostnam
 		if hostname == "" || !validHostname(hostname) || !withinTargetScope(hostname, target) {
 			return
 		}
-		if len(merged) >= urlCap {
-			return
-		}
 		entryPtr, exists := merged[hostname]
 		if !exists {
+			if len(merged) >= urlCap {
+				skipped++
+				return
+			}
 			entryPtr = &entry{record: HostnameRecord{Hostname: hostname}}
 			merged[hostname] = entryPtr
 			order = append(order, hostname)
@@ -267,10 +292,13 @@ func mergeEnumResults(results []EnumResult, target string, urlCap int) []Hostnam
 	out := make([]HostnameRecord, 0, len(order))
 	for _, hostname := range order {
 		entryPtr := merged[hostname]
+		if entryPtr == nil {
+			continue
+		}
 		entryPtr.record.IssuanceCount = entryPtr.issuance
 		out = append(out, entryPtr.record)
 	}
-	return out
+	return out, skipped
 }
 
 func appendUnique(values []string, value string) []string {
@@ -297,7 +325,7 @@ func fetchJSON(ctx context.Context, httpClient *http.Client, endpoint string, ou
 	req.Header.Set("User-Agent", enumUserAgent)
 	req.Header.Set("Accept", "application/json")
 
-	res, err := httpClient.Do(req)
+	res, err := fetch.DoRaw(httpClient, req, maxEnumBodyBytes)
 	if err != nil {
 		return fmt.Errorf("request: %w", err)
 	}
@@ -520,7 +548,7 @@ func fetchTHC(ctx context.Context, httpClient *http.Client, target string) ([]st
 		}
 		req.Header.Set("User-Agent", enumUserAgent)
 		req.Header.Set("Content-Type", "application/json")
-		res, err := httpClient.Do(req)
+		res, err := fetch.DoRaw(httpClient, req, maxScrapeBodyBytes)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -551,10 +579,12 @@ func fetchTHC(ctx context.Context, httpClient *http.Client, target string) ([]st
 		}
 		pageState = payload.NextPageState
 		if pageState == "" || len(payload.Domains) < thcPageSize {
-			break
+			return hostnames, 0, nil
 		}
 	}
-	return hostnames, 0, nil
+	return hostnames, 0, &TruncationWarning{
+		Message: fmt.Sprintf("thc page cap reached at %d pages", thcPageLimit),
+	}
 }
 
 func fetchBody(ctx context.Context, httpClient *http.Client, endpoint string) ([]byte, error) {
@@ -563,7 +593,7 @@ func fetchBody(ctx context.Context, httpClient *http.Client, endpoint string) ([
 		return nil, err
 	}
 	req.Header.Set("User-Agent", enumUserAgent)
-	res, err := httpClient.Do(req)
+	res, err := fetch.DoRaw(httpClient, req, maxScrapeBodyBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -630,6 +660,11 @@ func fetchScanMalware(ctx context.Context, httpClient *http.Client, target strin
 		if len(payload.Results) < scanmalwareArchivePageSize {
 			break
 		}
+		if page == scanmalwareArchivePageLimit {
+			errs = append(errs, &TruncationWarning{
+				Message: fmt.Sprintf("scanmalware page cap reached at %d pages", scanmalwareArchivePageLimit),
+			})
+		}
 	}
 
 	var valid []string
@@ -657,6 +692,7 @@ func fetchSiteDossier(ctx context.Context, httpClient *http.Client, target strin
 		body, err := fetchBody(ctx, httpClient, next)
 		if err != nil {
 			// Partial results from a mid-walk failure are kept.
+			next = ""
 			break
 		}
 		for _, candidate := range htmlCellPattern.FindAllStringSubmatch(string(body), -1) {
@@ -671,9 +707,15 @@ func fetchSiteDossier(ctx context.Context, httpClient *http.Client, target strin
 		}
 		nextMatch := siteDossierNextPattern.FindSubmatch(body)
 		if nextMatch == nil {
+			next = ""
 			break
 		}
 		next = "http://www.sitedossier.com" + string(nextMatch[1])
+	}
+	if next != "" {
+		return hostnames, 0, &TruncationWarning{
+			Message: fmt.Sprintf("sitedossier page cap reached at %d pages", siteDossierPageLimit),
+		}
 	}
 	return hostnames, 0, nil
 }
@@ -771,6 +813,7 @@ const (
 func fetchMnemonic(ctx context.Context, httpClient *http.Client, target string) ([]string, int, error) {
 	var hostnames []string
 	var count int
+	more := false
 	for offset := 0; offset < mnemonicPageLimit*mnemonicPageSize; offset += mnemonicPageSize {
 		endpoint := fmt.Sprintf(
 			"https://api.mnemonic.no/pdns/v3/%s?size=%d&offset=%d",
@@ -784,6 +827,7 @@ func fetchMnemonic(ctx context.Context, httpClient *http.Client, target string) 
 		}
 		if err := fetchJSON(ctx, httpClient, endpoint, &payload); err != nil {
 			// Partial results from a mid-walk failure are kept.
+			more = false
 			break
 		}
 		if payload.ResponseCode != http.StatusOK {
@@ -802,7 +846,14 @@ func fetchMnemonic(ctx context.Context, httpClient *http.Client, target string) 
 			}
 		}
 		if len(payload.Data) < mnemonicPageSize {
+			more = false
 			break
+		}
+		more = true
+	}
+	if more {
+		return hostnames, count, &TruncationWarning{
+			Message: fmt.Sprintf("mnemonic page cap reached at %d pages", mnemonicPageLimit),
 		}
 	}
 	return hostnames, count, nil

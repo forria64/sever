@@ -3,6 +3,7 @@ package pulse
 import (
 	"context"
 	"log/slog"
+	"sort"
 	"strings"
 	"time"
 
@@ -84,7 +85,7 @@ func capPulseHosts(
 	return hosts[:hostCap]
 }
 
-// pulseQueues builds the combined pulse queue: archive URLs scoped to
+// Queues builds the combined pulse queue: archive URLs scoped to
 // gate-approved actions, unknown-class hostnames (config-gated), and
 // crawl-failed hostnames filtered through the eligibility matrix.
 // Out-of-scope hosts never enter either queue: the action filter, not
@@ -105,13 +106,30 @@ func Queues(
 	if err != nil {
 		return nil, 0, 0, err
 	}
+	if in.Limits.URLsCap > 0 {
+		total, countErr := in.DB.CountURLs(ctx)
+		if countErr != nil {
+			return nil, 0, 0, countErr
+		}
+		if total > len(urls) {
+			progress.Logf(ctx, "pulse", "warn", "urls", "pulse url cap",
+				"%d of %d urls kept", len(urls), total)
+		}
+	}
+	dormant, err := in.DB.DormantHostnames(ctx, stagekit.MaxListRows)
+	if err != nil {
+		return nil, 0, 0, err
+	}
 	seen := map[string]bool{}
 	var targets []Target
 	urlCount := 0
 	for _, row := range urls {
 		host := stagekit.HostOfURL(row.URL)
+		if dormant[strings.ToLower(host)] {
+			continue
+		}
 		decision, found := stagekit.DecisionOfHost(host, in.Decisions)
-		// The touch-policy rule lives in the pulseQueues doc comment:
+		// The touch-policy rule lives in the Queues doc comment:
 		// record enters only from a force-inactive decision.
 		if !found ||
 			(decision.Action != gate.ActionFull && decision.Action != gate.ActionRecord) ||
@@ -130,10 +148,6 @@ func Queues(
 
 	// Host queues: unknown-class from the decisions, crawl-failed from
 	// the surface handoff. Dormant hosts never enter - dead is dead.
-	dormant, err := in.DB.DormantHostnames(ctx, stagekit.MaxListRows)
-	if err != nil {
-		return nil, 0, 0, err
-	}
 	unknownHosts := make([]string, 0, len(in.Decisions))
 	for _, decision := range in.Decisions {
 		if decision.Class == gate.ClassUnknown && decision.Action != gate.ActionOutOfScope {
@@ -148,6 +162,7 @@ func Queues(
 	for host := range in.CrawlFailed {
 		crawlFailedHosts = append(crawlFailedHosts, host)
 	}
+	sort.Strings(crawlFailedHosts)
 	crawlFailedHosts = stagekit.DropDormant(crawlFailedHosts, dormant)
 	crawlFailedHosts = capPulseHosts(ctx, progress, "crawl-failed", "pulse",
 		crawlFailedHosts, in.Limits.HostCap)
@@ -173,10 +188,10 @@ func Queues(
 		normalized := strings.ToLower(strings.TrimSuffix(host, "."))
 		url := "https://" + normalized + "/"
 		decision, found := stagekit.DecisionOfHost(host, in.Decisions)
-		class := gate.ClassUnknown
-		if found {
-			class = decision.Class
+		if !found {
+			continue
 		}
+		class := decision.Class
 		if decision.Action == gate.ActionOutOfScope ||
 			!EligibleHost(class, true) || seen[normalized] || seen[url] {
 			continue
@@ -185,6 +200,7 @@ func Queues(
 		seen[url] = true
 		targets = append(targets, Target{
 			URL: url, Host: normalized, HostQueue: true,
+			Unknown: class == gate.ClassUnknown,
 		})
 		hostCount++
 	}
@@ -212,11 +228,12 @@ func Run(ctx context.Context, in StageInput) error {
 	progress.Logf(ctx, "pulse", "info", target, "pulse started",
 		"%d urls, %d hosts", urlCount, hostCount)
 
+	limiter := pacing.NewThrottle(
+		in.Limits.RequestsPerSecond, in.Limits.Burst, in.Limits.Jitter)
 	checker := &PulseChecker{
-		Client: in.Fetch,
-		Sigs:   in.Sigs,
-		Limiter: pacing.NewThrottle(
-			in.Limits.RequestsPerSecond, in.Limits.Burst, in.Limits.Jitter),
+		Client:  in.Fetch,
+		Sigs:    in.Sigs,
+		Limiter: limiter,
 		Workers: in.Limits.MaxWorkers,
 		Logger:  in.Logger,
 		// Incremental persistence: every completed check is upserted as
@@ -256,7 +273,7 @@ func Run(ctx context.Context, in StageInput) error {
 	for _, entry := range targets {
 		result, ok := resultsByUrl[entry.URL]
 		if entry.HostQueue && ok {
-			result = HostWithFallback(ctx, in, progress, entry, result)
+			result = HostWithFallback(ctx, in, progress, limiter, entry, result)
 			resultsByUrl[entry.URL] = result
 			if result.Classification != "" && result.URL != "" {
 				// The fallback's outcome supersedes the first attempt's
@@ -275,11 +292,9 @@ func Run(ctx context.Context, in StageInput) error {
 		if result.Classification != "" {
 			classificationCounts[result.Classification]++
 		}
-		// Dormancy evidence: a host-queue failure that is typed DNS
-		// absence on both schemes marks the subdomain dormant, agreeing
-		// with the crawl's own rule. Unknown-class hosts are exempt:
-		// their class already tells the story. The gate runs on the
-		// recorded error text - no extra probe, no extra request.
+		// Dormancy evidence: a host-queue failure with typed DNS
+		// absence marks the subdomain dormant, agreeing with the
+		// crawl's own rule. Unknown-class hosts are exempt.
 		if MarksDormant(entry, result) {
 			if err := in.DB.MarkSubdomainDormant(ctx, entry.Host); err != nil {
 				return err
@@ -307,18 +322,21 @@ func Run(ctx context.Context, in StageInput) error {
 // classification replaces the failed attempt's.
 func HostWithFallback(
 	ctx context.Context, in StageInput, progress stagekit.Progress,
-	entry Target, first PulseResult,
+	limiter PulseLimiter, entry Target, first PulseResult,
 ) PulseResult {
 	if first.Classification != ClassificationFailed ||
 		!stagekit.IsSchemeFallbackErrorText(first.ErrorText) {
 		return first
 	}
 	fallbackURL := "http://" + entry.Host + "/"
+	if limiter == nil {
+		limiter = pacing.NewThrottle(
+			in.Limits.RequestsPerSecond, in.Limits.Burst, in.Limits.Jitter)
+	}
 	fallbackResults, err := (&PulseChecker{
-		Client: in.Fetch,
-		Sigs:   in.Sigs,
-		Limiter: pacing.NewThrottle(
-			in.Limits.RequestsPerSecond, in.Limits.Burst, in.Limits.Jitter),
+		Client:  in.Fetch,
+		Sigs:    in.Sigs,
+		Limiter: limiter,
 		Workers: 1,
 		Logger:  in.Logger,
 	}).Run(ctx, []string{fallbackURL})
@@ -327,17 +345,19 @@ func HostWithFallback(
 	}
 	progress.Logf(ctx, "pulse", "debug", entry.Host,
 		"pulse scheme fallback", "%s -> %s", first.URL, fallbackURL)
-	return fallbackResults[0]
+	result := fallbackResults[0]
+	result.URL = entry.URL
+	result.FinalURL = fallbackURL
+	return result
 }
 
-// pulseMarksDormant is the stage's single dormancy gate: a host-queue
-// failure carrying typed DNS-absence text on a named, non-unknown-class
-// host marks the subdomain dormant. The test pins this exact function
-// so the shipped condition cannot drift from the tested one.
+// MarksDormant is the stage's single dormancy gate: a host-queue
+// failure carrying typed DNS-absence evidence on a named,
+// non-unknown-class host marks the subdomain dormant. The test pins
+// this exact function so the shipped condition cannot drift.
 func MarksDormant(target Target, result PulseResult) bool {
 	return target.HostQueue && result.Classification == ClassificationFailed &&
-		!target.Unknown && target.Host != "" &&
-		stagekit.IsNXDomainErrorText(result.ErrorText)
+		!target.Unknown && target.Host != "" && result.DNSAbsent
 }
 
 func now(in StageInput) time.Time {

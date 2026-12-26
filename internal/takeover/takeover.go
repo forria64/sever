@@ -39,10 +39,16 @@ type Candidate struct {
 	NXDomain bool
 }
 
+// Limiter is the shared pacing interface for confirmation GETs.
+type Limiter interface {
+	Wait(ctx context.Context) error
+}
+
 // Confirmer runs the confirmation passes.
 type Confirmer struct {
-	Client *fetch.Client
-	Sets   *signatures.Sets
+	Client  *fetch.Client
+	Sets    *signatures.Sets
+	Limiter Limiter
 }
 
 // ConfirmOne performs exactly one GET for the candidate: fingerprint
@@ -52,7 +58,7 @@ type Confirmer struct {
 // hostname cannot resolve, so DNS absence is the recorded evidence,
 // never treated as confirmation.
 func (c *Confirmer) ConfirmOne(ctx context.Context, candidate Candidate) Result {
-	entry := c.matchFingerprintTable(candidate.CNAMETarget)
+	entry := c.matchFingerprintTable(candidate.CNAMETarget, candidate.NXDomain)
 	if entry == nil {
 		return Result{
 			Hostname:    candidate.Hostname,
@@ -78,7 +84,13 @@ func (c *Confirmer) ConfirmOne(ctx context.Context, candidate Candidate) Result 
 
 	confirmCtx, cancel := context.WithTimeout(ctx, confirmTimeout)
 	defer cancel()
-	fetched, err := c.Client.Get(confirmCtx, "https://"+candidate.Hostname)
+	if c.Limiter != nil {
+		if err := c.Limiter.Wait(confirmCtx); err != nil {
+			result.Evidence = fmt.Sprintf("fetch failed: %v", err)
+			return result
+		}
+	}
+	fetched, err := c.Client.GetWithCap(confirmCtx, "https://"+candidate.Hostname, confirmBodyBytes)
 	if err != nil {
 		// The GET failing is not evidence either way.
 		result.Evidence = fmt.Sprintf("fetch failed: %v", err)
@@ -88,8 +100,8 @@ func (c *Confirmer) ConfirmOne(ctx context.Context, candidate Candidate) Result 
 	if len(body) > confirmBodyBytes {
 		body = body[:confirmBodyBytes]
 	}
-	// Fingerprint literals lowercase once per body; the table's own
-	// strings lowercase once per entry set, not per candidate body.
+	// The candidate body lowercases once; fingerprint literals are
+	// matched case-insensitively against it.
 	bodyLower := strings.ToLower(string(body))
 	for _, fingerprint := range entry.Fingerprints {
 		if strings.Contains(bodyLower, strings.ToLower(fingerprint)) {
@@ -104,11 +116,14 @@ func (c *Confirmer) ConfirmOne(ctx context.Context, candidate Candidate) Result 
 
 // matchFingerprintTable finds the attribution entry whose CNAME suffix
 // matches the target (exact or dot-suffix), case-insensitive.
-func (c *Confirmer) matchFingerprintTable(target string) *signatures.AttributionEntry {
+func (c *Confirmer) matchFingerprintTable(target string, nxDomain bool) *signatures.AttributionEntry {
 	target = strings.ToLower(strings.TrimSuffix(target, "."))
 	for i := range c.Sets.Attribution {
 		entry := &c.Sets.Attribution[i]
-		if entry.CNAMESuffix == "" || len(entry.Fingerprints) == 0 {
+		if entry.CNAMESuffix == "" {
+			continue
+		}
+		if len(entry.Fingerprints) == 0 && (!nxDomain || !entry.NXDomain) {
 			continue
 		}
 		if target == entry.CNAMESuffix || strings.HasSuffix(target, "."+entry.CNAMESuffix) {

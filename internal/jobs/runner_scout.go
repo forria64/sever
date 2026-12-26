@@ -31,9 +31,11 @@ func (r *StageRunner) stageScout(
 	var enumRecords []scout.HostnameRecord
 	var enumProblems []string
 	var enumStats []scout.SourceStat
+	var enumSkipped int
 	var archiveRecords []scout.URLRecord
 	var archiveProblems []string
 	var archiveStats []scout.SourceStat
+	var archiveSkipped int
 	var mailResult scout.MailResult
 	var mailErr error
 	var rdapResult scout.RDAPResult
@@ -76,6 +78,7 @@ func (r *StageRunner) stageScout(
 		enumRecords = pull.Records
 		enumProblems = pull.Problems
 		enumStats = pull.Stats
+		enumSkipped = pull.Skipped
 		mu.Unlock()
 		return err
 	})
@@ -89,6 +92,7 @@ func (r *StageRunner) stageScout(
 		archiveRecords = merged.Records
 		archiveProblems = merged.Problems
 		archiveStats = merged.Stats
+		archiveSkipped = merged.Skipped
 		mu.Unlock()
 		return err
 	})
@@ -120,6 +124,14 @@ func (r *StageRunner) stageScout(
 	}
 	for _, problem := range enumProblems {
 		progress.Logf(ctx, "scout", "warn", target, "enum source problem", "%s", problem)
+	}
+	if archiveSkipped > 0 {
+		progress.Logf(ctx, "scout", "warn", target, "archive url cap",
+			"%d urls dropped by archive_url_cap", archiveSkipped)
+	}
+	if enumSkipped > 0 {
+		progress.Logf(ctx, "scout", "warn", target, "enum hostname cap",
+			"%d hostnames dropped by archive_url_cap", enumSkipped)
 	}
 
 	now := timeNow()

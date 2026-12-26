@@ -243,6 +243,14 @@ func (s *Server) logs(
 		limit = s.Config.Storage.MaxSectionRecords
 	}
 
+	exists, err := s.Store.Exists(string(domain))
+	if err != nil {
+		return failedResult(err, string(domain)), logsOutput{}, nil
+	}
+	if !exists {
+		return refusedResult(ReasonNoRuns, string(domain),
+			fmt.Sprintf("no stored target for %s", domain)), logsOutput{}, nil
+	}
 	db, err := s.Store.Open(ctx, string(domain))
 	if err != nil {
 		return failedResult(err, string(domain)), logsOutput{}, nil

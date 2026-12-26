@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"sort"
 	"sync"
@@ -47,19 +48,23 @@ type Passer struct {
 	KEVBase       string
 	NpmsBase      string
 	NVDPace       time.Duration
+	EPSSPace      time.Duration
 	EPSSBatchSize int
 	// UserAgent is the identity header every enrichment and advisory
 	// GET sends; empty means Go's default UA.
 	UserAgent string
+	// Logger receives warning-level degradation events; nil discards.
+	Logger *slog.Logger
 	// Synonyms carries the product_synonym signature table, normalized
 	// token to normalized CPE segments; nil means no equivalence data.
 	Synonyms cpeSynonyms
 
-	// kevOnce memoizes the CISA KEV catalog for the pass's lifetime:
-	// the feed is multi-MB, and evaluate fires once per product, so an
-	// unmemoized fetch downloads it up to the product cap.
-	kevOnce sync.Once
-	kevSet  map[string]bool
+	// kevMu memoizes the CISA KEV catalog after a successful load and
+	// rate-limits retries after a failed load.
+	kevMu        sync.Mutex
+	kevSet       map[string]bool
+	kevLoaded    bool
+	kevLastTried time.Time
 }
 
 // advisory is the normalized advisory record.

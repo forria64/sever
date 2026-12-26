@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/forria64/sever/internal/fetch"
 )
 
 // Attribution is the per-IP outcome.
@@ -109,7 +111,8 @@ func (a *Attributor) Attribute(ctx context.Context, addr netip.Addr) (Attributio
 		// visible instead of reading as PTR absence. DNS absence
 		// (rcode nxdomain, no PTR published) stays silent.
 		var dnsErr *net.DNSError
-		if !errors.As(err, &dnsErr) && attr.Error == "" {
+		isAbsent := errors.As(err, &dnsErr) && dnsErr.IsNotFound
+		if !isAbsent && attr.Error == "" {
 			attr.Error = fmt.Sprintf("ptr: %v", err)
 		}
 	} else if len(names) > 0 {
@@ -279,7 +282,7 @@ func fetchCloudflareRanges(
 	if err != nil {
 		return nil, err
 	}
-	res, err := httpClient.Do(req)
+	res, err := fetch.DoRaw(httpClient, req, maxAttributionBodyBytes)
 	if err != nil {
 		return nil, err
 	}

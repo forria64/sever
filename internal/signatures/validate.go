@@ -411,6 +411,11 @@ func compileCookieFingerprint(entry rawCookieFingerprint) (CookieFingerprint, er
 	if compiled.Product == "" {
 		compiled.Product = nameToProduct(compiled.Name)
 	}
+	switch strings.ToLower(strings.TrimSpace(entry.Pattern)) {
+	case "session", "id", "lang":
+		return compiled, fmt.Errorf(
+			"cookie_fingerprint %s: bare session-word pattern %q is too generic", compiled.Name, entry.Pattern)
+	}
 	re, err := regexp.Compile("(?i)" + entry.Pattern)
 	if err != nil {
 		return compiled, fmt.Errorf("cookie_fingerprint %s: compiling %q: %w", compiled.Name, entry.Pattern, err)
@@ -445,6 +450,11 @@ func compileHeaderFingerprint(entry rawHeaderFingerprint) (HeaderFingerprint, er
 	re, err := regexp.Compile(entry.Pattern)
 	if err != nil {
 		return compiled, fmt.Errorf("header_fingerprint %s: compiling %q: %w", compiled.Name, entry.Pattern, err)
+	}
+	if re.NumSubexp() > 0 {
+		if err := guardGroupOne(compiled.Name, "header_fingerprint", entry.Pattern); err != nil {
+			return compiled, err
+		}
 	}
 	compiled.Pattern = re
 	return compiled, nil
