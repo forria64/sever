@@ -305,6 +305,16 @@ memo_ttl_hours = 168
 
 keep_runs = 5
 
+# Maximum UTF-8 bytes across one agent entry's target, event, and observed
+# text. Entries over the cap are refused, never truncated.
+max_entry_bytes = 8192
+
+# Maximum typed evidence references per agent entry.
+max_refs = 50
+
+# Maximum UTF-8 bytes for one evidence reference kind or value.
+max_ref_bytes = 2048
+
 [storage]
 
 max_section_records = 5000

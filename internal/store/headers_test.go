@@ -58,3 +58,32 @@ func TestResearcherHeadersReplaceAndList(t *testing.T) {
 		t.Fatalf("headers after clear = %+v, want none", all)
 	}
 }
+
+func TestResearcherHeadersFilterEscapesLike(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	if err := db.SetResearcherHeaders(ctx, []ResearcherHeader{
+		{Name: "X-Percent", Value: "50%"},
+		{Name: "X-Usual", Value: "plain"},
+	}, 1); err != nil {
+		t.Fatalf("SetResearcherHeaders: %v", err)
+	}
+	for _, tc := range []struct {
+		query string
+		want  int
+	}{
+		{"%", 1},
+		{"_", 0},
+		{`\`, 0},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			rows, err := db.ListResearcherHeaders(ctx, tc.query, 10)
+			if err != nil {
+				t.Fatalf("ListResearcherHeaders(%q): %v", tc.query, err)
+			}
+			if len(rows) != tc.want {
+				t.Fatalf("ListResearcherHeaders(%q) = %+v, want %d", tc.query, rows, tc.want)
+			}
+		})
+	}
+}

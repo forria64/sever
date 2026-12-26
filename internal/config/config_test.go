@@ -41,6 +41,23 @@ func TestOperatorValuesOverrideTemplate(t *testing.T) {
 	}
 }
 
+func TestDefaultLaneAndLogContract(t *testing.T) {
+	cfg, err := LoadDefault()
+	if err != nil {
+		t.Fatalf("LoadDefault: %v", err)
+	}
+	if !cfg.Render.Enabled || !cfg.Enum.Enabled || !cfg.Nmap.Enabled {
+		t.Fatalf("optional lanes must be enabled by default: render=%t enum=%t nmap=%t",
+			cfg.Render.Enabled, cfg.Enum.Enabled, cfg.Nmap.Enabled)
+	}
+	if cfg.Logs.MaxEntryBytes <= 0 || cfg.Logs.MaxRefs <= 0 || cfg.Logs.MaxRefBytes <= 0 {
+		t.Fatalf("target log caps must be positive: %+v", cfg.Logs)
+	}
+	if cfg.Render.MaxRendersPerHost != 50 || cfg.Render.BodyBytesCap != 64<<20 {
+		t.Fatalf("documented render defaults drifted: %+v", cfg.Render)
+	}
+}
+
 func TestValidationRejectsBadValues(t *testing.T) {
 	dir := writeConfigDir(t, strings.Replace(defaultConfigTOML,
 		"max_requests_per_second = 50.0", "max_requests_per_second = 200.0", 1))

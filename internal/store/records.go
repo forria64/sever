@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 )
@@ -672,6 +673,9 @@ type LogFilter struct {
 // ListLogEvents returns one recent-first page of log rows. hasMore is
 // true when another page exists below the returned rows.
 func (d *DB) ListLogEvents(ctx context.Context, filter LogFilter) ([]LogEvent, bool, error) {
+	if filter.Limit <= 0 {
+		return nil, false, fmt.Errorf("log list limit must be positive, got %d", filter.Limit)
+	}
 	query := `SELECT event_id, ts, source, run_id, stage, level, phase,
 	                 host, event, detail, scope, refs
 	          FROM log_events WHERE 1 = 1`
@@ -756,17 +760,17 @@ func (d *DB) ListLogEvents(ctx context.Context, filter LogFilter) ([]LogEvent, b
 	return out, hasMore, nil
 }
 
-// TrimRuns removes run rows beyond keepRuns, keeping the newest, and
-// deletes the per-run tables that only ever read the latest run
-// (catch_all, source_health, crawl_health): without the cascade those
-// three accumulate one run's worth of rows forever. The target log is
-// never trimmed.
 // trimRunsPerRunTables are the per-run tables TrimRuns cascades with
 // the run deletions. The names are schema constants, not user input;
 // the identifier is a fixed set, so the string-built statement is not
 // injectable (nolint: gosec).
 var trimRunsPerRunTables = []string{"catch_all", "source_health", "crawl_health"}
 
+// TrimRuns removes run rows beyond keepRuns, keeping the newest, and
+// deletes the per-run tables that only ever read the latest run
+// (catch_all, source_health, crawl_health): without the cascade those
+// three accumulate one run's worth of rows forever. The target log is
+// never trimmed.
 func (d *DB) TrimRuns(ctx context.Context, keepRuns int) error {
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {

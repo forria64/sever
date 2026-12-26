@@ -177,6 +177,36 @@ func TestPinnedProductReportsAdvisories(t *testing.T) {
 	}
 }
 
+func TestRunReportFlagsResultCapTruncation(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"vulnerabilities": []map[string]any{
+				{"cve": map[string]any{
+					"id":        "CVE-2024-0004",
+					"published": "2024-01-01",
+					"descriptions": []map[string]any{
+						{"lang": "en", "value": "bad"},
+					},
+					"metrics": map[string]any{},
+				}},
+			},
+		})
+	}))
+	defer server.Close()
+
+	passer := &Passer{HTTP: server.Client(), NVDBase: server.URL}
+	findings, report, err := passer.RunReport(context.Background(), []ProductInput{
+		{Product: "example", Version: "1.2.3", Source: "bundle_dep"},
+		{Product: "other", Version: "4.5.6", Source: "bundle_dep"},
+	}, nil, 50, 1)
+	if err != nil {
+		t.Fatalf("RunReport: %v", err)
+	}
+	if len(findings) != 1 || report.ProductsEvaluated != 1 || !report.ResultsTruncated {
+		t.Fatalf("report = %+v findings = %+v, want one finding and truncation", report, findings)
+	}
+}
+
 func TestMemoHitSkipsNVD(t *testing.T) {
 	nvdHits := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

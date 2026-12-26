@@ -259,21 +259,51 @@ func TestIdentityHeadersRideThroughNew(t *testing.T) {
 	}
 }
 
+func TestIdentityHeadersRideSameHostRedirect(t *testing.T) {
+	var finalHeader string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/start" {
+			http.Redirect(w, r, "/final", http.StatusFound)
+			return
+		}
+		finalHeader = r.Header.Get("X-HackerOne-Research")
+		_, _ = w.Write([]byte("ok"))
+	}))
+	t.Cleanup(server.Close)
+	client := New(Config{
+		UserAgent: "sever-test", Timeout: 5 * time.Second, MaxBodyBytes: 4096,
+		MaxRedirectHops: 5,
+		HeaderProvider: func(string) []Header {
+			return []Header{{Name: "X-HackerOne-Research", Value: "h1username"}}
+		},
+	})
+	if _, err := client.Get(context.Background(), server.URL+"/start"); err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if finalHeader != "h1username" {
+		t.Fatalf("header lost across same-host redirect: %q", finalHeader)
+	}
+}
+
 // TestTargetSetHeadersForHost pins the per-target header lookup: a
 // live target's apex and allowed subdomains get a copy of its headers,
-// blocked or foreign hosts get none, and removal clears the entry.
+// allowed CIDR addresses get headers, blocked or foreign hosts get
+// none, ambiguous IP matches fail closed, and removal clears the entry.
 func TestTargetSetHeadersForHost(t *testing.T) {
 	targets := NewTargetSet()
 	headers := []Header{{Name: "X-HackerOne-Research", Value: "h1username"}}
-	allowed := func(host string) bool { return host != "blocked.example.com" }
+	allowed := func(host string) bool {
+		return host == "example.com" || strings.HasSuffix(host, ".example.com") ||
+			host == "192.0.2.9"
+	}
 	targets.Add("example.com", headers, allowed)
-	for _, host := range []string{"example.com", "shop.example.com", "SHOP.example.com", "shop.EXAMPLE.com"} {
+	for _, host := range []string{"example.com", "shop.example.com", "SHOP.example.com", "shop.EXAMPLE.com", "192.0.2.9"} {
 		got := targets.HeadersForHost(host)
 		if len(got) != 1 || got[0] != headers[0] {
 			t.Fatalf("live target must return headers for %q: %+v", host, got)
 		}
 	}
-	for _, host := range []string{"blocked.example.com", "other.org", "notexample.com", "192.0.2.9"} {
+	for _, host := range []string{"blocked.example.com", "other.org", "notexample.com", "192.0.2.10"} {
 		if got := targets.HeadersForHost(host); len(got) != 0 {
 			t.Fatalf("host %q must not receive headers: %+v", host, got)
 		}
@@ -285,6 +315,12 @@ func TestTargetSetHeadersForHost(t *testing.T) {
 	targets.Add("inert.example", headers, nil)
 	if got := targets.HeadersForHost("inert.example"); len(got) != 0 {
 		t.Fatalf("nil predicate must stay inert: %+v", got)
+	}
+	targets.Add("other.example", []Header{{Name: "X-Other", Value: "other"}}, func(host string) bool {
+		return host == "192.0.2.9"
+	})
+	if got := targets.HeadersForHost("192.0.2.9"); len(got) != 0 {
+		t.Fatalf("ambiguous IP match must fail closed: %+v", got)
 	}
 	targets.Remove("example.com")
 	if got := targets.HeadersForHost("shop.example.com"); len(got) != 0 {

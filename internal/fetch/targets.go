@@ -1,6 +1,7 @@
 package fetch
 
 import (
+	"net/netip"
 	"strings"
 	"sync"
 
@@ -17,8 +18,8 @@ type targetHeaders struct {
 // target's apex, its stored headers, and its accepted-scope predicate
 // when the run starts and removes it when the run exits. The shared
 // fetch client asks HeadersForHost for each request host, so headers
-// ride only hosts inside a live target's accepted scope and never a
-// third-party endpoint.
+// ride only hosts and addresses inside a live target's accepted scope
+// and never a third-party endpoint.
 type TargetSet struct {
 	mu      sync.Mutex
 	targets map[string]targetHeaders
@@ -51,12 +52,17 @@ func (t *TargetSet) Remove(apex string) {
 
 // HeadersForHost returns a copy of the headers registered for the
 // request host's target when the accepted-scope predicate allows it.
-// A host whose public-suffix apex cannot match a registered target, or
-// whose predicate rejects it, gets no headers.
+// A hostname resolves by public-suffix apex; an IP literal gets headers
+// only when exactly one live target's accepted-scope predicate accepts
+// it. A host whose apex cannot match a registered target, an ambiguous
+// IP match, or a host whose predicate rejects it gets no headers.
 func (t *TargetSet) HeadersForHost(host string) []Header {
 	host = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
 	if host == "" {
 		return nil
+	}
+	if _, err := netip.ParseAddr(host); err == nil {
+		return t.ipHeadersForHost(host)
 	}
 	apex, err := publicsuffix.EffectiveTLDPlusOne(host)
 	if err != nil {
@@ -69,4 +75,27 @@ func (t *TargetSet) HeadersForHost(host string) []Header {
 		return nil
 	}
 	return append([]Header(nil), target.headers...)
+}
+
+func (t *TargetSet) ipHeadersForHost(host string) []Header {
+	t.mu.Lock()
+	targets := make([]targetHeaders, 0, len(t.targets))
+	for _, target := range t.targets {
+		targets = append(targets, target)
+	}
+	t.mu.Unlock()
+	var matched *targetHeaders
+	for i := range targets {
+		if targets[i].allowed == nil || !targets[i].allowed(host) {
+			continue
+		}
+		if matched != nil {
+			return nil
+		}
+		matched = &targets[i]
+	}
+	if matched == nil {
+		return nil
+	}
+	return append([]Header(nil), matched.headers...)
 }

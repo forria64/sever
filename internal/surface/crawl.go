@@ -204,17 +204,14 @@ func (p sharedHostPacer) Wait(ctx context.Context) error {
 func (c *Crawler) Crawl(ctx context.Context, host, seed string) error {
 	started := time.Now()
 	var throttle crawlPacer
-	var robotsThrottle crawlPacer
 	if c.SharedThrottle != nil {
 		key := render.HostKey(seed)
 		if key == "" {
 			key = strings.ToLower(host)
 		}
 		throttle = sharedHostPacer{throttle: c.SharedThrottle, host: key}
-		robotsThrottle = NewThrottle(c.Limits.RatePerSecond, c.Limits.Burst, c.Limits.Jitter)
 	} else {
 		throttle = NewThrottle(c.Limits.RatePerSecond, c.Limits.Burst, c.Limits.Jitter)
-		robotsThrottle = throttle
 	}
 
 	visited := map[string]bool{}
@@ -228,7 +225,7 @@ func (c *Crawler) Crawl(ctx context.Context, host, seed string) error {
 	queue := []item{{url: seed, depth: 0}}
 	seen[dedupKey(seed, c.Sigs)] = true
 
-	for _, seedURL := range c.robotsSeeds(ctx, robotsThrottle, host, seed) {
+	for _, seedURL := range c.robotsSeeds(ctx, throttle, host, seed) {
 		seen[dedupKey(seedURL, c.Sigs)] = true
 		queue = append(queue, item{url: seedURL, depth: 1})
 	}

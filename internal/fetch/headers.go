@@ -6,12 +6,16 @@ import (
 )
 
 // ValidateHeaders enforces RFC 7230 field names and field content and
-// rejects case-insensitive duplicate names. Names and values are
-// checked before any header is stored or attached to a request.
+// rejects case-insensitive duplicate names and client-reserved request
+// headers. Names and values are checked before any header is stored or
+// attached to a request.
 func ValidateHeaders(headers []Header) error {
 	for i, header := range headers {
 		if err := validateHeaderName(header.Name); err != nil {
 			return fmt.Errorf("headers[%d].name: %w", i, err)
+		}
+		if isReservedHeaderName(header.Name) {
+			return fmt.Errorf("headers[%d].name %q is reserved by the HTTP client", i, header.Name)
 		}
 		if err := validateHeaderValue(header.Value); err != nil {
 			return fmt.Errorf("headers[%d].value: %w", i, err)
@@ -25,6 +29,15 @@ func ValidateHeaders(headers []Header) error {
 		}
 	}
 	return nil
+}
+
+func isReservedHeaderName(name string) bool {
+	switch strings.ToLower(name) {
+	case "host", "user-agent", "accept", "cookie",
+		"content-length", "transfer-encoding", "connection":
+		return true
+	}
+	return false
 }
 
 func validateHeaderName(name string) error {

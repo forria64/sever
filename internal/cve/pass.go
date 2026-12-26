@@ -81,6 +81,12 @@ type advisory struct {
 	allVersionsAffected bool
 }
 
+// RunReport describes what one pass evaluated and whether caps cut work.
+type RunReport struct {
+	ProductsEvaluated int
+	ResultsTruncated  bool
+}
+
 // Run evaluates every product under the caps, memoized per product.
 // OnProduct, when set, fires after each product evaluates (concurrent
 // use must be safe) so the caller can report live progress.
@@ -88,6 +94,16 @@ func (p *Passer) Run(
 	ctx context.Context, inputs []ProductInput, memo MemoStore, maxProducts, resultCap int,
 	onProduct ...func(product string, index, total int),
 ) ([]Finding, error) {
+	findings, _, err := p.RunReport(ctx, inputs, memo, maxProducts, resultCap, onProduct...)
+	return findings, err
+}
+
+// RunReport runs the pass and reports how many products were evaluated
+// and whether the result cap truncated the findings.
+func (p *Passer) RunReport(
+	ctx context.Context, inputs []ProductInput, memo MemoStore, maxProducts, resultCap int,
+	onProduct ...func(product string, index, total int),
+) ([]Finding, RunReport, error) {
 	var progressFn func(product string, index, total int)
 	if len(onProduct) > 0 {
 		progressFn = onProduct[0]
@@ -121,6 +137,7 @@ func (p *Passer) Run(
 	}
 
 	var findings []Finding
+	var report RunReport
 	// failedProducts counts the per-product evaluations that errored:
 	// an all-sources-down pass must log as degraded, not as a clean
 	// "0 findings" run.
@@ -128,7 +145,7 @@ func (p *Passer) Run(
 	for i, product := range products {
 		select {
 		case <-ctx.Done():
-			return findings, ctx.Err()
+			return findings, report, ctx.Err()
 		default:
 		}
 		productFindings, err := p.evaluate(ctx, product, memo)
@@ -139,10 +156,12 @@ func (p *Passer) Run(
 			continue
 		}
 		findings = append(findings, productFindings...)
+		report.ProductsEvaluated++
 		if progressFn != nil {
 			progressFn(product.Product, i+1, len(products))
 		}
 		if len(findings) >= resultCap {
+			report.ResultsTruncated = len(findings) > resultCap || i < len(products)-1
 			findings = findings[:resultCap]
 			break
 		}
@@ -151,7 +170,7 @@ func (p *Passer) Run(
 		progressFn(fmt.Sprintf("%d products failed evaluation", failedProducts), -1, -1)
 	}
 	SortFindings(findings)
-	return findings, nil
+	return findings, report, nil
 }
 
 // evaluate applies the conservatism rule: pinned versions match against

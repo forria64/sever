@@ -94,11 +94,30 @@ func (s *Server) logEvent(
 		return refusedResult(ReasonInvalidInput, string(domain),
 			"target, event, and observed are required"), logEventOutput{}, nil
 	}
+	if len(target)+len(event)+len(observed) > s.Config.Logs.MaxEntryBytes {
+		return refusedResult(ReasonInvalidInput, string(domain),
+			fmt.Sprintf("entry exceeds %d bytes", s.Config.Logs.MaxEntryBytes)),
+			logEventOutput{}, nil
+	}
+	if len(input.Refs) > s.Config.Logs.MaxRefs {
+		return refusedResult(ReasonInvalidInput, string(domain),
+			fmt.Sprintf("at most %d refs allowed", s.Config.Logs.MaxRefs)),
+			logEventOutput{}, nil
+	}
+	refs := make([]store.LogRef, 0, len(input.Refs))
 	for _, ref := range input.Refs {
-		if strings.TrimSpace(ref.Kind) == "" || strings.TrimSpace(ref.Value) == "" {
+		kind := strings.TrimSpace(ref.Kind)
+		value := strings.TrimSpace(ref.Value)
+		if kind == "" || value == "" {
 			return refusedResult(ReasonInvalidInput, string(domain),
 				"each ref requires a non-empty kind and value"), logEventOutput{}, nil
 		}
+		if len(kind) > s.Config.Logs.MaxRefBytes || len(value) > s.Config.Logs.MaxRefBytes {
+			return refusedResult(ReasonInvalidInput, string(domain),
+				fmt.Sprintf("ref kind and value must each be at most %d bytes",
+					s.Config.Logs.MaxRefBytes)), logEventOutput{}, nil
+		}
+		refs = append(refs, store.LogRef{Kind: kind, Value: value})
 	}
 
 	db, err := s.Store.Open(ctx, string(domain))
@@ -115,7 +134,7 @@ func (s *Server) logEvent(
 	now := time.Now()
 	id, err := db.AddAgentLogEvent(ctx, now, store.AgentLogAppend{
 		Phase: input.Phase, Target: target, Event: event,
-		Observed: observed, Scope: scopeVerdict, Refs: input.Refs,
+		Observed: observed, Scope: scopeVerdict, Refs: refs,
 	})
 	if err != nil {
 		return failedResult(err, string(domain)), logEventOutput{}, nil
@@ -129,7 +148,7 @@ func (s *Server) logEvent(
 		Event:    event,
 		Observed: observed,
 		Scope:    scopeVerdict,
-		Refs:     input.Refs,
+		Refs:     refs,
 	}, nil
 }
 
@@ -165,7 +184,11 @@ func (s *Server) logs(
 	if err != nil {
 		return refusedResult(ReasonInvalidDomain, input.Domain, err.Error()), logsOutput{}, nil
 	}
-	if input.AllRuns && input.Run > 0 {
+	if input.Run < 0 {
+		return refusedResult(ReasonInvalidInput, string(domain),
+			"run must not be negative"), logsOutput{}, nil
+	}
+	if input.AllRuns && input.Run != 0 {
 		return refusedResult(ReasonInvalidInput, string(domain),
 			"run and all_runs cannot both be set"), logsOutput{}, nil
 	}
@@ -349,5 +372,22 @@ func normalizeTargetHost(host string) (string, bool) {
 			return "", false
 		}
 	}
+	if !validTargetHostname(host) {
+		return "", false
+	}
 	return host, true
+}
+
+func validTargetHostname(host string) bool {
+	if len(host) > 253 || strings.HasPrefix(host, ".") ||
+		strings.HasSuffix(host, ".") || strings.Contains(host, "..") {
+		return false
+	}
+	for _, label := range strings.Split(host, ".") {
+		if label == "" || len(label) > 63 ||
+			strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") {
+			return false
+		}
+	}
+	return true
 }

@@ -931,6 +931,11 @@ func TestLogEventsFilterAndTail(t *testing.T) {
 	if next[0].ID >= page[len(page)-1].ID {
 		t.Fatalf("cursor did not narrow: %+v", next)
 	}
+	for _, limit := range []int{0, -1} {
+		if _, _, err := db.ListLogEvents(ctx, LogFilter{Limit: limit}); err == nil {
+			t.Fatalf("ListLogEvents with limit %d must fail", limit)
+		}
+	}
 }
 
 func TestTrimRunsAndLogRetention(t *testing.T) {

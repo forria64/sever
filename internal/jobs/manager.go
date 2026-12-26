@@ -197,10 +197,18 @@ func acceptedScopeMatcher(
 // registry insert: the run row already reads running, so without the
 // interrupted mark it would stay a phantom until the next restart.
 func (m *Manager) failSpawn(ctx context.Context, db *store.DB, runID int64) {
-	if err := db.MarkRunInterrupted(ctx, runID); err != nil {
+	if err := db.MarkRunInterrupted(context.WithoutCancel(ctx), runID); err != nil {
 		m.logger.Error("interrupted mark failed", "run_id", runID, "error", err)
 	}
 	_ = db.Close()
+}
+
+func validateResearcherHeaders(headers []store.ResearcherHeader) error {
+	fetchHeaders := make([]fetch.Header, 0, len(headers))
+	for _, header := range headers {
+		fetchHeaders = append(fetchHeaders, fetch.Header{Name: header.Name, Value: header.Value})
+	}
+	return fetch.ValidateHeaders(fetchHeaders)
 }
 
 // Spawn starts a background run for the domain with the given scope:
@@ -225,6 +233,10 @@ func (m *Manager) Spawn(
 			return domain, 0, fmt.Errorf("active run id: %w", err)
 		}
 		return domain, existing, nil
+	}
+	if err := validateResearcherHeaders(researcherHeaders); err != nil {
+		m.mu.Unlock()
+		return domain, 0, err
 	}
 
 	db, err := m.store.Open(ctx, string(domain))
@@ -274,6 +286,11 @@ func (m *Manager) Spawn(
 	for _, header := range storedHeaders {
 		fetchHeaders = append(fetchHeaders, fetch.Header{Name: header.Name, Value: header.Value})
 	}
+	if err := fetch.ValidateHeaders(fetchHeaders); err != nil {
+		m.failSpawn(ctx, db, runID)
+		m.mu.Unlock()
+		return domain, 0, fmt.Errorf("stored researcher headers: %w", err)
+	}
 	scopeMatcher, err := acceptedScopeMatcher(ctx, db, domain, scopeIncludes, scopeExclude)
 	if err != nil {
 		m.failSpawn(ctx, db, runID)
@@ -317,10 +334,11 @@ func (m *Manager) Spawn(
 		m.logger.Info("run started", "domain", string(domain), "run_id", runID)
 		// The apex registers for the run's lifetime so the shared
 		// client's header provider carries researcher headers only on
-		// hosts inside this target's accepted scope.
+		// hosts inside this target's accepted scope. The removal runs
+		// before the registry delete so a replacement spawn cannot lose
+		// its registration to the departed run.
 		if m.TargetHeaders != nil && len(fetchHeaders) > 0 {
 			m.TargetHeaders.Add(string(domain), fetchHeaders, allowedHeadersHost)
-			defer m.TargetHeaders.Remove(string(domain))
 		}
 		err := runner.Run(runCtx, db, domain, runID, scopeIncludes, scopeExclude, Progress{
 			Store: db, RunID: runID, Logger: m.logger,
@@ -337,6 +355,9 @@ func (m *Manager) Spawn(
 			if markErr := db.MarkRunInterrupted(markCtx, runID); markErr != nil {
 				m.logger.Error("interrupted mark failed", "domain", string(domain), "run_id", runID, "error", markErr)
 			}
+		}
+		if m.TargetHeaders != nil && len(fetchHeaders) > 0 {
+			m.TargetHeaders.Remove(string(domain))
 		}
 		_ = db.Close()
 

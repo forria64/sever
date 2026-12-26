@@ -48,7 +48,7 @@ func TestDocResourceCarriesDoctrine(t *testing.T) {
 		"crawl_health", "catch_all", "delta", "scope", "specs",
 		"spec_routes", "api_versions", "params", "id_shapes", "host_tags",
 		"grammar", "resolution", "headers", "cookies", "auth_headers",
-		"sinks", "cats", "enum_paths",
+		"sinks", "cats", "researcher_headers", "enum_paths",
 	} {
 		if !strings.Contains(text, "`"+section+"`") {
 			t.Fatalf("doc missing section %q", section)

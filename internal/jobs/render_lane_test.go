@@ -331,9 +331,9 @@ func (e *throttleProbeEngine) Throttle() *render.Throttle { return e.throttle }
 func (e *throttleProbeEngine) Close() error { return nil }
 
 // TestStageSurfaceSharesRenderThrottle pins the shared-bucket contract:
-// the static fetch consumes the only token, so a render that draws from
-// the same throttle must wait until the test deadline instead of
-// getting a second token from a fresh bucket.
+// the robots fetch and the static page fetch consume the two burst
+// tokens, so a render that draws from the same throttle must wait until
+// the test deadline instead of getting a third token from a fresh bucket.
 func TestStageSurfaceSharesRenderThrottle(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
@@ -341,7 +341,7 @@ func TestStageSurfaceSharesRenderThrottle(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	db, runner, runID := surfaceTestRunner(t, server)
-	shared := render.NewThrottle(0.001, 1, 0)
+	shared := render.NewThrottle(0.001, 2, 0)
 	engine := &throttleProbeEngine{throttle: shared, waitErr: make(chan error, 1)}
 	runner.Deps.Render = func() (RenderEngine, error) { return engine, nil }
 	host := "www.example.com"

@@ -66,6 +66,26 @@ func TestValidateHeaders(t *testing.T) {
 			headers: []Header{{Name: "X-Ok", Value: "café"}},
 			wantErr: true,
 		},
+		{
+			name:    "user-agent reserved",
+			headers: []Header{{Name: "User-Agent", Value: "spoof"}},
+			wantErr: true,
+		},
+		{
+			name:    "accept reserved case-insensitive",
+			headers: []Header{{Name: "accept", Value: "*/*"}},
+			wantErr: true,
+		},
+		{
+			name:    "cookie reserved",
+			headers: []Header{{Name: "Cookie", Value: "session=x"}},
+			wantErr: true,
+		},
+		{
+			name:    "host reserved",
+			headers: []Header{{Name: "Host", Value: "other.example"}},
+			wantErr: true,
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

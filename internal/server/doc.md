@@ -27,7 +27,7 @@ config.
   carries `{ name, value }` identification headers stored with the
   target; a non-empty list replaces the stored set and omitting it
   reuses the stored set. Headers ride only hosts inside the accepted
-  scope.
+  scope, and reserved request headers are refused.
 - `list_targets` - list stored target databases with the latest run's
   state (running, interrupted, completed) and freshness. The glance
   that says which targets exist and which are running.
@@ -42,7 +42,8 @@ config.
   `query`, `since`, and `until`; `cursor` is the last seen event id,
   `limit` caps the page, and `next_cursor` is null on the last page.
   With no `run` the default is the latest run's server events plus
-  every agent entry; a target with no runs returns an empty list.
+  every agent entry; a target with no runs still returns its agent
+  entries, and an empty list only when no server or agent rows match.
   Common event keys are `id`, `ts`, `source`, `run_id`, `target`,
   `event`, and `observed`, with `stage`/`level` on server rows and
   `phase`/`scope`/`refs` on agent rows; empty keys are omitted.
@@ -53,8 +54,9 @@ config.
   objects. `phase` is one of due-diligence, recon, capture, test,
   verification, or submission. Scope is derived from the accepted
   target scope as `in-scope`, `out-of-scope`, or `passive`; the server
-  assigns `id` and `ts`. Log rows persist until `clear_targets`
-  deletes the target.
+  assigns `id` and `ts`. Entries over the `[logs]` byte, ref-count, or
+  ref-field caps are refused with `invalid_input`. Log rows persist
+  until `clear_targets` deletes the target.
 - `pull_bundles` - write stored JavaScript bundle and source map blobs
   for one target into a named local directory. `dir` is required with
   no default; optional `query` filters by host or URL substring and

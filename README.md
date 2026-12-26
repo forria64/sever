@@ -87,13 +87,14 @@ The first six tools send the machine out and bring the evidence back; the last t
 
 - `logs(domain, ...)`: reads the target log, recent first.
   Filters cover `source` (`all` default, `server`, `agent`), `run`, `all_runs`, `phase`, `stage`, `level`, `scope`, `target`, `query`, `since`, and `until`; `cursor` and `limit` page the result, with `next_cursor` in the response.
-  The default is the latest run's server events plus every agent entry; a target with no runs returns an empty list.
+  The default is the latest run's server events plus every agent entry; a target with no runs still returns its agent entries, and an empty list only when no server or agent rows match.
   Common event keys are `id`, `ts`, `source`, `run_id`, `target`, `event`, and `observed`, with `stage`/`level` on server rows and `phase`/`scope`/`refs` on agent rows.
   Server rows are curated stage outcomes and warnings; live stage progress is in `target_status`.
 
 - `log_event(domain, phase, target, event, observed, refs)`: appends one agent entry to the target log.
   `phase` is one of due-diligence, recon, capture, test, verification, or submission; `refs` is an optional typed `{kind, value}` evidence list.
   Scope is derived from the accepted target scope as `in-scope`, `out-of-scope`, or `passive`, and the server assigns `id` and `ts`.
+  Entries over the `[logs]` byte, ref-count, or ref-field caps are refused with `invalid_input`.
   Log rows persist until `clear_targets` deletes the target.
 
 ## Optional lanes
@@ -110,9 +111,9 @@ The render lane and port scanning also fail soft when their external dependency 
 
 - **Headless render.** When `[render] enabled` is on and the playwright driver plus a browser binary are installed, crawled HTML pages are rendered in a local headless browser after the static fetch.
   The rendered DOM goes through the same harvest sequence as static HTML: links, bundles, forms, tech labels, custom fields, routes, and versions.
-  The per-host render budget is `[render] max_renders_per_host` (default 5), and pages beyond it stay static-only.
+  The per-host render budget is `[render] max_renders_per_host` (default 50), and pages beyond it stay static-only.
   Browser HTTP requests are intercepted at the context level: same-host GETs are serviced through the shared fetch client, requests to another host or another port and non-GET requests are aborted, service workers are blocked, WebSockets are closed on open, and redirect responses are never handed to the browser.
-  The render lane's per-fetch and serialized-DOM cap is `[render] body_bytes_cap` (default 16 MiB).
+  The render lane's per-fetch and serialized-DOM cap is `[render] body_bytes_cap` (default 64 MiB).
   The browser's same-host Cookie header is replayed on bridged GETs so cookie-gated hydration sees the session the browser holds.
   WebRTC and WebTransport are disabled in the page environment, background networking is disabled at browser launch, and same-host redirects are followed inside the fetch client with a re-navigation to the terminal URL.
   Rendered pages carry a `Rendered` flag on their `pages` row.
@@ -230,7 +231,7 @@ Non-finite values (`nan`, `inf`) fail startup.
 Researcher headers are per-target data.
 Some programs mandate researcher identification (for example HackerOne's `X-HackerOne-Research`); pass `researcher_headers` as an array of `{ name, value }` objects on `scout`.
 The headers are stored with the target, reused when omitted on later runs, and ride only traffic whose host is inside that target's accepted scope, never a third-party API read.
-A malformed name or value, control characters in the value, or a duplicate name is refused with `invalid_headers`.
+A malformed name or value (field content is printable ASCII, space, or tab), a reserved request header name such as User-Agent, Accept, Cookie, or Host, or a duplicate name is refused with `invalid_headers`.
 
 Hardcoded laws stay out of config: the RFC 7208 10-lookup cap, the 20 DKIM selector probes, the 12-character secret preview truncation, the wildcard baseline label length, the pinned nmap port set and NSE scripts, the `utm_` dedup prefix, and the RE2-only regex rule.
 Operator patterns cannot introduce catastrophic backtracking.

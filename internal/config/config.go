@@ -186,9 +186,12 @@ type CVEConfig struct {
 	MemoTTLHours int `toml:"memo_ttl_hours"`
 }
 
-// LogsConfig bounds run retention.
+// LogsConfig bounds run retention and the permanent target log entry.
 type LogsConfig struct {
-	KeepRuns int `toml:"keep_runs"`
+	KeepRuns      int `toml:"keep_runs"`
+	MaxEntryBytes int `toml:"max_entry_bytes"`
+	MaxRefs       int `toml:"max_refs"`
+	MaxRefBytes   int `toml:"max_ref_bytes"`
 }
 
 // StorageConfig caps section reads and stored blob size.
@@ -570,6 +573,9 @@ func (c *Config) Validate() error {
 	positiveInt("cve", "memo_ttl_hours", c.CVE.MemoTTLHours)
 
 	positiveInt("logs", "keep_runs", c.Logs.KeepRuns)
+	positiveInt("logs", "max_entry_bytes", c.Logs.MaxEntryBytes)
+	positiveInt("logs", "max_refs", c.Logs.MaxRefs)
+	positiveInt("logs", "max_ref_bytes", c.Logs.MaxRefBytes)
 
 	positiveInt("storage", "max_section_records", c.Storage.MaxSectionRecords)
 	positiveInt64("storage", "max_blob_bytes_per_target", c.Storage.MaxBlobBytesPerTarget)

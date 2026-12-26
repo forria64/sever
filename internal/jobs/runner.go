@@ -2158,7 +2158,6 @@ func (r *StageRunner) stageCVE(ctx context.Context, db *store.DB, domain Domain,
 
 	var inputs []cve.ProductInput
 	seenVersions := map[string]bool{}
-	seenProducts := map[string]bool{}
 	// Decomposed tech_versions inventory: the primary CVE input, built
 	// by the crawl's tech regex, custom field, and asset URL evidence.
 	techVersions, err := db.ListTechVersions(ctx, "", maxListRows)
@@ -2174,13 +2173,6 @@ func (r *StageRunner) stageCVE(ctx context.Context, db *store.DB, domain Domain,
 		inputs = append(inputs, cve.ProductInput{
 			Product: record.Product, Version: record.Version, Source: "tech_version",
 		})
-		seenProducts[record.Product] = true
-	}
-	// Truncation is visible: the pass caps by pinned-first priority, so
-	// the warn names the inventory size against the cap before the walk.
-	if len(seenProducts) > deps.Config.CVE.MaxProductsPerPass {
-		progress.Logf(ctx, "cve", "warn", target, "cve inventory truncated",
-			"%d products > cap %d", len(seenProducts), deps.Config.CVE.MaxProductsPerPass)
 	}
 	// Bundle dependency inventory. License-banner captures name
 	// products ("jQuery Zoom"), not npm packages, so only path-marker
@@ -2213,13 +2205,29 @@ func (r *StageRunner) stageCVE(ctx context.Context, db *store.DB, domain Domain,
 		}
 	}
 
+	productInventory := map[string]bool{}
+	for _, input := range inputs {
+		productInventory[input.Product] = true
+	}
+	productCount := len(productInventory)
+	// Truncation is visible: the pass caps by pinned-first priority, so
+	// the warn names the inventory size against the cap before the walk.
+	if productCount > deps.Config.CVE.MaxProductsPerPass {
+		progress.Logf(ctx, "cve", "warn", target, "cve inventory truncated",
+			"%d products > cap %d", productCount, deps.Config.CVE.MaxProductsPerPass)
+	}
+	evaluatedCap := productCount
+	if evaluatedCap > deps.Config.CVE.MaxProductsPerPass {
+		evaluatedCap = deps.Config.CVE.MaxProductsPerPass
+	}
+
 	passer := deps.Passer
 	memo := dbMemo{db: db, ttlHours: deps.Config.CVE.MemoTTLHours}
 	// CVE progress runs through the single counter: evaluated products
 	// out of the product total. The totals are known before the pass
 	// starts, so the display is honest from the first poll.
-	progress.SetStage(ctx, "cve", 0, len(inputs))
-	findings, err := passer.Run(ctx, inputs, memo,
+	progress.SetStage(ctx, "cve", 0, evaluatedCap)
+	findings, report, err := passer.RunReport(ctx, inputs, memo,
 		deps.Config.CVE.MaxProductsPerPass, deps.Config.CVE.ResultCap,
 		func(product string, index, total int) {
 			// index -1 is the pass's failure summary, not a progress
@@ -2232,6 +2240,10 @@ func (r *StageRunner) stageCVE(ctx context.Context, db *store.DB, domain Domain,
 		})
 	if err != nil && ctx.Err() == nil {
 		return err
+	}
+	if report.ResultsTruncated {
+		progress.Logf(ctx, "cve", "warn", target, "cve findings truncated",
+			"result cap %d", deps.Config.CVE.ResultCap)
 	}
 	// One advisory can match several products in the same pass (keyword
 	// search overlap). Merge the product sets before writing so the
@@ -2263,7 +2275,7 @@ func (r *StageRunner) stageCVE(ctx context.Context, db *store.DB, domain Domain,
 		}
 	}
 	progress.Logf(ctx, "cve", "info", target, "cve pass done",
-		"%d products, %d findings", len(inputs), len(findings))
+		"%d products, %d findings", report.ProductsEvaluated, len(findings))
 	return nil
 }
 

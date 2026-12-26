@@ -134,4 +134,15 @@ VALUES (1, '2026-12-26T12:00:00Z', 'scout', 'info', 'example.com', 'legacy', 'ol
 		events[0].Scope != "" || len(events[0].Refs) != 0 {
 		t.Fatalf("migrated log event wrong: %+v", events)
 	}
+	if err := db.SetResearcherHeaders(context.Background(),
+		[]ResearcherHeader{{Name: "X-Migrated", Value: "yes"}}, 1); err != nil {
+		t.Fatalf("researcher_headers table missing after migration: %v", err)
+	}
+	headers, err := db.ListAllResearcherHeaders(context.Background())
+	if err != nil {
+		t.Fatalf("ListAllResearcherHeaders after migration: %v", err)
+	}
+	if len(headers) != 1 || headers[0].Name != "X-Migrated" || headers[0].Value != "yes" {
+		t.Fatalf("migrated researcher headers wrong: %+v", headers)
+	}
 }

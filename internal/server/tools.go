@@ -46,7 +46,7 @@ func (s *Server) Register(mcpServer *mcp.Server) {
 			"target domain. Returns the run id immediately; results " +
 			"accumulate in the target database. A duplicate call on an " +
 			"active run returns the existing run id and ignores new " +
-			"scope arguments. in_scope optionally carries the in-scope " +
+			"arguments. in_scope optionally carries the in-scope " +
 			"allowlist (hostnames and *.wildcard subdomains within the " +
 			"target apex, CIDR ranges unrestricted): a non-empty in_scope " +
 			"list replaces the apex default, so the apex is touched only " +
@@ -134,7 +134,7 @@ func (s *Server) Register(mcpServer *mcp.Server) {
 // researcherHeaderInput is one researcher header supplied on scout.
 type researcherHeaderInput struct {
 	Name  string `json:"name" jsonschema:"researcher header field name (RFC 7230 token)"`
-	Value string `json:"value" jsonschema:"researcher header field value (printable ASCII)"`
+	Value string `json:"value" jsonschema:"researcher header field value (printable ASCII, space, or tab)"`
 }
 
 // scoutInput is the scout tool's argument type.

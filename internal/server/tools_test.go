@@ -232,6 +232,7 @@ func TestScoutStoresResearcherHeaders(t *testing.T) {
 	if err != nil || (res != nil && res.IsError) {
 		t.Fatalf("scout with headers: res=%+v err=%v", res, err)
 	}
+	h.manager.Cancel("example.com")
 	readHeaders := func() []store.ResearcherHeader {
 		t.Helper()
 		_, view, err := h.server.viewTarget(ctx, nil, viewTargetInput{
@@ -296,6 +297,24 @@ func TestLogsNoRunsReturnsEmpty(t *testing.T) {
 	}
 }
 
+func TestLogsNoRunsReturnsAgentEntries(t *testing.T) {
+	h := newHarness(t)
+	ctx := t.Context()
+	if _, _, err := h.server.logEvent(ctx, nil, logEventInput{
+		Domain: "example.com", Phase: "recon", Target: "api.example.com",
+		Event: "reviewed scope", Observed: "flat wildcard allowed",
+	}); err != nil {
+		t.Fatalf("logEvent: %v", err)
+	}
+	res, out, err := h.server.logs(ctx, nil, logsInput{Domain: "example.com"})
+	if err != nil || (res != nil && res.IsError) {
+		t.Fatalf("logs: res=%+v err=%v", res, err)
+	}
+	if len(out.Events) != 1 || out.Events[0].Source != store.LogSourceAgent {
+		t.Fatalf("agent entries lost without a run: %+v", out.Events)
+	}
+}
+
 func TestLogEventCreatesTargetAndDerivesScope(t *testing.T) {
 	h := newHarness(t)
 	ctx := t.Context()
@@ -351,6 +370,9 @@ func TestLogEventCreatesTargetAndDerivesScope(t *testing.T) {
 	}{
 		{"other.example.org", store.LogScopeOutOfScope},
 		{"scope review", store.LogScopePassive},
+		{".example.com", store.LogScopePassive},
+		{"a..example.com", store.LogScopePassive},
+		{"-bad.example.com", store.LogScopePassive},
 	} {
 		_, scoped, err := h.server.logEvent(ctx, nil, logEventInput{
 			Domain: "example.com", Phase: "test", Target: tc.target,
@@ -397,6 +419,63 @@ func TestLogEventScopeUsesStoredAllowlist(t *testing.T) {
 		if out.Scope != tc.scope {
 			t.Fatalf("scope(%q) = %q, want %q", tc.target, out.Scope, tc.scope)
 		}
+	}
+}
+
+func TestLogEventCapsAndRefTrimming(t *testing.T) {
+	h := newHarness(t)
+	ctx := t.Context()
+	h.cfg.Logs.MaxEntryBytes = 10
+	res, _, err := h.server.logEvent(ctx, nil, logEventInput{
+		Domain: "example.com", Phase: "test", Target: "api.example.com",
+		Event: "probe value too long", Observed: "none",
+	})
+	if err != nil {
+		t.Fatalf("logEvent: %v", err)
+	}
+	if outcome := decodeOutcome(t, res); outcome == nil || outcome.Reason != ReasonInvalidInput {
+		t.Fatalf("oversized entry outcome = %+v", outcome)
+	}
+
+	h.cfg.Logs.MaxEntryBytes = 1000
+	h.cfg.Logs.MaxRefs = 1
+	res, _, err = h.server.logEvent(ctx, nil, logEventInput{
+		Domain: "example.com", Phase: "test", Target: "api.example.com",
+		Event: "probe", Observed: "none",
+		Refs: []store.LogRef{{Kind: "url", Value: "a"}, {Kind: "url", Value: "b"}},
+	})
+	if err != nil {
+		t.Fatalf("logEvent: %v", err)
+	}
+	if outcome := decodeOutcome(t, res); outcome == nil || outcome.Reason != ReasonInvalidInput {
+		t.Fatalf("too many refs outcome = %+v", outcome)
+	}
+
+	h.cfg.Logs.MaxRefs = 10
+	h.cfg.Logs.MaxRefBytes = 3
+	res, _, err = h.server.logEvent(ctx, nil, logEventInput{
+		Domain: "example.com", Phase: "test", Target: "api.example.com",
+		Event: "probe", Observed: "none",
+		Refs: []store.LogRef{{Kind: "url", Value: "abcd"}},
+	})
+	if err != nil {
+		t.Fatalf("logEvent: %v", err)
+	}
+	if outcome := decodeOutcome(t, res); outcome == nil || outcome.Reason != ReasonInvalidInput {
+		t.Fatalf("oversized ref outcome = %+v", outcome)
+	}
+
+	h.cfg.Logs.MaxRefBytes = 100
+	_, out, err := h.server.logEvent(ctx, nil, logEventInput{
+		Domain: "example.com", Phase: "test", Target: "api.example.com",
+		Event: "probe", Observed: "none",
+		Refs: []store.LogRef{{Kind: " url ", Value: " /v1 "}},
+	})
+	if err != nil {
+		t.Fatalf("logEvent trimmed: %v", err)
+	}
+	if len(out.Refs) != 1 || out.Refs[0].Kind != "url" || out.Refs[0].Value != "/v1" {
+		t.Fatalf("refs not trimmed: %+v", out.Refs)
 	}
 }
 
@@ -526,6 +605,9 @@ func TestLogsFiltersAndPaging(t *testing.T) {
 	if len(next.Events) != 1 || next.Events[0].ID >= page.Events[0].ID {
 		t.Fatalf("second page = %+v", next.Events)
 	}
+	if next.NextCursor != nil {
+		t.Fatalf("final page next_cursor = %v, want nil", *next.NextCursor)
+	}
 
 	for _, tc := range []struct {
 		name   string
@@ -533,6 +615,8 @@ func TestLogsFiltersAndPaging(t *testing.T) {
 		reason string
 	}{
 		{"run and all_runs", logsInput{Run: 1, AllRuns: true}, ReasonInvalidInput},
+		{"negative run", logsInput{Run: -1}, ReasonInvalidInput},
+		{"negative run with all_runs", logsInput{Run: -1, AllRuns: true}, ReasonInvalidInput},
 		{"bad source", logsInput{Source: "bogus"}, ReasonInvalidVocabulary},
 		{"bad phase", logsInput{Phase: "bogus"}, ReasonInvalidVocabulary},
 		{"bad scope", logsInput{Scope: "bogus"}, ReasonInvalidVocabulary},
