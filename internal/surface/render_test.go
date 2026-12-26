@@ -827,10 +827,11 @@ func TestRenderPassDiscardsWallConsistentRender(t *testing.T) {
 	miner := &renderMiner{}
 	fake := &stubRenderer{bodies: map[string]render.Result{
 		target.URL + "/": {
-			URL:         target.URL + "/",
-			StatusCode:  503,
-			ContentType: "text/html",
-			Body:        []byte(`<html><title>checking</title></html>`),
+			URL:            target.URL + "/",
+			StatusCode:     503,
+			ContentType:    "text/html",
+			Body:           []byte(`<html><title>checking</title></html>`),
+			NavigationBody: []byte(`<html><title>checking</title></html>`),
 		},
 	}}
 	client := fetch.New(fetch.Config{Timeout: 5 * time.Second, MaxBodyBytes: 1 << 20})
@@ -1222,6 +1223,9 @@ func TestRenderPassDuplicateShellsPastBudgetCounted(t *testing.T) {
 	}
 	if len(stats) != 1 || stats[0].Truncated.Renders != 1 {
 		t.Fatalf("duplicate shell past budget not counted: %+v", stats)
+	}
+	if len(miner.pages) != 1 || miner.pages[0].URL != target.URL+"/" || !miner.pages[0].Rendered {
+		t.Fatalf("duplicate shell delivery rows = %+v, want only the rendered root", miner.pages)
 	}
 }
 

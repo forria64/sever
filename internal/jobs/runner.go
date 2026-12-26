@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -52,6 +53,22 @@ type RenderEngine interface {
 // RenderFactory builds the run's render engine on invocation; nil
 // means the lane is disabled. The factory is invoked once per run.
 type RenderFactory func() (RenderEngine, error)
+
+// renderEngineIsNil treats both a nil interface and an interface holding
+// a typed-nil pointer as absent, so a factory cannot pass a nil engine
+// past the guard into Throttle or Close.
+func renderEngineIsNil(engine RenderEngine) bool {
+	if engine == nil {
+		return true
+	}
+	value := reflect.ValueOf(engine)
+	switch value.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Ptr, reflect.Slice:
+		return value.IsNil()
+	default:
+		return false
+	}
+}
 
 // StageDeps is the full wiring the runner needs: built once at startup
 // by cmd/sever (the composition root).
@@ -142,36 +159,41 @@ func (r *StageRunner) Run(
 	}
 
 	progress.SetStage(ctx, "surface", 0, 0)
-	crawlFailed, err := r.stageSurface(ctx, db, domain, runID, progress, decisions, matcher)
-	if err != nil {
+	crawlFailed, surfaceErr := r.stageSurface(ctx, db, domain, runID, progress, decisions, matcher)
+	if surfaceErr != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		progress.Logf(ctx, "surface", "error", string(domain), "surface failed", "%v", err)
-	}
-	if err := r.refreshHostTags(ctx, db, runID); err != nil {
+		progress.Logf(ctx, "surface", "error", string(domain), "surface failed", "%v", surfaceErr)
+		progress.Logf(ctx, "surface", "warn", string(domain), "host tags kept",
+			"surface stage failed; previous tags retained")
+	} else if err := r.refreshHostTags(ctx, db, runID); err != nil {
 		progress.Logf(ctx, "surface", "warn", string(domain), "host tag refresh failed", "%v", err)
 	}
 
 	progress.SetStage(ctx, "spec", 0, 0)
-	if err := r.stageSpec(ctx, db, domain, runID, progress, decisions, matcher); err != nil {
+	specErr := r.stageSpec(ctx, db, domain, runID, progress, decisions, matcher)
+	if specErr != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		progress.Logf(ctx, "spec", "error", string(domain), "spec failed", "%v", err)
-	}
-	if err := r.refreshHostTags(ctx, db, runID); err != nil {
+		progress.Logf(ctx, "spec", "error", string(domain), "spec failed", "%v", specErr)
+		progress.Logf(ctx, "spec", "warn", string(domain), "host tags kept",
+			"spec stage failed; previous tags retained")
+	} else if err := r.refreshHostTags(ctx, db, runID); err != nil {
 		progress.Logf(ctx, "spec", "warn", string(domain), "host tag refresh failed", "%v", err)
 	}
 
 	progress.SetStage(ctx, "enum", 0, 0)
-	if err := r.stageEnum(ctx, db, domain, runID, progress, decisions, matcher); err != nil {
+	enumErr := r.stageEnum(ctx, db, domain, runID, progress, decisions, matcher)
+	if enumErr != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		progress.Logf(ctx, "enum", "error", string(domain), "enum failed", "%v", err)
-	}
-	if err := r.refreshHostTags(ctx, db, runID); err != nil {
+		progress.Logf(ctx, "enum", "error", string(domain), "enum failed", "%v", enumErr)
+		progress.Logf(ctx, "enum", "warn", string(domain), "host tags kept",
+			"enum stage failed; previous tags retained")
+	} else if err := r.refreshHostTags(ctx, db, runID); err != nil {
 		progress.Logf(ctx, "enum", "warn", string(domain), "host tag refresh failed", "%v", err)
 	}
 
@@ -452,11 +474,11 @@ func (r *StageRunner) stageScout(
 				Severity: finding.Severity, Detail: finding.Detail, Protocol: finding.Protocol,
 			})
 		}
-		if err := db.ReplaceMailFindings(ctx, findings); err != nil {
+		if err := db.ReplaceMailFindings(ctx, findings, runID); err != nil {
 			return err
 		}
 		if err := db.ReplaceMailRecords(ctx,
-			mailReplacementRecords(mailResult, records, deps.Sigs)); err != nil {
+			mailReplacementRecords(mailResult, records, deps.Sigs), runID); err != nil {
 			return err
 		}
 	} else {
@@ -1234,7 +1256,7 @@ func (r *StageRunner) stageSurface(
 		if newErr != nil {
 			progress.Logf(ctx, "surface", "warn", target,
 				"render lane skipped", "%v", newErr)
-		} else if created != nil {
+		} else if !renderEngineIsNil(created) {
 			engine = created
 			// The crawler shares the engine's per-host throttle so static
 			// and render fetches draw from one bucket.

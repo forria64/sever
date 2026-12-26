@@ -78,7 +78,7 @@ A run drives stages in fixed order, each reporting progress through `jobs.Progre
 | Area | Contract |
 |------|----------|
 | Layout | One target directory per domain at `~/.local/share/sever/targets/<domain>/` holding `target.db` (WAL mode, pure-Go SQLite) and content-addressed `blobs/`; legacy flat database layouts migrate on open. |
-| Schema | One embedded SQL schema run as migrations at open; current schema version is 3; new columns go through `ensureColumn`, new tables use `CREATE TABLE IF NOT EXISTS`. |
+| Schema | One embedded SQL schema run as migrations at open; current schema version is 4; new columns go through `ensureColumn`, new tables use `CREATE TABLE IF NOT EXISTS`. |
 | Writers | `Upsert*` and `Replace*` store methods plus blob-aware bundle and source-map writers; a crawled URL is delivered once per crawl pass as either the rendered union row or the static row. |
 | Blobs | Temp-plus-rename writes, per-directory serialization, target byte budget, and unreferenced-hash garbage collection. |
 | Queries | User-supplied filters escape LIKE wildcards; multi-value fields use `joinPack`; every target database has discovery provenance stamps backing `delta`. |

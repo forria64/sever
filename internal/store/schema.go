@@ -8,7 +8,7 @@ import (
 )
 
 // schemaVersion is the current store schema version.
-const schemaVersion = 3
+const schemaVersion = 4
 
 const schemaSQL = `
 CREATE TABLE IF NOT EXISTS schema_version (
@@ -211,16 +211,18 @@ CREATE TABLE IF NOT EXISTS ports (
 );
 
 CREATE TABLE IF NOT EXISTS mail (
-	finding_id INTEGER PRIMARY KEY AUTOINCREMENT,
-	severity   TEXT NOT NULL,
-	detail     TEXT NOT NULL,
-	protocol   TEXT NOT NULL
+	finding_id   INTEGER PRIMARY KEY AUTOINCREMENT,
+	severity     TEXT NOT NULL,
+	detail       TEXT NOT NULL,
+	protocol     TEXT NOT NULL,
+	first_run_id INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS mail_records (
 	protocol     TEXT NOT NULL,
 	detail_key   TEXT NOT NULL,
 	detail_value TEXT NOT NULL,
+	first_run_id INTEGER NOT NULL DEFAULT 0,
 	PRIMARY KEY (protocol, detail_key, detail_value)
 );
 
@@ -513,6 +515,14 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	}
 	if err := ensureColumn(ctx, db, "pages", "rendered",
 		`ALTER TABLE pages ADD COLUMN rendered INTEGER NOT NULL DEFAULT 0`); err != nil {
+		return err
+	}
+	if err := ensureColumn(ctx, db, "mail", "first_run_id",
+		`ALTER TABLE mail ADD COLUMN first_run_id INTEGER NOT NULL DEFAULT 0`); err != nil {
+		return err
+	}
+	if err := ensureColumn(ctx, db, "mail_records", "first_run_id",
+		`ALTER TABLE mail_records ADD COLUMN first_run_id INTEGER NOT NULL DEFAULT 0`); err != nil {
 		return err
 	}
 	if err := ensureColumn(ctx, db, "pulse_results", "denial_shape",

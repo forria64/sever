@@ -95,6 +95,13 @@ func TestStageSurfaceWithoutRenderEngineCrawls(t *testing.T) {
 				return nil, nil
 			},
 		},
+		{
+			name: "typed nil engine",
+			factory: func() (RenderEngine, error) {
+				var engine *render.Engine
+				return engine, nil
+			},
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -300,6 +307,66 @@ func (f *fakeRenderEngine) Close() error {
 	defer f.mu.Unlock()
 	f.closed = true
 	return nil
+}
+
+// throttleProbeEngine routes every render through the shared throttle
+// so the stage wiring test can prove static and render traffic draw
+// from the same bucket.
+type throttleProbeEngine struct {
+	throttle *render.Throttle
+	waitErr  chan error
+}
+
+func (e *throttleProbeEngine) Render(ctx context.Context, url string) (render.Result, error) {
+	err := e.throttle.Wait(ctx, render.HostKey(url))
+	e.waitErr <- err
+	return render.Result{
+		URL: url, StatusCode: http.StatusOK, ContentType: "text/html",
+		Body: []byte(`<html><body>probe</body></html>`),
+	}, err
+}
+
+func (e *throttleProbeEngine) Throttle() *render.Throttle { return e.throttle }
+
+func (e *throttleProbeEngine) Close() error { return nil }
+
+// TestStageSurfaceSharesRenderThrottle pins the shared-bucket contract:
+// the static fetch consumes the only token, so a render that draws from
+// the same throttle must wait until the test deadline instead of
+// getting a second token from a fresh bucket.
+func TestStageSurfaceSharesRenderThrottle(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte(`<html><body>static</body></html>`))
+	}))
+	t.Cleanup(server.Close)
+	db, runner, runID := surfaceTestRunner(t, server)
+	shared := render.NewThrottle(0.001, 1, 0)
+	engine := &throttleProbeEngine{throttle: shared, waitErr: make(chan error, 1)}
+	runner.Deps.Render = func() (RenderEngine, error) { return engine, nil }
+	host := "www.example.com"
+	if err := db.UpsertSubdomain(context.Background(), host, []string{"192.0.2.10"}, time.Now(), runID); err != nil {
+		t.Fatalf("UpsertSubdomain: %v", err)
+	}
+	matcher, err := scope.Parse(nil, nil, "example.com")
+	if err != nil {
+		t.Fatalf("scope.Parse: %v", err)
+	}
+	decisions := []gate.Decision{{
+		Hostname: host, Class: gate.ClassCustomer, Action: gate.ActionFull,
+	}}
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+	progress := Progress{Store: db, RunID: runID}
+	_, _ = runner.stageSurface(ctx, db, "example.com", runID, progress, decisions, matcher)
+	select {
+	case waitErr := <-engine.waitErr:
+		if !errors.Is(waitErr, context.DeadlineExceeded) {
+			t.Fatalf("render throttle wait = %v, want deadline exceeded from shared bucket", waitErr)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("render lane did not wait on the shared throttle")
+	}
 }
 
 // TestStageSurfaceEnabledRenderEngineWiring pins the enabled lane

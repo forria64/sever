@@ -3,7 +3,6 @@ package render
 import (
 	"context"
 	"net/http"
-	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
 	"strings"
@@ -34,6 +33,7 @@ type stubRequest struct {
 	url          string
 	method       string
 	isNavigation bool
+	frame        playwright.Frame
 	headers      map[string]string
 }
 
@@ -48,9 +48,7 @@ func (s *stubRequest) AllHeaders() (map[string]string, error) {
 	return s.headers, nil
 }
 func (s *stubRequest) Failure() error { panic("unexpected Failure call") }
-func (s *stubRequest) Frame() playwright.Frame {
-	panic("unexpected Frame call")
-}
+func (s *stubRequest) Frame() playwright.Frame { return s.frame }
 func (s *stubRequest) Headers() map[string]string { panic("unexpected Headers call") }
 func (s *stubRequest) HeadersArray() ([]playwright.NameValue, error) {
 	panic("unexpected HeadersArray call")
@@ -162,11 +160,6 @@ func testContext(t *testing.T, pageHost string) (context.Context, *requestBudget
 	budget := &requestBudget{limit: 10}
 	ctx := context.WithValue(context.Background(), budgetKey, budget)
 	ctx = context.WithValue(ctx, pageHostKey, pageHost)
-	jar, err := cookiejar.New(nil)
-	if err != nil {
-		t.Fatalf("cookiejar.New: %v", err)
-	}
-	ctx = context.WithValue(ctx, cookieJarKey, jar)
 	return ctx, budget
 }
 
@@ -289,9 +282,9 @@ func TestServiceRequestFulfillsSameHostAndRecordsNavigation(t *testing.T) {
 // browser's Cookie header is replayed on the same-host fetch so
 // cookie-gated hydration sees the session the browser holds.
 func TestServiceRequestReplaysSameHostCookie(t *testing.T) {
-	var gotCookie string
+	cookies := make(chan string, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotCookie = r.Header.Get("Cookie")
+		cookies <- r.Header.Get("Cookie")
 		w.Header().Set("Content-Type", "text/html")
 		_, _ = w.Write([]byte(`<html><body>ok</body></html>`))
 	}))
@@ -310,7 +303,7 @@ func TestServiceRequestReplaysSameHostCookie(t *testing.T) {
 	if !route.fulfilled {
 		t.Fatal("same-host GET with cookie must fulfill")
 	}
-	if gotCookie != "session=abc" {
+	if gotCookie := <-cookies; gotCookie != "session=abc" {
 		t.Fatalf("cookie header = %q, want session=abc", gotCookie)
 	}
 }
@@ -434,7 +427,7 @@ func TestServiceRequestFollowsSameHostRedirectRecordsFinalURL(t *testing.T) {
 // a Set-Cookie on a same-host redirect is applied to the terminal request
 // instead of being dropped with the intermediate response.
 func TestServiceRequestKeepsRedirectCookies(t *testing.T) {
-	var finalCookie string
+	cookies := make(chan string, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/start" {
 			http.SetCookie(w, &http.Cookie{
@@ -444,7 +437,7 @@ func TestServiceRequestKeepsRedirectCookies(t *testing.T) {
 			http.Redirect(w, r, "/final", http.StatusFound)
 			return
 		}
-		finalCookie = r.Header.Get("Cookie")
+		cookies <- r.Header.Get("Cookie")
 		w.Header().Set("Content-Type", "text/html")
 		_, _ = w.Write([]byte(`<html><body>final</body></html>`))
 	}))
@@ -463,7 +456,7 @@ func TestServiceRequestKeepsRedirectCookies(t *testing.T) {
 	if !route.fulfilled || route.fulfilledCode != http.StatusOK {
 		t.Fatalf("redirected navigation must fulfill the terminal response: %+v", route)
 	}
-	if finalCookie != "session=abc" {
+	if finalCookie := <-cookies; finalCookie != "session=abc" {
 		t.Fatalf("terminal request cookie = %q, want session=abc", finalCookie)
 	}
 	nav := budget.navigation()

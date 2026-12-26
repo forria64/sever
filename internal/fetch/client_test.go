@@ -5,6 +5,7 @@ import (
 	"context"
 	"net/http"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -107,5 +108,38 @@ func TestGetWithCapHeadersForwardsExtraAndKeepsClientHeaders(t *testing.T) {
 	}
 	if gotAgent != "sever-test" || gotAccept != "*/*" {
 		t.Fatalf("client headers overwritten: agent=%q accept=%q", gotAgent, gotAccept)
+	}
+}
+
+// TestGetWithCapHeadersRedirectRotatesCookieWithoutDuplicates pins the
+// redirect cookie bridge: a response cookie overrides the replayed
+// browser value by name and never arrives as a duplicate header.
+func TestGetWithCapHeadersRedirectRotatesCookieWithoutDuplicates(t *testing.T) {
+	finalCookies := make(chan string, 1)
+	server, client := testServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/start" {
+			http.SetCookie(w, &http.Cookie{Name: "session", Value: "fresh", Path: "/"})
+			http.Redirect(w, r, "/final", http.StatusFound)
+			return
+		}
+		finalCookies <- r.Header.Get("Cookie")
+		_, _ = w.Write([]byte("ok"))
+	})
+	headers := http.Header{}
+	headers.Set("Cookie", "session=stale; theme=dark")
+	result, err := client.GetWithCapHeadersRedirect(
+		context.Background(), server.URL+"/start", 64, headers)
+	if err != nil {
+		t.Fatalf("GetWithCapHeadersRedirect: %v", err)
+	}
+	got := <-finalCookies
+	if got != "session=fresh; theme=dark" {
+		t.Fatalf("terminal cookie header = %q, want session=fresh; theme=dark", got)
+	}
+	if strings.Count(got, "session=") != 1 {
+		t.Fatalf("rotated cookie duplicated: %q", got)
+	}
+	if len(result.SetCookies) != 1 || result.SetCookies[0].Name != "session" {
+		t.Fatalf("redirect Set-Cookie not collected: %+v", result.SetCookies)
 	}
 }

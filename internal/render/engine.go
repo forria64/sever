@@ -27,7 +27,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/cookiejar"
 	"net/url"
 	"strings"
 	"sync"
@@ -235,11 +234,6 @@ func (e *Engine) Render(ctx context.Context, rawURL string) (Result, error) {
 	budget := &requestBudget{limit: e.maxRequests}
 	renderCtx = context.WithValue(renderCtx, budgetKey, budget)
 	renderCtx = context.WithValue(renderCtx, pageHostKey, pageHost(rawURL))
-	jar, err := cookiejar.New(nil)
-	if err != nil {
-		return Result{URL: rawURL}, fmt.Errorf("creating render cookie jar: %w", err)
-	}
-	renderCtx = context.WithValue(renderCtx, cookieJarKey, jar)
 
 	opts := playwright.BrowserNewContextOptions{
 		UserAgent:      playwright.String(e.userAgent),
@@ -279,13 +273,13 @@ func (e *Engine) Render(ctx context.Context, rawURL string) (Result, error) {
 		// the result so the run log can name the miss.
 		result := renderResult(rawURL, budget, nil)
 		result.NavigationError = err.Error()
-		return result, nil
+		return renderOutcome(ctx, result)
 	}
 	if nav := budget.navigation(); nav != nil {
 		if err := syncResponseCookies(browserContext, nav.Cookies, rawURL, nav.FinalURL); err != nil {
 			result := renderResult(rawURL, budget, nil)
 			result.NavigationError = fmt.Sprintf("syncing render cookies: %v", err)
-			return result, nil
+			return renderOutcome(ctx, result)
 		}
 	}
 	// Same-host redirects were followed inside fetch.Client and the
@@ -297,13 +291,13 @@ func (e *Engine) Render(ctx context.Context, rawURL string) (Result, error) {
 		if _, err := page.Goto(target, navigationOptions(renderCtx, e.timeout)); err != nil {
 			result := renderResult(rawURL, budget, nil)
 			result.NavigationError = err.Error()
-			return result, nil
+			return renderOutcome(ctx, result)
 		}
 		if nav := budget.navigation(); nav != nil {
 			if err := syncResponseCookies(browserContext, nav.Cookies, target, nav.FinalURL); err != nil {
 				result := renderResult(rawURL, budget, nil)
 				result.NavigationError = fmt.Sprintf("syncing render cookies: %v", err)
-				return result, nil
+				return renderOutcome(ctx, result)
 			}
 		}
 	}
@@ -318,23 +312,32 @@ func (e *Engine) Render(ctx context.Context, rawURL string) (Result, error) {
 	if err := page.WaitForLoadState(settle); err != nil && renderCtx.Err() != nil {
 		result := renderResult(rawURL, budget, nil)
 		result.NavigationError = err.Error()
-		return result, nil
+		return renderOutcome(ctx, result)
 	}
 
 	content, err := page.Content()
 	if err != nil {
 		result := renderResult(rawURL, budget, nil)
 		result.NavigationError = err.Error()
-		return result, nil
+		return renderOutcome(ctx, result)
 	}
 	// Script-generated DOM can exceed the configured render body cap;
 	// treat an oversized serialized DOM as a truncated render.
 	if e.bodyCap > 0 && int64(len(content)) > e.bodyCap {
 		result := renderResult(rawURL, budget, nil)
 		result.Truncated = true
-		return result, nil
+		return renderOutcome(ctx, result)
 	}
-	return renderResult(rawURL, budget, []byte(content)), nil
+	return renderOutcome(ctx, renderResult(rawURL, budget, []byte(content)))
+}
+
+// renderOutcome keeps parent cancellation visible to the caller while
+// leaving a per-render deadline expiry as a fail-soft render miss.
+func renderOutcome(ctx context.Context, result Result) (Result, error) {
+	if err := ctx.Err(); err != nil {
+		return result, err
+	}
+	return result, nil
 }
 
 // navigationOptions builds the Goto options for the current render
@@ -584,6 +587,8 @@ func syncResponseCookies(
 		}
 		if !cookie.Expires.IsZero() {
 			optional.Expires = playwright.Float(float64(cookie.Expires.Unix()))
+		} else if cookie.MaxAge < 0 {
+			optional.Expires = playwright.Float(float64(time.Now().Add(-time.Hour).Unix()))
 		} else if cookie.MaxAge > 0 {
 			expires := time.Now().Add(time.Duration(cookie.MaxAge) * time.Second)
 			optional.Expires = playwright.Float(float64(expires.Unix()))

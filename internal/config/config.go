@@ -267,6 +267,11 @@ const (
 	// maxConcurrentPerIPCeiling bounds the per-IP crawl concurrency:
 	// higher values defeat the shared-hosting pacing this key exists for.
 	maxConcurrentPerIPCeiling = 8
+
+	maxRenderTimeoutSeconds       = 600.0
+	maxRenderConcurrent           = 16
+	maxRenderRequestsPerRender    = 500
+	maxRenderBodyBytesCap   int64 = 64 << 20
 )
 
 // Config is the full configuration. Treat it as read-only after Load
@@ -598,10 +603,26 @@ func (c *Config) Validate() error {
 	}
 
 	positiveFloat("render", "timeout_seconds", c.Render.TimeoutSeconds)
+	if c.Render.TimeoutSeconds > maxRenderTimeoutSeconds {
+		errs = append(errs, fmt.Errorf(
+			"render.timeout_seconds exceeds the ceiling of %v", maxRenderTimeoutSeconds))
+	}
 	positiveInt("render", "max_renders_per_host", c.Render.MaxRendersPerHost)
 	positiveInt("render", "max_concurrent", c.Render.MaxConcurrent)
+	if c.Render.MaxConcurrent > maxRenderConcurrent {
+		errs = append(errs, fmt.Errorf(
+			"render.max_concurrent exceeds the ceiling of %d", maxRenderConcurrent))
+	}
 	positiveInt("render", "max_requests_per_render", c.Render.MaxRequestsPerRender)
+	if c.Render.MaxRequestsPerRender > maxRenderRequestsPerRender {
+		errs = append(errs, fmt.Errorf(
+			"render.max_requests_per_render exceeds the ceiling of %d", maxRenderRequestsPerRender))
+	}
 	positiveInt64("render", "body_bytes_cap", c.Render.BodyBytesCap)
+	if c.Render.BodyBytesCap > maxRenderBodyBytesCap {
+		errs = append(errs, fmt.Errorf(
+			"render.body_bytes_cap exceeds the ceiling of %d", maxRenderBodyBytesCap))
+	}
 
 	// dns.upstream: empty means the system resolver; anything set must
 	// be a host or host:port, so a malformed value fails startup

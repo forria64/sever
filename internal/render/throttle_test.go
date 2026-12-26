@@ -38,8 +38,9 @@ func TestRequestBudgetZeroLimitFailsClosed(t *testing.T) {
 
 func TestRequestBudgetNavigationRecordedOnce(t *testing.T) {
 	budget := &requestBudget{}
-	budget.recordNavigation(navigationResponse{StatusCode: 200})
-	budget.recordNavigation(navigationResponse{StatusCode: 500})
+	generation := budget.navigationGeneration()
+	budget.recordNavigation(navigationResponse{StatusCode: 200}, generation)
+	budget.recordNavigation(navigationResponse{StatusCode: 500}, generation)
 	nav := budget.navigation()
 	if nav == nil || nav.StatusCode != 200 {
 		t.Fatalf("navigation must keep the first record: %+v", nav)
@@ -48,9 +49,14 @@ func TestRequestBudgetNavigationRecordedOnce(t *testing.T) {
 
 func TestRequestBudgetResetNavigationReplacesResponse(t *testing.T) {
 	budget := &requestBudget{}
-	budget.recordNavigation(navigationResponse{StatusCode: 200})
+	generation := budget.navigationGeneration()
+	budget.recordNavigation(navigationResponse{StatusCode: 200}, generation)
 	budget.resetNavigation()
-	budget.recordNavigation(navigationResponse{StatusCode: 403})
+	budget.recordNavigation(navigationResponse{StatusCode: 403}, generation)
+	if nav := budget.navigation(); nav != nil {
+		t.Fatalf("stale generation must not record after reset: %+v", nav)
+	}
+	budget.recordNavigation(navigationResponse{StatusCode: 403}, budget.navigationGeneration())
 	nav := budget.navigation()
 	if nav == nil || nav.StatusCode != 403 {
 		t.Fatalf("reset navigation must record the replacement response: %+v", nav)
@@ -131,6 +137,15 @@ func TestThrottleWaitHonorsContextCancel(t *testing.T) {
 	cancel()
 	if err := throttle.Wait(ctx, "example.com"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled wait error = %v, want context.Canceled", err)
+	}
+}
+
+func TestThrottleWaitRejectsCanceledContextWithAvailableToken(t *testing.T) {
+	throttle := NewThrottle(1000, 10, 0)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := throttle.Wait(ctx, "example.com"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled fast-path wait error = %v, want context.Canceled", err)
 	}
 }
 

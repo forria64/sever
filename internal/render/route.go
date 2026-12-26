@@ -81,7 +81,8 @@ func (e *Engine) serviceRequest(renderCtx context.Context, route playwright.Rout
 		_ = route.Abort(abortBlockedByClient)
 		return
 	}
-	isNavigation := request.IsNavigationRequest()
+	isNavigation := isMainFrameNavigation(request)
+	navigationGeneration := budget.navigationGeneration()
 	if !budget.claim() {
 		_ = route.Abort(abortBlockedByClient)
 		return
@@ -102,8 +103,8 @@ func (e *Engine) serviceRequest(renderCtx context.Context, route playwright.Rout
 		}
 	}
 
-	result, fetchErr := e.client.GetWithCapHeadersJar(
-		renderCtx, rawURL, e.bodyCap, extraHeaders, contextCookieJar(renderCtx))
+	result, fetchErr := e.client.GetWithCapHeadersRedirect(
+		renderCtx, rawURL, e.bodyCap, extraHeaders)
 	if fetchErr != nil || result.Error != nil {
 		// Same-host redirects never reach here (the client follows
 		// them to the terminal hop); a cross-host redirect is the
@@ -131,12 +132,28 @@ func (e *Engine) serviceRequest(renderCtx context.Context, route playwright.Rout
 			Body:        result.Body,
 			Cookies:     result.SetCookies,
 			Truncated:   result.Truncated,
-		})
+		}, navigationGeneration)
 	}
 
 	if err := route.Fulfill(fulfillOptions(result)); err != nil {
 		_ = route.Abort(abortBlockedByClient)
 	}
+}
+
+// isMainFrameNavigation reports whether the request is the main
+// document navigation; subframe navigations never own the rendered
+// row's status or wall classification.
+func isMainFrameNavigation(request playwright.Request) bool {
+	if !request.IsNavigationRequest() {
+		return false
+	}
+	frame := request.Frame()
+	if frame == nil {
+		// Navigation before the frame exists is the initial main-frame
+		// navigation; there is no parent to distinguish it from.
+		return true
+	}
+	return frame.ParentFrame() == nil
 }
 
 // fulfillOptions converts a fetch outcome into Playwright fulfill

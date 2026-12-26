@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -68,7 +69,7 @@ func TestRenderResultCarriesNavigationAndRedirect(t *testing.T) {
 		Headers:     map[string][]string{"Content-Type": {"text/html"}},
 		Body:        []byte("<html>raw</html>"),
 		Truncated:   true,
-	})
+	}, budget.navigationGeneration())
 	budget.recordRedirect("other.example.org:443")
 
 	result := renderResult("https://example.com/", budget, nil)
@@ -140,17 +141,61 @@ func TestSyncResponseCookiesForwardsBrowserContext(t *testing.T) {
 	}
 }
 
+func TestSyncResponseCookiesExpiresDeletionCookie(t *testing.T) {
+	recorder := &cookieAdderRecorder{}
+	now := time.Now().Unix()
+	if err := syncResponseCookies(recorder, []*http.Cookie{{
+		Name: "session", MaxAge: -1,
+	}}, "https://example.com/start"); err != nil {
+		t.Fatalf("syncResponseCookies: %v", err)
+	}
+	if len(recorder.cookies) != 1 {
+		t.Fatalf("forwarded cookies = %+v, want one", recorder.cookies)
+	}
+	cookie := recorder.cookies[0]
+	if cookie.Expires == nil || *cookie.Expires >= float64(now) {
+		t.Fatalf("deletion cookie must expire in the past, got %v", cookie.Expires)
+	}
+}
+
+func TestRenderOutcomePropagatesParentCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	result, err := renderOutcome(ctx, Result{URL: "https://example.com/"})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("renderOutcome error = %v, want context.Canceled", err)
+	}
+	if result.URL != "https://example.com/" {
+		t.Fatalf("renderOutcome dropped partial result: %+v", result)
+	}
+	if _, err := renderOutcome(context.Background(), Result{URL: "https://example.com/"}); err != nil {
+		t.Fatalf("live context must stay a miss: %v", err)
+	}
+}
+
 // TestEgressGuardScriptRemovesDirectEgressAPIs pins the non-HTTP egress
-// guard: the init script must name every channel route interception
-// cannot see.
+// guard: the init script must remove every channel route interception
+// cannot see, and the rewrite body must stay intact.
 func TestEgressGuardScriptRemovesDirectEgressAPIs(t *testing.T) {
-	for _, api := range []string{
-		"RTCPeerConnection", "webkitRTCPeerConnection",
-		"RTCDataChannel", "WebTransport",
-	} {
-		if !strings.Contains(egressGuardScript, api) {
-			t.Fatalf("egress guard script does not remove %s", api)
-		}
+	const want = `
+(() => {
+  const blocked = ["RTCPeerConnection", "webkitRTCPeerConnection",
+    "RTCDataChannel", "WebTransport"];
+  for (const name of blocked) {
+    try {
+      Object.defineProperty(window, name, {
+        value: undefined,
+        configurable: false,
+        writable: false,
+      });
+    } catch (_) {
+      try { delete window[name]; } catch (_) {}
+    }
+  }
+})();
+`
+	if egressGuardScript != want {
+		t.Fatalf("egress guard script mismatch: %q", egressGuardScript)
 	}
 }
 
@@ -186,14 +231,16 @@ func TestAttachEgressGuardsRegistersScript(t *testing.T) {
 // TestBrowserLaunchArgsDisableBackgroundNetworking pins the launch
 // hardening: background networking and non-proxied WebRTC UDP stay off.
 func TestBrowserLaunchArgsDisableBackgroundNetworking(t *testing.T) {
-	joined := strings.Join(browserLaunchArgs, " ")
-	for _, want := range []string{
+	want := []string{
 		"--disable-background-networking",
+		"--disable-component-update",
+		"--disable-domain-reliability",
+		"--no-pings",
+		"--disable-features=WebTransport",
 		"--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
-	} {
-		if !strings.Contains(joined, want) {
-			t.Fatalf("launch args missing %q: %v", want, browserLaunchArgs)
-		}
+	}
+	if !slices.Equal(browserLaunchArgs, want) {
+		t.Fatalf("launch args = %v, want %v", browserLaunchArgs, want)
 	}
 }
 

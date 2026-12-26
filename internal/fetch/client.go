@@ -175,33 +175,33 @@ func (c *Client) GetWithCap(ctx context.Context, rawURL string, maxBytes int64) 
 }
 
 // GetWithCapHeaders performs one GET with an explicit body cap and
-// extra request headers. The render bridge uses it to replay the
-// same-host Cookie header from the browser request. Configured
-// identity headers and the client User-Agent and Accept headers win
-// over an extra header of the same name.
+// extra request headers. Configured identity headers and the client
+// User-Agent and Accept headers win over an extra header of the same
+// name; redirect cookie carry-over is handled by
+// GetWithCapHeadersRedirect.
 func (c *Client) GetWithCapHeaders(
 	ctx context.Context, rawURL string, maxBytes int64, headers http.Header,
 ) (Result, error) {
 	return c.getWithCap(ctx, rawURL, maxBytes, headers)
 }
 
-// GetWithCapHeadersJar performs one GET with an explicit body cap, extra
-// request headers, and a cookie jar applied to any same-host redirect
-// chain. The render bridge uses a per-render jar so redirect Set-Cookie
-// headers reach the terminal request.
-func (c *Client) GetWithCapHeadersJar(
-	ctx context.Context, rawURL string, maxBytes int64, headers http.Header, jar http.CookieJar,
+// GetWithCapHeadersRedirect performs one GET with an explicit body cap,
+// extra request headers, and same-host redirect cookie carry-over: each
+// redirect response's Set-Cookie values are merged last-wins into the
+// single Cookie header of the next hop, and every cookie from the
+// chain returns in Result.SetCookies. No stdlib jar is attached, so a
+// replayed browser Cookie header is never duplicated with jar values.
+func (c *Client) GetWithCapHeadersRedirect(
+	ctx context.Context, rawURL string, maxBytes int64, headers http.Header,
 ) (Result, error) {
-	if jar == nil {
-		return c.getWithCap(ctx, rawURL, maxBytes, headers)
-	}
 	httpClient := *c.HTTP
-	httpClient.Jar = jar
 	var redirectCookies []*http.Cookie
 	originalCheck := httpClient.CheckRedirect
 	httpClient.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if req.Response != nil {
-			redirectCookies = append(redirectCookies, req.Response.Cookies()...)
+			cookies := req.Response.Cookies()
+			redirectCookies = append(redirectCookies, cookies...)
+			mergeRedirectCookies(req, cookies)
 		}
 		if originalCheck != nil {
 			return originalCheck(req, via)
@@ -213,6 +213,43 @@ func (c *Client) GetWithCapHeadersJar(
 		result.SetCookies = append(redirectCookies, result.SetCookies...)
 	}
 	return result, err
+}
+
+// mergeRedirectCookies rewrites req's Cookie header with the previous
+// hop's cookies overlaid by the redirect response's cookies, last-wins
+// per name, so a rotated session replaces the stale value instead of
+// sending both.
+func mergeRedirectCookies(req *http.Request, set []*http.Cookie) {
+	if len(set) == 0 {
+		return
+	}
+	order := make([]string, 0, len(set))
+	values := make(map[string]string, len(set))
+	add := func(name, value string) {
+		if name == "" {
+			return
+		}
+		if _, ok := values[name]; !ok {
+			order = append(order, name)
+		}
+		values[name] = value
+	}
+	for _, cookie := range req.Cookies() {
+		add(cookie.Name, cookie.Value)
+	}
+	for _, cookie := range set {
+		add(cookie.Name, cookie.Value)
+	}
+	if len(order) == 0 {
+		req.Header.Del("Cookie")
+		return
+	}
+	parts := make([]string, 0, len(order))
+	for _, name := range order {
+		parts = append(parts, name+"="+values[name])
+	}
+	req.Header.Del("Cookie")
+	req.Header.Set("Cookie", strings.Join(parts, "; "))
 }
 
 func (c *Client) getWithCap(

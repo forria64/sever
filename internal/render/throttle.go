@@ -50,9 +50,15 @@ func NewThrottle(requestsPerSecond float64, burst int, jitter float64) *Throttle
 
 // Wait blocks until one token is available for the request's host.
 func (t *Throttle) Wait(ctx context.Context, host string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	gate := t.gateFor(host)
 	gate.mu.Lock()
 	defer gate.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	reserve := gate.limiter.Reserve()
 	if !reserve.OK() {
 		return errors.New("throttle reserve failed")
@@ -74,6 +80,9 @@ func (t *Throttle) Wait(ctx context.Context, host string) error {
 	}
 	defer reserve.Cancel()
 	if delay <= 0 {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		return nil
 	}
 	return waitDelay(ctx, delay)
@@ -116,6 +125,9 @@ type requestBudget struct {
 	// navigation whose response the caller classifies like a static
 	// fetch.
 	navResponse *navigationResponse
+	// generation changes on resetNavigation so a late route handler
+	// from the previous document cannot record into the new one.
+	generation uint64
 	// redirectTarget carries the destination of the first cross-host
 	// redirect a serviced same-host request answered with: render-only
 	// requests can see redirects the static crawl never observes.
@@ -154,23 +166,34 @@ func (b *requestBudget) overBudget() bool {
 	return b.overCap
 }
 
-// recordNavigation stores the first navigation response; later
-// navigation requests (for example subframes) never overwrite it.
-func (b *requestBudget) recordNavigation(nav navigationResponse) {
+// navigationGeneration returns the current navigation generation for
+// a route handler to present when recording its response.
+func (b *requestBudget) navigationGeneration() uint64 {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.navResponse == nil {
+	return b.generation
+}
+
+// recordNavigation stores the first navigation response for the
+// generation that issued the request; a stale handler from before a
+// reset never overwrites the replacement document's response.
+func (b *requestBudget) recordNavigation(nav navigationResponse, generation uint64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.navResponse == nil && b.generation == generation {
 		b.navResponse = &nav
 	}
 }
 
-// resetNavigation clears the recorded response before an explicit
-// same-host re-navigation so the second document's response is the one
-// classified with the DOM the caller receives.
+// resetNavigation clears the recorded response and advances the
+// generation before an explicit same-host re-navigation so the second
+// document's response is the one classified with the DOM the caller
+// receives.
 func (b *requestBudget) resetNavigation() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.navResponse = nil
+	b.generation++
 }
 
 // recordRedirect stores the first cross-host redirect destination;
@@ -220,7 +243,6 @@ type contextKeyType int
 const (
 	budgetKey contextKeyType = iota
 	pageHostKey
-	cookieJarKey
 )
 
 // requestPageHost extracts the page host stored in the context.
@@ -233,13 +255,6 @@ func requestPageHost(ctx context.Context) string {
 func contextBudget(ctx context.Context) *requestBudget {
 	budget, _ := ctx.Value(budgetKey).(*requestBudget)
 	return budget
-}
-
-// contextCookieJar extracts the per-render cookie jar stored in the
-// context.
-func contextCookieJar(ctx context.Context) http.CookieJar {
-	jar, _ := ctx.Value(cookieJarKey).(http.CookieJar)
-	return jar
 }
 
 // sameHost reports whether the request URL's normalized host:port key

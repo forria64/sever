@@ -77,8 +77,8 @@ func TestReplaceMailFindingsReplacesAcrossRuns(t *testing.T) {
 		{Severity: "medium", Protocol: "spf", Detail: "SPF ends with soft all; spoofing is possible"},
 		{Severity: "high", Protocol: "verdict", Detail: "example.com is spoofable: no strict SPF"},
 	}
-	for i := 0; i < 2; i++ {
-		if err := db.ReplaceMailFindings(ctx, first); err != nil {
+	for runID := int64(1); runID <= 2; runID++ {
+		if err := db.ReplaceMailFindings(ctx, first, runID); err != nil {
 			t.Fatalf("ReplaceMailFindings: %v", err)
 		}
 	}
@@ -89,18 +89,33 @@ func TestReplaceMailFindingsReplacesAcrossRuns(t *testing.T) {
 	if len(rows) != 2 {
 		t.Fatalf("repeated replace produced %d rows, want 2", len(rows))
 	}
+	for _, row := range rows {
+		if row.FirstRunID != 1 {
+			t.Fatalf("surviving finding lost first-seen provenance: %+v", row)
+		}
+	}
 	replacement := []MailFinding{
+		{Severity: "medium", Protocol: "spf", Detail: "SPF ends with soft all; spoofing is possible"},
 		{Severity: "high", Protocol: "spf", Detail: "no SPF record published; sender domain is unprotected"},
 	}
-	if err := db.ReplaceMailFindings(ctx, replacement); err != nil {
+	if err := db.ReplaceMailFindings(ctx, replacement, 3); err != nil {
 		t.Fatalf("ReplaceMailFindings replacement: %v", err)
 	}
 	rows, err = db.ListMailFindings(ctx, 100)
 	if err != nil {
 		t.Fatalf("ListMailFindings: %v", err)
 	}
-	if len(rows) != 1 || rows[0].Detail != replacement[0].Detail {
+	if len(rows) != 2 {
 		t.Fatalf("stale findings survived replacement: %+v", rows)
+	}
+	for _, row := range rows {
+		wantFirst := int64(3)
+		if row.Detail == first[0].Detail {
+			wantFirst = 1
+		}
+		if row.FirstRunID != wantFirst {
+			t.Fatalf("finding %q first_run_id = %d, want %d", row.Detail, row.FirstRunID, wantFirst)
+		}
 	}
 }
 
@@ -117,7 +132,7 @@ func TestReplaceMailRecordsReplacesAcrossRuns(t *testing.T) {
 		{Protocol: "spf", Key: "policy", Value: "strict"},
 		{Protocol: "mx", Key: "provider", Value: "example-mail"},
 	}
-	if err := db.ReplaceMailRecords(ctx, clean); err != nil {
+	if err := db.ReplaceMailRecords(ctx, clean, 1); err != nil {
 		t.Fatalf("ReplaceMailRecords clean: %v", err)
 	}
 	// An outage run recorded absence for a protocol it could not
@@ -135,7 +150,7 @@ func TestReplaceMailRecordsReplacesAcrossRuns(t *testing.T) {
 	}
 	// The next clean collection replaces the whole set: the outage's
 	// absence row is evicted, the surviving evidence stays.
-	if err := db.ReplaceMailRecords(ctx, clean); err != nil {
+	if err := db.ReplaceMailRecords(ctx, clean, 2); err != nil {
 		t.Fatalf("ReplaceMailRecords replacement: %v", err)
 	}
 	rows, err = db.ListMailRecords(ctx, "", 100)
@@ -149,13 +164,16 @@ func TestReplaceMailRecordsReplacesAcrossRuns(t *testing.T) {
 		if row.Protocol == "tlsrpt" && row.Value == "false" {
 			t.Fatalf("outage absence row survived: %+v", rows)
 		}
+		if row.FirstRunID != 1 {
+			t.Fatalf("surviving record lost first-seen provenance: %+v", row)
+		}
 	}
 	// The rdap rows the runner upserts separately must survive the
 	// replacement: they are registrar metadata, not collection output.
 	if err := db.SetMailRecord(ctx, "rdap", "registrar", "example registrar"); err != nil {
 		t.Fatalf("SetMailRecord rdap: %v", err)
 	}
-	if err := db.ReplaceMailRecords(ctx, nil); err != nil {
+	if err := db.ReplaceMailRecords(ctx, nil, 3); err != nil {
 		t.Fatalf("ReplaceMailRecords empty: %v", err)
 	}
 	rows, err = db.ListMailRecords(ctx, "", 100)

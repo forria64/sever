@@ -63,12 +63,13 @@ func resolutionStatus(err error, addrs []net.IPAddr) string {
 // collection error, no partial lookup failure, and a clean MX sweep so
 // MX provider rows in the replacement set are real current evidence.
 func mailFindingsClean(err error, result scout.MailResult, sweepErr error) bool {
-	return err == nil && !result.Partial && !scout.SweepHadMXError(sweepErr)
+	return mailReplacementSkipReason(err, result, sweepErr) == ""
 }
 
 // mailReplacementSkipReason names why a mail collection did not
 // replace the current-state findings and records sets, for the run-log
-// warn that keeps the skip visible to the operator.
+// warn that keeps the skip visible to the operator. Empty means the
+// collection is clean enough to replace.
 func mailReplacementSkipReason(err error, result scout.MailResult, sweepErr error) string {
 	switch {
 	case err != nil:
@@ -77,9 +78,8 @@ func mailReplacementSkipReason(err error, result scout.MailResult, sweepErr erro
 		return "partial resolver lookups"
 	case scout.SweepHadMXError(sweepErr):
 		return fmt.Sprintf("MX DNS sweep failed: %v", sweepErr)
-	default:
-		return "collection incomplete"
 	}
+	return ""
 }
 
 // mailReplacementRecords builds the current-state mail record slice:

@@ -181,6 +181,9 @@ func TestMailFindingsCleanGate(t *testing.T) {
 	if !strings.Contains(got, "MX DNS sweep failed") {
 		t.Fatalf("MX skip reason = %q", got)
 	}
+	if got := mailReplacementSkipReason(nil, scout.MailResult{}, nil); got != "" {
+		t.Fatalf("clean collection skip reason = %q, want empty", got)
+	}
 }
 
 // TestMailReplacementRecordsCarryMXProviders pins the current-state

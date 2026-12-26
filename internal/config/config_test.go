@@ -251,6 +251,30 @@ func TestValidationRejectsBadRenderValues(t *testing.T) {
 			to:   "body_bytes_cap = 0",
 			want: "render.body_bytes_cap",
 		},
+		{
+			name: "timeout ceiling",
+			from: "timeout_seconds = 30.0",
+			to:   "timeout_seconds = 601.0",
+			want: "render.timeout_seconds exceeds",
+		},
+		{
+			name: "concurrency ceiling",
+			from: "max_concurrent = 1",
+			to:   "max_concurrent = 17",
+			want: "render.max_concurrent exceeds",
+		},
+		{
+			name: "request budget ceiling",
+			from: "max_requests_per_render = 50",
+			to:   "max_requests_per_render = 501",
+			want: "render.max_requests_per_render exceeds",
+		},
+		{
+			name: "body cap ceiling",
+			from: "body_bytes_cap = 16777216",
+			to:   "body_bytes_cap = 67108865",
+			want: "render.body_bytes_cap exceeds",
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
