@@ -105,18 +105,18 @@ func PortSet(extra []int) []int {
 func (l *Lane) Run(ctx context.Context, candidates []IPCandidate) ([]PortRecord, []string, error) {
 	var notes []string
 	if !l.Enabled {
-		notes = append(notes, "nmap lane disabled by config; skipping")
+		notes = append(notes, "port scan disabled by config; skipping")
 		return nil, notes, nil
 	}
 	available, detail := l.Scanner.Available(ctx)
 	if !available {
-		notes = append(notes, fmt.Sprintf("nmap binary unavailable: %s; lane C skipped", detail))
+		notes = append(notes, fmt.Sprintf("nmap binary unavailable: %s; port scan skipped", detail))
 		return nil, notes, nil
 	}
 
 	ips := EligibleIPs(candidates, l.MaxIPs)
 	if len(ips) == 0 {
-		notes = append(notes, "no eligible customer-owned IPs for lane C")
+		notes = append(notes, "no eligible customer-owned IPs for port scan")
 		return nil, notes, nil
 	}
 

@@ -311,7 +311,7 @@ func TestTakeoverSkipsOutOfScope(t *testing.T) {
 		Resolver: nxdomainResolver{},
 	}}
 	progress := Progress{Store: db, RunID: runID}
-	if err := r.stageTakeover(ctx, db, runID, progress, decisions); err != nil {
+	if err := r.stageTakeover(ctx, db, runID, progress, decisions, "example.com"); err != nil {
 		t.Fatal(err)
 	}
 	rows, err := db.ListTakeover(ctx, 10)
@@ -320,5 +320,22 @@ func TestTakeoverSkipsOutOfScope(t *testing.T) {
 	}
 	if len(rows) != 1 || rows[0].Hostname != "live.example.com" {
 		t.Fatalf("takeover rows wrong: %+v", rows)
+	}
+	events, _, err := db.ListLogEvents(ctx, store.LogFilter{ServerRunID: &runID, Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, event := range events {
+		if event.Event != "takeover done" {
+			continue
+		}
+		found = true
+		if !strings.Contains(event.Detail, "1 candidates") {
+			t.Fatalf("takeover summary detail = %q", event.Detail)
+		}
+	}
+	if !found {
+		t.Fatalf("missing takeover done summary in %+v", events)
 	}
 }

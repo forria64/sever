@@ -90,6 +90,9 @@ func TestLaneSkipsWhenDisabled(t *testing.T) {
 	if len(notes) != 1 || !strings.Contains(notes[0], "disabled") {
 		t.Fatalf("skip note missing: %v", notes)
 	}
+	if !strings.Contains(notes[0], "port scan") {
+		t.Fatalf("skip note must name the port scan: %v", notes)
+	}
 }
 
 func TestLaneSkipsLoudlyWhenBinaryMissing(t *testing.T) {
@@ -106,6 +109,9 @@ func TestLaneSkipsLoudlyWhenBinaryMissing(t *testing.T) {
 	}
 	if len(notes) != 1 || !strings.Contains(notes[0], "unavailable") {
 		t.Fatalf("loud skip note missing: %v", notes)
+	}
+	if !strings.Contains(notes[0], "port scan") {
+		t.Fatalf("skip note must name the port scan: %v", notes)
 	}
 }
 

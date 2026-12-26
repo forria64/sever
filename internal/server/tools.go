@@ -1,7 +1,7 @@
-// Package server wires the seven MCP tools onto the official Go SDK
+// Package server wires the eight MCP tools onto the official Go SDK
 // over stdio: scout, list_targets, target_status, view_target, logs,
-// pull_bundles, clear_targets. The model's role: one call to start,
-// sliced reads, judgment.
+// log_event, pull_bundles, clear_targets. The model's role: one call
+// to start, sliced reads, judgment.
 package server
 
 import (
@@ -16,6 +16,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/forria64/sever/internal/config"
+	"github.com/forria64/sever/internal/fetch"
 	"github.com/forria64/sever/internal/jobs"
 	"github.com/forria64/sever/internal/scope"
 	"github.com/forria64/sever/internal/store"
@@ -37,7 +38,7 @@ type Server struct {
 	Runner jobs.Runner
 }
 
-// Register attaches the seven tools to the MCP server.
+// Register attaches the eight tools to the MCP server.
 func (s *Server) Register(mcpServer *mcp.Server) {
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name: "scout",
@@ -45,14 +46,16 @@ func (s *Server) Register(mcpServer *mcp.Server) {
 			"target domain. Returns the run id immediately; results " +
 			"accumulate in the target database. A duplicate call on an " +
 			"active run returns the existing run id and ignores new " +
-			"scope arguments. in_scope optionally carries the in-scope " +
+			"arguments. in_scope optionally carries the in-scope " +
 			"allowlist (hostnames and *.wildcard subdomains within the " +
 			"target apex, CIDR ranges unrestricted): a non-empty in_scope " +
 			"list replaces the apex default, so the apex is touched only " +
 			"when an exact entry names it; out-of-scope hosts are " +
 			"recorded but never touched, and out_of_scope carves " +
 			"exclusions. Both arrays empty reuses the target's last " +
-			"accepted scope, or the apex default when none is stored.",
+			"accepted scope, or the apex default when none is stored. " +
+			"researcher_headers optionally sets per-target identification " +
+			"headers stored with the target and reused when omitted.",
 	}, s.scout)
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
@@ -75,7 +78,7 @@ func (s *Server) Register(mcpServer *mcp.Server) {
 			"the slice (summary, subdomains, urls, dns, ips, pages, " +
 			"docs, bundles, endpoints, secrets, maps, routes, deps, " +
 			"forms, fields, versions, pulse, takeover, ports, mail, " +
-			"mail_records, cves, scope, source_health, catch_all, " +
+			"mail_records, cves, scope, researcher_headers, source_health, catch_all, " +
 			"crawl_health, delta, specs, spec_routes, api_versions, " +
 			"params, id_shapes, host_tags, grammar, resolution, " +
 			"headers, cookies, auth_headers, sinks, cats, enum_paths); " +
@@ -85,10 +88,20 @@ func (s *Server) Register(mcpServer *mcp.Server) {
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name: "logs",
-		Description: Preamble + " Read run log events for one target: " +
-			"filter by run, stage, level; tail caps the newest events " +
-			"returned (default 50).",
+		Description: Preamble + " Read the target log: server run events " +
+			"and agent entries, recent first. Filter by source, run, " +
+			"all_runs, phase, stage, level, scope, target, query, since, " +
+			"and until; cursor and limit page the result. Defaults to the " +
+			"latest run's server events plus every agent entry.",
 	}, s.logs)
+
+	mcp.AddTool(mcpServer, &mcp.Tool{
+		Name: "log_event",
+		Description: Preamble + " Append one agent entry to the target log: " +
+			"phase, target, event, observed, and optional typed refs. " +
+			"The server assigns id and timestamp and derives scope from " +
+			"the accepted scope.",
+	}, s.logEvent)
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name: "pull_bundles",
@@ -111,11 +124,17 @@ func (s *Server) Register(mcpServer *mcp.Server) {
 	mcpServer.AddResource(&mcp.Resource{
 		URI:  docResourceURI,
 		Name: "sever usage",
-		Description: Preamble + " The server's usage doctrine: the seven " +
+		Description: Preamble + " The server's usage doctrine: the eight " +
 			"tools, the pipeline stages, the gate classes, the " +
 			"view_target sections, and the destructive-action discipline.",
 		MIMEType: "text/markdown",
 	}, s.readDoc)
+}
+
+// researcherHeaderInput is one researcher header supplied on scout.
+type researcherHeaderInput struct {
+	Name  string `json:"name" jsonschema:"researcher header field name (RFC 7230 token)"`
+	Value string `json:"value" jsonschema:"researcher header field value (printable ASCII, space, or tab)"`
 }
 
 // scoutInput is the scout tool's argument type.
@@ -130,6 +149,9 @@ type scoutInput struct {
 	// the apex default: excluded hostnames, wildcard patterns, or
 	// CIDR ranges. Exclusion always wins over inclusion.
 	OutOfScope []string `json:"out_of_scope,omitempty" jsonschema:"optional out-of-scope exclusions; exclusion wins"`
+	// ResearcherHeaders are per-target identification headers stored
+	// with the target and reused by later runs when omitted.
+	ResearcherHeaders []researcherHeaderInput `json:"researcher_headers,omitempty" jsonschema:"per-target headers"`
 }
 
 // scoutOutput reports the accepted run.
@@ -146,14 +168,20 @@ func (s *Server) scout(
 	if err != nil {
 		return refusedResult(ReasonInvalidDomain, input.Domain, err.Error()), scoutOutput{}, nil
 	}
-	// Scope validation runs before the run starts: an include entry
-	// outside the apex, a malformed entry, or an exclude naming the
-	// apex itself is a refusal, never a half-scoped run. Two empty
-	// lists skip the parse entirely. An active run short-circuits
-	// first, so the documented duplicate behavior (existing run id,
-	// new scope arguments ignored) holds even for a duplicate with
-	// malformed scope; the tiny exit-between-checks race fails loudly
-	// in Spawn's own parse, never spawning an unvalidated run.
+	fetchHeaders := make([]fetch.Header, 0, len(input.ResearcherHeaders))
+	researcherHeaders := make([]store.ResearcherHeader, 0, len(input.ResearcherHeaders))
+	for _, header := range input.ResearcherHeaders {
+		fetchHeaders = append(fetchHeaders, fetch.Header{Name: header.Name, Value: header.Value})
+		researcherHeaders = append(researcherHeaders, store.ResearcherHeader{
+			Name: header.Name, Value: header.Value,
+		})
+	}
+	// Scope and header validation run before the run starts: malformed
+	// scope or headers are refusals, never half-configured runs. An
+	// active run short-circuits first, so the documented duplicate
+	// behavior (existing run id, new arguments ignored) holds even for a
+	// duplicate with malformed arguments; the tiny exit-between-checks
+	// race fails loudly in Spawn, never spawning an unvalidated run.
 	if !s.Manager.IsActive(normalized) {
 		if len(input.InScope) > 0 || len(input.OutOfScope) > 0 {
 			apex, apexErr := scope.ApexDomain(string(normalized))
@@ -164,8 +192,14 @@ func (s *Server) scout(
 				return refusedResult(ReasonInvalidScope, input.Domain, parseErr.Error()), scoutOutput{}, nil
 			}
 		}
+		if len(fetchHeaders) > 0 {
+			if err := fetch.ValidateHeaders(fetchHeaders); err != nil {
+				return refusedResult(ReasonInvalidHeaders, input.Domain, err.Error()), scoutOutput{}, nil
+			}
+		}
 	}
-	domain, runID, err := s.Manager.Spawn(ctx, s.Runner, string(normalized), input.InScope, input.OutOfScope)
+	domain, runID, err := s.Manager.Spawn(ctx, s.Runner, string(normalized),
+		input.InScope, input.OutOfScope, researcherHeaders)
 	if err != nil {
 		return failedResult(err, string(domain)), scoutOutput{}, nil
 	}
@@ -262,7 +296,7 @@ type viewTargetInput struct {
 	// Section values: summary, subdomains, urls, dns, ips, pages,
 	// docs, bundles, endpoints, secrets, maps, routes, deps, forms,
 	// fields, versions, pulse, takeover, ports, mail, mail_records,
-	// cves, scope, source_health, crawl_health, catch_all, delta,
+	// cves, scope, researcher_headers, source_health, crawl_health, catch_all, delta,
 	// specs, spec_routes, api_versions, params, id_shapes, host_tags,
 	// grammar, resolution, headers, cookies, auth_headers, sinks, cats,
 	// enum_paths.
@@ -373,6 +407,9 @@ func (s *Server) viewTarget(
 	case "scope":
 		rows, err := db.ListScope(ctx, input.Query, limit)
 		return rowsOf(rows, err, string(domain))
+	case "researcher_headers":
+		rows, err := db.ListResearcherHeaders(ctx, input.Query, limit)
+		return rowsOf(rows, err, string(domain))
 	case "crawl_health":
 		runID, result := s.latestRunID(ctx, db, domain)
 		if result != nil {
@@ -465,56 +502,6 @@ func (s *Server) latestRunID(
 		return 0, failedResult(err, string(domain))
 	}
 	return latest.ID, nil
-}
-
-// logsInput filters run events.
-type logsInput struct {
-	Domain string `json:"domain" jsonschema:"the target domain"`
-	Run    int64  `json:"run" jsonschema:"run id, default latest"`
-	Stage  string `json:"stage" jsonschema:"optional stage filter"`
-	Level  string `json:"level" jsonschema:"optional level filter"`
-	Tail   int    `json:"tail" jsonschema:"newest events to return, defaults to fetch.default_log_tail"`
-}
-
-func (s *Server) logs(
-	ctx context.Context, _ *mcp.CallToolRequest, input logsInput,
-) (*mcp.CallToolResult, map[string]any, error) {
-	domain, err := jobs.NormalizeDomain(input.Domain)
-	if err != nil {
-		return refusedResult(ReasonInvalidDomain, input.Domain, err.Error()), nil, nil
-	}
-	db, err := s.Store.Open(ctx, string(domain))
-	if err != nil {
-		return failedResult(err, string(domain)), nil, nil
-	}
-	defer func() { _ = db.Close() }()
-
-	runID := input.Run
-	if runID == 0 {
-		latest, err := db.LatestRun(ctx)
-		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return refusedResult(ReasonNoRuns, string(domain),
-					fmt.Sprintf("no runs for %s", domain)), nil, nil
-			}
-			return failedResult(err, string(domain)), nil, nil
-		}
-		runID = latest.ID
-	}
-	tail := input.Tail
-	if tail <= 0 {
-		tail = s.Config.Fetch.DefaultLogTail
-	}
-	if tail > s.Config.Storage.MaxSectionRecords {
-		tail = s.Config.Storage.MaxSectionRecords
-	}
-	events, err := db.ListLogEvents(ctx, store.LogFilter{
-		RunID: runID, Stage: input.Stage, Level: strings.ToLower(input.Level), Tail: tail,
-	})
-	if err != nil {
-		return failedResult(err, string(domain)), nil, nil
-	}
-	return nil, map[string]any{"events": events}, nil
 }
 
 // clearTargetsInput deletes one or all targets.

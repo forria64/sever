@@ -22,32 +22,32 @@ max_concurrent_jobs = 1
 [scout]
 
 # DNS budget for permutation resolution, one unit per candidate name.
-max_resolution_queries = 1000
+max_resolution_queries = 10000
 
 # Per-source timeout for the keyless enum fetches.
-enum_timeout_seconds = 35
+enum_timeout_seconds = 120
 
 # Whole-stage timeout for the three archive pulls.
-archive_timeout_seconds = 75
+archive_timeout_seconds = 300
 
 # Archive fetch fan-out width.
-archive_workers = 4
+archive_workers = 16
 
 # Permutation resolution worker count.
-resolution_workers = 8
+resolution_workers = 32
 
 # Seed exact in-scope hostnames into the subdomain table so the IP
 # stage resolves ROE-named hosts even when enumeration misses them.
 scope_seed_resolution = true
 
 # Timeout for one DNS exchange.
-dns_query_timeout_seconds = 5.0
+dns_query_timeout_seconds = 10.0
 
 # Sanity cap over merged archive URLs.
-archive_url_cap = 100000
+archive_url_cap = 1000000
 
-takeover_max_subdomains = 500
-takeover_max_candidates = 50
+takeover_max_subdomains = 2000
+takeover_max_candidates = 200
 
 # Search-engine dork templates for the search-engine enum sources.
 # The {domain} token is replaced with the target. An empty list
@@ -72,7 +72,7 @@ dork_engines = ["duckduckgo", "bing", "mojeek", "yandex"]
 
 # Per-source timeout budget for each dork source. Pagination is slow
 # by design: the engines want seconds between pages.
-dork_timeout_seconds = 120
+dork_timeout_seconds = 300
 
 # Seconds between requests to each search engine. DuckDuckGo's
 # anomaly detector is pacing-sensitive on flagged IPs; a wide gap
@@ -83,11 +83,11 @@ mojeek_pace_seconds = 10.0
 yandex_pace_seconds = 15.0
 
 # Page cap per dork per engine. Deep pagination invites blocks.
-dork_max_pages = 5
+dork_max_pages = 10
 
 # Hard per-engine request ceiling per run (GET and POST both count).
 # Extra dorks beyond what the ceiling allows are not issued.
-max_dork_requests = 30
+max_dork_requests = 100
 
 [dns]
 
@@ -104,66 +104,66 @@ backoff_seconds = 60
 [ip]
 
 # Attribution cap over unique IPs, prioritized by subdomain count.
-max_unique_ips = 200
+max_unique_ips = 1000
 
 # PTR reverse sweep budget over expanded prefixes.
-max_reverse_queries = 2000
+max_reverse_queries = 20000
 
 # Wall clock cap for one ASN's reverse sweep; the sweep ends with a
 # coverage line when either the budget or the cap exhausts.
-sweep_deadline_seconds = 120
+sweep_deadline_seconds = 600.0
 
 # Worker count for the per-subdomain resolve pass.
-resolve_workers = 8
+resolve_workers = 32
 ripestat_pace_seconds = 1.0
-ripestat_timeout_seconds = 30
+ripestat_timeout_seconds = 60
 
 [surface]
 
-crawl_max_depth = 3
-max_pages_per_host = 75
-max_links_per_page = 100
-max_bundles_per_host = 25
-max_chunks_per_bundle = 50
-max_endpoints_per_source = 300
-max_secrets_per_source = 25
-max_sitemaps_per_host = 10
-max_forms_per_page = 25
-max_custom_fields = 20
-max_custom_field_matches = 100
+crawl_max_depth = 10
+max_pages_per_host = 500
+max_links_per_page = 500
+max_bundles_per_host = 100
+max_chunks_per_bundle = 200
+max_endpoints_per_source = 2000
+max_secrets_per_source = 100
+max_sitemaps_per_host = 100
+max_forms_per_page = 100
+max_custom_fields = 100
+max_custom_field_matches = 1000
 
 # Asset URL version claims mined per page or bundle body (the
 # tech_versions input behind CVE matching).
-max_asset_versions_per_source = 100
-max_map_fetches_per_run = 5
-max_tech_labels_per_page = 40
-max_headers_per_page = 40
-max_header_value_bytes = 512
-max_cookies_per_page = 30
-max_params_per_source = 100
-max_id_shapes_per_source = 100
-max_auth_headers_per_source = 25
-max_host_tag_paths_per_host = 200
+max_asset_versions_per_source = 1000
+max_map_fetches_per_run = 100
+max_tech_labels_per_page = 200
+max_headers_per_page = 200
+max_header_value_bytes = 8192
+max_cookies_per_page = 200
+max_params_per_source = 1000
+max_id_shapes_per_source = 1000
+max_auth_headers_per_source = 500
+max_host_tag_paths_per_host = 2000
 spec_probe_enabled = true
-spec_probe_max_hosts = 100
-spec_probe_paths_per_host = 16
-spec_body_max_bytes = 2097152
-max_spec_routes = 500
-max_spec_params_per_route = 20
+spec_probe_max_hosts = 1000
+spec_probe_paths_per_host = 100
+spec_body_max_bytes = 16777216
+max_spec_routes = 5000
+max_spec_params_per_route = 100
 
 # Bundle sink detection: dangerous receivers (eval, innerHTML, ...)
 # matched on the parsed AST, per source cap and truncated preview cap.
-max_sinks_per_source = 25
-max_sink_snippet_bytes = 160
+max_sinks_per_source = 200
+max_sink_snippet_bytes = 1024
 
 # Concurrent crawl lane width (hosts crawled in parallel).
-crawl_lanes = 4
+crawl_lanes = 16
 
 # Maximum crawl concurrency against one destination IP. Hosts sharing
 # an IP (shared hosting, wildcard vhosts) are grouped and paced
 # together: this cap, not crawl_lanes, decides how many connections
 # one server sees. Ceiling 8.
-max_concurrent_per_ip = 2
+max_concurrent_per_ip = 8
 
 # Consecutive timeout-shaped crawl fetch failures on one IP that trip
 # the tarpit verdict. DNS-absence failures never count (dormancy owns
@@ -186,15 +186,15 @@ crawl_jitter = 0.5
 pulse_jitter = 0.2
 
 # Sanity ceiling over pulse URLs; exceeding it fails loudly.
-pulse_urls_cap = 60000
+pulse_urls_cap = 1000000
 
 # Crawl token bucket, ceiling 50 rps.
-max_requests_per_second = 2.0
+max_requests_per_second = 50.0
 
 # Crawl burst, ceiling 20.
-burst = 5
-pulse_requests_per_second = 5.0
-pulse_max_workers = 16
+burst = 20
+pulse_requests_per_second = 50.0
+pulse_max_workers = 64
 
 # Liveness GETs for unknown-class hosts (dangling platform CNAMEs).
 # One attempt per host, https first with one http fallback on
@@ -204,18 +204,18 @@ pulse_unknown_hosts = true
 # Per-queue ceiling over pulse host targets (unknown-class and
 # crawl-failed resurrection combined count separately). Bounds a
 # wildcard-bloated decision set; truncation is logged.
-pulse_host_cap = 500
+pulse_host_cap = 5000
 
 [fetch]
 
-timeout_seconds = 15.0
-max_redirect_hops = 5
-max_body_bytes = 524288
-bundle_body_max_bytes = 16777216
+timeout_seconds = 30.0
+max_redirect_hops = 10
+max_body_bytes = 4194304
+bundle_body_max_bytes = 67108864
 
 # Response body cap for one source map fetch. Maps are routinely
 # larger than page bodies, so they get their own cap.
-source_map_body_max_bytes = 33554432
+source_map_body_max_bytes = 67108864
 
 # Default row cap and log tail when the tool caller omits them.
 default_view_limit = 50
@@ -229,7 +229,7 @@ force_active = []
 # Operator says never touch; these hosts always record only.
 force_inactive = []
 
-attribution_retry_count = 1
+attribution_retry_count = 5
 attribution_retry_backoff_seconds = 2.0
 
 # Dynamic provider CIDR feeds (the [[cidr_source]] tables in the
@@ -254,10 +254,10 @@ hosting_asn_orgs = []
 probes = 6
 
 # Concurrent zone baselining workers.
-max_workers = 4
+max_workers = 16
 
 # Request pacing for probe and match fetches.
-max_requests_per_second = 10.0
+max_requests_per_second = 50.0
 burst = 20
 
 [enum]
@@ -268,22 +268,22 @@ burst = 20
 enabled = true
 
 # Host cap per run; api/graphql-tagged hosts first, then alphabetical.
-max_hosts = 50
+max_hosts = 500
 
 # Total request budget per run, baseline probes included. Hosts are
 # probed in priority order until the budget is spent.
-max_requests = 2000
+max_requests = 50000
 
 # Random nonexistent paths probed per host to calibrate the baseline
 # response shape before wordlist candidates compare against it.
 baseline_probes = 3
 
 # Response body cap for one enumeration request.
-max_body_bytes = 524288
+max_body_bytes = 2097152
 
 # Request pacing for baseline and candidate probes.
-max_requests_per_second = 2.0
-burst = 4
+max_requests_per_second = 50.0
+burst = 20
 jitter = 0.5
 
 [cve]
@@ -292,9 +292,9 @@ nvd_pace_seconds = 6.5
 
 # Harvest-scale inventories reach several hundred distinct products;
 # the cap truncates unpinned products last (pinned-first sort).
-max_products_per_pass = 150
-result_cap = 50
-epss_batch_size = 100
+max_products_per_pass = 1000
+result_cap = 500
+epss_batch_size = 500
 
 # How long a memoized per-product CVE result is trusted. Older memo
 # entries re-query so advisories published after the first lookup are
@@ -304,7 +304,16 @@ memo_ttl_hours = 168
 [logs]
 
 keep_runs = 5
-max_events_per_run = 20000
+
+# Maximum UTF-8 bytes across one agent entry's target, event, and observed
+# text. Entries over the cap are refused, never truncated.
+max_entry_bytes = 8192
+
+# Maximum typed evidence references per agent entry.
+max_refs = 50
+
+# Maximum UTF-8 bytes for one evidence reference kind or value.
+max_ref_bytes = 2048
 
 [storage]
 
@@ -313,7 +322,7 @@ max_section_records = 5000
 # Total content-addressed bundle and source map blob bytes kept per
 # target. Once full, new bodies are skipped while metadata mining
 # continues, and the run log records one warning per run.
-max_blob_bytes_per_target = 536870912
+max_blob_bytes_per_target = 4294967296
 
 [nmap]
 
@@ -321,8 +330,8 @@ max_blob_bytes_per_target = 536870912
 enabled = true
 binary_path = ""
 extra_ports = []
-timeout_seconds = 300.0
-max_ips_per_run = 25
+timeout_seconds = 600.0
+max_ips_per_run = 500
 
 # auto | syn | connect
 scan_type = "auto"
@@ -345,31 +354,20 @@ driver_path = ""
 browser_path = ""
 
 # Per-render wall-clock budget for navigation and settling.
-timeout_seconds = 30.0
+timeout_seconds = 600.0
 
 # Renders per crawled host; the budget is spent before each render.
-max_renders_per_host = 5
+max_renders_per_host = 50
 
-# Browser-wide concurrent renders. The browser is memory-heavy; one
-# concurrent render is the default.
-max_concurrent = 1
+# Browser-wide concurrent renders. The browser is memory-heavy; sixteen
+# concurrent renders are allowed by default.
+max_concurrent = 16
 
 # Fetches serviced for one render (navigation plus subresources).
-max_requests_per_render = 50
+max_requests_per_render = 500
 
 # Per-fetch and serialized-DOM body cap for the render lane. Larger
 # than the page body cap: browser subresources include JavaScript
 # bundles and a hydrated DOM routinely exceeds the static page cap.
-body_bytes_cap = 16777216
+body_bytes_cap = 67108864
 
-[identity]
-
-# Identity headers attached to every in-scope request. Programs that
-# mandate researcher identification (for example HackerOne's
-# X-HackerOne-Research) are set here, in a separate operator file -
-# this base file is rewritten at startup and an operator file placed
-# at default.toml is silently overwritten. A later operator file
-# replaces the array wholesale.
-#
-# headers = [{ name = "X-HackerOne-Research", value = "your-h1-username" }]
-headers = []

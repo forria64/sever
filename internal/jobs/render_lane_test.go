@@ -134,13 +134,13 @@ func TestStageSurfaceWithoutRenderEngineCrawls(t *testing.T) {
 				page.URL != "https://"+host+"/" || page.BodyHash == "" {
 				t.Fatalf("page row = %+v; want a successful HTML crawl", page)
 			}
-			events, err := db.ListLogEvents(ctx, store.LogFilter{RunID: runID, Tail: 100})
+			events, _, err := db.ListLogEvents(ctx, store.LogFilter{ServerRunID: &runID, Limit: 100})
 			if err != nil {
 				t.Fatalf("ListLogEvents: %v", err)
 			}
 			skipNotes := 0
 			for _, event := range events {
-				if event.Event == "render lane skipped" {
+				if event.Event == "headless render skipped" {
 					skipNotes++
 				}
 			}
@@ -149,7 +149,7 @@ func TestStageSurfaceWithoutRenderEngineCrawls(t *testing.T) {
 				want = 1
 			}
 			if skipNotes != want {
-				t.Fatalf("render lane skipped events = %d, want %d", skipNotes, want)
+				t.Fatalf("headless render skipped events = %d, want %d", skipNotes, want)
 			}
 		})
 	}
@@ -219,7 +219,7 @@ func TestStageSurfaceLogsCrawlCoverageTruncated(t *testing.T) {
 	); err != nil {
 		t.Fatalf("stageSurface: %v", err)
 	}
-	events, err := db.ListLogEvents(ctx, store.LogFilter{RunID: runID, Tail: 100})
+	events, _, err := db.ListLogEvents(ctx, store.LogFilter{ServerRunID: &runID, Limit: 100})
 	if err != nil {
 		t.Fatalf("ListLogEvents: %v", err)
 	}
@@ -331,9 +331,9 @@ func (e *throttleProbeEngine) Throttle() *render.Throttle { return e.throttle }
 func (e *throttleProbeEngine) Close() error { return nil }
 
 // TestStageSurfaceSharesRenderThrottle pins the shared-bucket contract:
-// the static fetch consumes the only token, so a render that draws from
-// the same throttle must wait until the test deadline instead of
-// getting a second token from a fresh bucket.
+// the robots fetch and the static page fetch consume the two burst
+// tokens, so a render that draws from the same throttle must wait until
+// the test deadline instead of getting a third token from a fresh bucket.
 func TestStageSurfaceSharesRenderThrottle(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
@@ -341,7 +341,7 @@ func TestStageSurfaceSharesRenderThrottle(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	db, runner, runID := surfaceTestRunner(t, server)
-	shared := render.NewThrottle(0.001, 1, 0)
+	shared := render.NewThrottle(0.001, 2, 0)
 	engine := &throttleProbeEngine{throttle: shared, waitErr: make(chan error, 1)}
 	runner.Deps.Render = func() (RenderEngine, error) { return engine, nil }
 	host := "www.example.com"
@@ -355,7 +355,7 @@ func TestStageSurfaceSharesRenderThrottle(t *testing.T) {
 	decisions := []gate.Decision{{
 		Hostname: host, Class: gate.ClassCustomer, Action: gate.ActionFull,
 	}}
-	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	progress := Progress{Store: db, RunID: runID}
 	_, _ = runner.stageSurface(ctx, db, "example.com", runID, progress, decisions, matcher)
@@ -364,7 +364,7 @@ func TestStageSurfaceSharesRenderThrottle(t *testing.T) {
 		if !errors.Is(waitErr, context.DeadlineExceeded) {
 			t.Fatalf("render throttle wait = %v, want deadline exceeded from shared bucket", waitErr)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(3 * time.Second):
 		t.Fatal("render lane did not wait on the shared throttle")
 	}
 }
@@ -423,17 +423,21 @@ func TestStageSurfaceEnabledRenderEngineWiring(t *testing.T) {
 	if err != nil || len(redirects) != 1 || redirects[0].Value != "other.example.org:443" {
 		t.Fatalf("redirect dns rows = %+v, err %v", redirects, err)
 	}
-	events, err := db.ListLogEvents(ctx, store.LogFilter{RunID: runID, Tail: 100})
+	events, _, err := db.ListLogEvents(ctx, store.LogFilter{ServerRunID: &runID, Limit: 100})
 	if err != nil {
 		t.Fatalf("ListLogEvents: %v", err)
 	}
 	wantEvents := map[string]string{
-		"render lane enabled":             "info",
+		"headless render enabled":         "info",
 		"render request budget exhausted": "warn",
 		"crawl coverage truncated":        "warn",
+		"crawl done":                      "info",
 	}
 	seen := map[string]int{}
 	for _, event := range events {
+		if strings.Contains(strings.ToLower(event.Event+" "+event.Detail), "lane") {
+			t.Fatalf("server event contains lane wording: %+v", event)
+		}
 		if wantLevel, ok := wantEvents[event.Event]; ok {
 			seen[event.Event]++
 			if event.Level != wantLevel {

@@ -843,44 +843,98 @@ func TestLogEventsFilterAndTail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 5; i++ {
-		stage := "scout"
-		level := "info"
-		if i == 3 {
-			stage = "surface"
-			level = "error"
-		}
-		if err := db.AddLogEvent(ctx, runID, time.Now(), stage, level,
-			"host.example.com", "event", "detail"); err != nil {
+	base := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	serverRows := []struct {
+		stage, level, host, event, detail string
+		at                                time.Time
+	}{
+		{"scout", "info", "api.example.com", "scope accepted", "plain text", base},
+		{"surface", "warn", "shop.example.com", "crawl failed", "100% timeout", base.Add(time.Minute)},
+		{"surface", "error", "api.example.com", "crawl failed", "context deadline", base.Add(2 * time.Minute)},
+		{"enum", "info", "admin.example.com", "enum done", "5 paths", base.Add(3 * time.Minute)},
+	}
+	for _, row := range serverRows {
+		if err := db.AddLogEvent(ctx, runID, row.at, row.stage, row.level,
+			row.host, row.event, row.detail); err != nil {
 			t.Fatalf("AddLogEvent: %v", err)
 		}
 	}
+	refs := []LogRef{{Kind: "url", Value: "https://api.example.com/"}}
+	agentID, err := db.AddAgentLogEvent(ctx, base.Add(4*time.Minute), AgentLogAppend{
+		Phase: LogPhaseTest, Target: "api.example.com", Event: "probed id",
+		Observed: "500 error", Scope: LogScopeInScope, Refs: refs,
+	})
+	if err != nil {
+		t.Fatalf("AddAgentLogEvent: %v", err)
+	}
 
-	events, err := db.ListLogEvents(ctx, LogFilter{RunID: runID, Tail: 10})
+	events, hasMore, err := db.ListLogEvents(ctx, LogFilter{Limit: 10})
 	if err != nil {
 		t.Fatalf("ListLogEvents: %v", err)
 	}
-	if len(events) != 5 {
-		t.Fatalf("expected 5 events, got %d", len(events))
+	if len(events) != 5 || hasMore {
+		t.Fatalf("events = %d hasMore = %v, want 5 and false", len(events), hasMore)
 	}
-	if events[0].ID > events[len(events)-1].ID {
-		t.Fatal("tail not returned in chronological order")
+	if events[0].ID != agentID || events[0].Source != LogSourceAgent ||
+		events[0].Phase != LogPhaseTest || events[0].Scope != LogScopeInScope ||
+		len(events[0].Refs) != 1 || events[0].Refs[0] != refs[0] {
+		t.Fatalf("newest event = %+v, want the agent row", events[0])
+	}
+	if events[0].RunID != 0 || events[len(events)-1].Source != LogSourceServer {
+		t.Fatalf("run or source provenance wrong: first=%+v last=%+v",
+			events[0], events[len(events)-1])
+	}
+	for i := 1; i < len(events); i++ {
+		if events[i].ID >= events[i-1].ID {
+			t.Fatalf("events not recent-first: %+v", events)
+		}
 	}
 
-	events, err = db.ListLogEvents(ctx, LogFilter{RunID: runID, Stage: "surface", Tail: 10})
-	if err != nil {
-		t.Fatalf("ListLogEvents: %v", err)
+	cases := []struct {
+		name   string
+		filter LogFilter
+		want   int
+	}{
+		{"server run pointer keeps agent rows", LogFilter{ServerRunID: &runID, Limit: 10}, 5},
+		{"source server", LogFilter{Source: LogSourceServer, Limit: 10}, 4},
+		{"source agent", LogFilter{Source: LogSourceAgent, Limit: 10}, 1},
+		{"phase", LogFilter{Phase: LogPhaseTest, Limit: 10}, 1},
+		{"stage", LogFilter{Stage: "surface", Limit: 10}, 2},
+		{"level", LogFilter{Level: "warn", Limit: 10}, 1},
+		{"scope", LogFilter{Scope: LogScopeInScope, Limit: 10}, 1},
+		{"target", LogFilter{Target: "api.example.com", Limit: 10}, 3},
+		{"query escapes percent", LogFilter{Query: "%", Limit: 10}, 1},
+		{"since and until", LogFilter{
+			Since: base.Add(2 * time.Minute), Until: base.Add(3 * time.Minute), Limit: 10,
+		}, 2},
 	}
-	if len(events) != 1 || events[0].Stage != "surface" {
-		t.Fatalf("stage filter wrong: %+v", events)
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			got, _, err := db.ListLogEvents(ctx, test.filter)
+			if err != nil {
+				t.Fatalf("ListLogEvents: %v", err)
+			}
+			if len(got) != test.want {
+				t.Fatalf("got %d events, want %d: %+v", len(got), test.want, got)
+			}
+		})
 	}
 
-	events, err = db.ListLogEvents(ctx, LogFilter{RunID: runID, Level: "error", Tail: 10})
-	if err != nil {
-		t.Fatalf("ListLogEvents: %v", err)
+	page, more, err := db.ListLogEvents(ctx, LogFilter{Limit: 2})
+	if err != nil || len(page) != 2 || !more {
+		t.Fatalf("first page = %+v more=%v err=%v", page, more, err)
 	}
-	if len(events) != 1 {
-		t.Fatalf("level filter wrong: %+v", events)
+	next, more, err := db.ListLogEvents(ctx, LogFilter{Cursor: page[len(page)-1].ID, Limit: 2})
+	if err != nil || len(next) != 2 || !more {
+		t.Fatalf("second page = %+v more=%v err=%v", next, more, err)
+	}
+	if next[0].ID >= page[len(page)-1].ID {
+		t.Fatalf("cursor did not narrow: %+v", next)
+	}
+	for _, limit := range []int{0, -1} {
+		if _, _, err := db.ListLogEvents(ctx, LogFilter{Limit: limit}); err == nil {
+			t.Fatalf("ListLogEvents with limit %d must fail", limit)
+		}
 	}
 }
 
@@ -888,11 +942,13 @@ func TestTrimRunsAndLogRetention(t *testing.T) {
 	db := openTestDB(t)
 	ctx := context.Background()
 
+	runIDs := make([]int64, 0, 3)
 	for i := 0; i < 3; i++ {
 		runID, err := db.StartRun(ctx, time.Now())
 		if err != nil {
 			t.Fatal(err)
 		}
+		runIDs = append(runIDs, runID)
 		if err := db.AddLogEvent(ctx, runID, time.Now(), "scout", "info", "", "e", ""); err != nil {
 			t.Fatal(err)
 		}
@@ -907,8 +963,16 @@ func TestTrimRunsAndLogRetention(t *testing.T) {
 	if len(runs) != 2 {
 		t.Fatalf("expected 2 runs after trim, got %d", len(runs))
 	}
+	old := runIDs[0]
+	oldEvents, _, err := db.ListLogEvents(ctx, LogFilter{ServerRunID: &old, Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(oldEvents) != 1 {
+		t.Fatalf("trimmed run lost its log rows: %+v", oldEvents)
+	}
 	for _, run := range runs {
-		events, err := db.ListLogEvents(ctx, LogFilter{RunID: run.ID, Tail: 100})
+		events, _, err := db.ListLogEvents(ctx, LogFilter{ServerRunID: &run.ID, Limit: 100})
 		if err != nil {
 			t.Fatal(err)
 		}

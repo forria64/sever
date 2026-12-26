@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -104,5 +105,41 @@ func TestCrawlSharedThrottlePacesStaticFetches(t *testing.T) {
 	defer cancel()
 	if err := crawler.Crawl(ctx, URLHost(target.URL), target.URL+"/"); err == nil {
 		t.Fatal("crawl ignored the shared render throttle")
+	}
+}
+
+// TestCrawlSharedThrottlePacesRobotsFetch pins that the robots.txt
+// fetch draws from the shared host bucket too: a primed bucket blocks
+// robots before any request reaches the host.
+func TestCrawlSharedThrottlePacesRobotsFetch(t *testing.T) {
+	var requests atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte(`<html><body>ok</body></html>`))
+	}))
+	defer target.Close()
+
+	shared := render.NewThrottle(0.001, 1, 0)
+	key := render.HostKey(target.URL + "/")
+	if key == "" {
+		t.Fatal("empty host key")
+	}
+	if err := shared.Wait(context.Background(), key); err != nil {
+		t.Fatalf("prime throttle: %v", err)
+	}
+
+	client := fetch.New(fetch.Config{Timeout: 5 * time.Second, MaxBodyBytes: 1 << 20})
+	crawler := NewCrawler(client, &signatures.Sets{}, Limits{
+		MaxDepth: 1, MaxPagesPerHost: 3, RatePerSecond: 100, Burst: 10,
+	}, &renderMiner{}, nil, 0)
+	crawler.SharedThrottle = shared
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if err := crawler.Crawl(ctx, URLHost(target.URL), target.URL+"/"); err == nil {
+		t.Fatal("robots fetch ignored the shared render throttle")
+	}
+	if requests.Load() != 0 {
+		t.Fatalf("robots fetch reached the host despite the shared throttle: %d requests", requests.Load())
 	}
 }

@@ -19,13 +19,16 @@ const (
 // branches on. New reasons join this list; a client never parses the
 // free-text message for behavior.
 const (
-	ReasonInvalidDomain   = "invalid_domain"
-	ReasonInvalidScope    = "invalid_scope"
-	ReasonInvalidDir      = "invalid_dir"
-	ReasonUnknownSection  = "unknown_section"
-	ReasonConfirmRequired = "confirm_required"
-	ReasonNoRuns          = "no_runs"
-	ReasonTransport       = "transport"
+	ReasonInvalidDomain     = "invalid_domain"
+	ReasonInvalidScope      = "invalid_scope"
+	ReasonInvalidHeaders    = "invalid_headers"
+	ReasonInvalidDir        = "invalid_dir"
+	ReasonInvalidInput      = "invalid_input"
+	ReasonInvalidVocabulary = "invalid_vocabulary"
+	ReasonUnknownSection    = "unknown_section"
+	ReasonConfirmRequired   = "confirm_required"
+	ReasonNoRuns            = "no_runs"
+	ReasonTransport         = "transport"
 )
 
 // ToolOutcome is the uniform shape every refused or failed tool call

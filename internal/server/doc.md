@@ -7,12 +7,12 @@ credentials, stores no keys, and performs no exploitation. Port
 scanning is optional and off unless nmap is present and enabled in
 config.
 
-## The seven tools
+## The eight tools
 
 - `scout` - start a background recon run for one target domain.
   Returns the run id immediately; results accumulate in the target
   database. A duplicate call on an active run returns the existing
-  run id and ignores new scope arguments. An optional `in_scope`
+  run id and ignores new arguments. An optional `in_scope`
   array carries the in-scope allowlist
   (hostnames and `*.wildcard` subdomains must be within the target
   apex; CIDR ranges may name any range), and an optional
@@ -23,7 +23,11 @@ config.
   takeover, scan, and no synthesized catch-all probes under an
   excluded wildcard branch; a force list cannot override scope. Both
   arrays empty reuses the target's last accepted scope, or the apex
-  default when none is stored.
+  default when none is stored. An optional `researcher_headers` array
+  carries `{ name, value }` identification headers stored with the
+  target; a non-empty list replaces the stored set and omitting it
+  reuses the stored set. Headers ride only hosts inside the accepted
+  scope, and reserved request headers are refused.
 - `list_targets` - list stored target databases with the latest run's
   state (running, interrupted, completed) and freshness. The glance
   that says which targets exist and which are running.
@@ -32,8 +36,27 @@ config.
   rather than `list_targets` for progress.
 - `view_target` - read one target database. `section` picks the
   slice, `query` is a substring filter, `limit` caps the rows.
-- `logs` - read run log events for one target: filter by run, stage,
-  level; `tail` caps the newest events returned (default 50).
+- `logs` - read the target log, server run events and agent entries,
+  recent first. Filters: `source` (`all` default, `server`, `agent`),
+  `run`, `all_runs`, `phase`, `stage`, `level`, `scope`, `target`,
+  `query`, `since`, and `until`; `cursor` is the last seen event id,
+  `limit` caps the page, and `next_cursor` is null on the last page.
+  With no `run` the default is the latest run's server events plus
+  every agent entry; a target with no runs still returns its agent
+  entries, and an empty list only when no server or agent rows match.
+  Common event keys are `id`, `ts`, `source`, `run_id`, `target`,
+  `event`, and `observed`, with `stage`/`level` on server rows and
+  `phase`/`scope`/`refs` on agent rows; empty keys are omitted.
+  Server rows are curated stage outcomes and warnings; live stage
+  progress is in `target_status`.
+- `log_event` - append one agent entry to the target log: `phase`,
+  `target`, `event`, `observed`, and optional `refs` as `{kind, value}`
+  objects. `phase` is one of due-diligence, recon, capture, test,
+  verification, or submission. Scope is derived from the accepted
+  target scope as `in-scope`, `out-of-scope`, or `passive`; the server
+  assigns `id` and `ts`. Entries over the `[logs]` byte, ref-count, or
+  ref-field caps are refused with `invalid_input`. Log rows persist
+  until `clear_targets` deletes the target.
 - `pull_bundles` - write stored JavaScript bundle and source map blobs
   for one target into a named local directory. `dir` is required with
   no default; optional `query` filters by host or URL substring and
@@ -66,9 +89,11 @@ config.
 3. `view_target` with no section returns the compact summary: row
    counts per section plus the latest run state. Start there; drill
    into sections only when the summary earns it.
-4. `logs` is the debugging surface: gate decisions appear as
-   `classified` events with class, signal, and allowed action;
-   pacing problems and degradations appear as warn-level events.
+4. `logs` is both the run debugging surface and the agent ledger:
+   gate decisions appear as `classified` events with class, signal,
+   and allowed action; pacing problems and degradations appear as
+   warn-level events; `log_event` entries share the same recent-first
+   stream.
 
 ## view_target sections
 
@@ -76,7 +101,7 @@ config.
 `ips`, `pages`, `docs`, `bundles`, `endpoints`, `secrets`, `maps`,
 `routes`, `deps`, `forms`, `fields`, `versions`, `pulse`,
 `takeover`, `ports`, `mail`, `mail_records`, `cves`, `scope`,
-`source_health`, `catch_all`, `crawl_health`,
+`researcher_headers`, `source_health`, `catch_all`, `crawl_health`,
 `delta`, `specs`, `spec_routes`, `api_versions`, `params`,
 `id_shapes`, `host_tags`, `grammar`, `resolution`, `headers`,
 `cookies`, `auth_headers`, `sinks`, `cats`, `enum_paths`. The `query`
@@ -90,7 +115,8 @@ fields, and only newest in-scope bodies per URL are stored; `dns`
 includes rtype `redirect` rows carrying cross-host redirect targets. The
 `scope` section lists the accepted allowlist entries with their
 mode (`include`, `exclude`) and the run that set them; no rows means
-the apex default. New evidence sections: `specs` rows carry kind,
+the apex default. `researcher_headers` lists stored header names,
+values, and set run. New evidence sections: `specs` rows carry kind,
 format, spec_version, api_version, and route_count; `spec_routes`
 rows carry the route x method table with packed params and auth
 scheme names; `params` rows carry name, location (`query`, `path`,
@@ -173,9 +199,10 @@ the cancel survives.
 A refused or failed call returns one shape: `status` (`refused` when
 the server understood the call and declined it, `failed` when it
 tried and something broke), `reason` (`invalid_domain`,
-`invalid_scope`, `invalid_dir`, `unknown_section`, `confirm_required`,
-`no_runs`, `transport`), and a human-readable `message`. Branch on the fields;
-never parse the message.
+`invalid_scope`, `invalid_headers`, `invalid_dir`, `invalid_input`,
+`invalid_vocabulary`, `unknown_section`, `confirm_required`, `no_runs`,
+`transport`), and a human-readable `message`.
+Branch on the fields; never parse the message.
 
 ## Boundaries
 
@@ -187,7 +214,8 @@ never parse the message.
 - Out-of-scope hosts are recorded, never crawled, probed,
   takeover-tested, or scanned; exclusion also follows the resolved
   addresses, so a host inside an excluded CIDR range stays untouched.
-  Identity headers (operator config) ride in-scope traffic only.
+  Researcher headers are per-target, stored with the target, and ride
+  in-scope traffic only.
 - Port scanning only runs when nmap is present and enabled.
 - Headless rendering runs only when the render lane is enabled in
   config and a playwright driver plus browser binary are present;

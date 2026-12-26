@@ -186,10 +186,12 @@ type CVEConfig struct {
 	MemoTTLHours int `toml:"memo_ttl_hours"`
 }
 
-// LogsConfig bounds run retention.
+// LogsConfig bounds run retention and the permanent target log entry.
 type LogsConfig struct {
-	KeepRuns        int `toml:"keep_runs"`
-	MaxEventsPerRun int `toml:"max_events_per_run"`
+	KeepRuns      int `toml:"keep_runs"`
+	MaxEntryBytes int `toml:"max_entry_bytes"`
+	MaxRefs       int `toml:"max_refs"`
+	MaxRefBytes   int `toml:"max_ref_bytes"`
 }
 
 // StorageConfig caps section reads and stored blob size.
@@ -248,18 +250,6 @@ type RenderConfig struct {
 	BodyBytesCap         int64   `toml:"body_bytes_cap"`
 }
 
-// HeaderConfig is one identity header: a name and value pair attached
-// to in-scope test traffic.
-type HeaderConfig struct {
-	Name  string `toml:"name"`
-	Value string `toml:"value"`
-}
-
-// IdentityConfig carries the operator-configured identity headers.
-type IdentityConfig struct {
-	Headers []HeaderConfig `toml:"headers"`
-}
-
 // Rate ceilings (hardcoded law).
 const (
 	maxRateCeiling  = 50.0
@@ -268,10 +258,10 @@ const (
 	// higher values defeat the shared-hosting pacing this key exists for.
 	maxConcurrentPerIPCeiling = 8
 
-	maxRenderTimeoutSeconds       = 600.0
-	maxRenderConcurrent           = 16
-	maxRenderRequestsPerRender    = 500
-	maxRenderBodyBytesCap   int64 = 64 << 20
+	maxRenderTimeoutSeconds          = 600.0
+	maxRenderConcurrent              = 16
+	maxRenderRequestsPerRender       = 500
+	maxRenderBodyBytesCap      int64 = 64 << 20
 )
 
 // Config is the full configuration. Treat it as read-only after Load
@@ -292,7 +282,6 @@ type Config struct {
 	Storage    StorageConfig    `toml:"storage"`
 	Nmap       NmapConfig       `toml:"nmap"`
 	Render     RenderConfig     `toml:"render"`
-	Identity   IdentityConfig   `toml:"identity"`
 }
 
 // LoadDefault decodes the embedded template alone; the server layer's
@@ -584,7 +573,9 @@ func (c *Config) Validate() error {
 	positiveInt("cve", "memo_ttl_hours", c.CVE.MemoTTLHours)
 
 	positiveInt("logs", "keep_runs", c.Logs.KeepRuns)
-	positiveInt("logs", "max_events_per_run", c.Logs.MaxEventsPerRun)
+	positiveInt("logs", "max_entry_bytes", c.Logs.MaxEntryBytes)
+	positiveInt("logs", "max_refs", c.Logs.MaxRefs)
+	positiveInt("logs", "max_ref_bytes", c.Logs.MaxRefBytes)
 
 	positiveInt("storage", "max_section_records", c.Storage.MaxSectionRecords)
 	positiveInt64("storage", "max_blob_bytes_per_target", c.Storage.MaxBlobBytesPerTarget)
@@ -631,22 +622,6 @@ func (c *Config) Validate() error {
 		errs = append(errs, fmt.Errorf("dns.upstream %q is not a host or host:port", u))
 	}
 
-	for i, header := range c.Identity.Headers {
-		if err := validateHeaderName(header.Name); err != nil {
-			errs = append(errs, fmt.Errorf("identity.headers[%d].name: %w", i, err))
-		}
-		if err := validateHeaderValue(header.Value); err != nil {
-			errs = append(errs, fmt.Errorf("identity.headers[%d].value: %w", i, err))
-		}
-		for j := 0; j < i; j++ {
-			if strings.EqualFold(c.Identity.Headers[j].Name, header.Name) {
-				errs = append(errs, fmt.Errorf(
-					"identity.headers[%d].name %q repeats identity.headers[%d] (field names are case-insensitive)",
-					i, header.Name, j))
-			}
-		}
-	}
-
 	if len(errs) > 0 {
 		return errors.Join(errs...)
 	}
@@ -683,46 +658,4 @@ func validateHostnames(section string, hostnames []string) error {
 		return errors.Join(errs...)
 	}
 	return nil
-}
-
-// validateHeaderName enforces the RFC 7230 token grammar for a header
-// field name: an empty name or any byte outside the token set fails
-// startup, so a broken entry never reaches a request mid-run. The
-// error names the offending byte, like the value-side sibling.
-func validateHeaderName(name string) error {
-	if name == "" {
-		return fmt.Errorf("must not be empty")
-	}
-	for i, r := range name {
-		if isRFC7230TokenChar(r) {
-			continue
-		}
-		return fmt.Errorf(
-			"byte %d (%q) is not a header field name token (RFC 7230)", i, r)
-	}
-	return nil
-}
-
-// validateHeaderValue enforces the RFC 7230 field-content grammar for
-// a header field value: printable ASCII plus space and horizontal tab.
-// Control characters and CR/LF anywhere in the value would terminate
-// or rewrite the request line, so they fail startup. The error names
-// the offending byte so a mangled operator file is diagnosable.
-func validateHeaderValue(value string) error {
-	for i, r := range value {
-		if r == '\t' || (r >= 0x20 && r <= 0x7e) {
-			continue
-		}
-		return fmt.Errorf(
-			"byte %d (%q) is not field content (printable ASCII, space, or tab)", i, r)
-	}
-	return nil
-}
-
-func isRFC7230TokenChar(r rune) bool {
-	switch {
-	case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
-		return true
-	}
-	return strings.ContainsRune("!#$%&'*+-.^_`|~", r)
 }

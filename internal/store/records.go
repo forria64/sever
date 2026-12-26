@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 )
@@ -551,32 +553,145 @@ func (d *DB) AddLogEvent(ctx context.Context, runID int64, ts time.Time,
 	return wrap("add log event", err)
 }
 
+// Log source values stored in log_events.source.
+const (
+	LogSourceAll    = "all"
+	LogSourceServer = "server"
+	LogSourceAgent  = "agent"
+)
+
+// Engagement phase values carried by agent log entries.
+const (
+	LogPhaseDueDiligence = "due-diligence"
+	LogPhaseRecon        = "recon"
+	LogPhaseCapture      = "capture"
+	LogPhaseTest         = "test"
+	LogPhaseVerification = "verification"
+	LogPhaseSubmission   = "submission"
+)
+
+// Scope verdicts derived for agent log entries.
+const (
+	LogScopeInScope    = "in-scope"
+	LogScopeOutOfScope = "out-of-scope"
+	LogScopePassive    = "passive"
+)
+
+// LogRef is one typed reference attached to an agent log entry.
+type LogRef struct {
+	Kind  string `json:"kind"`
+	Value string `json:"value"`
+}
+
+// AgentLogAppend is one agent-authored log entry to append.
+type AgentLogAppend struct {
+	Phase    string
+	Target   string
+	Event    string
+	Observed string
+	Scope    string
+	Refs     []LogRef
+}
+
+// AddAgentLogEvent appends one agent-sourced log entry and returns
+// the assigned event id.
+func (d *DB) AddAgentLogEvent(ctx context.Context, ts time.Time, entry AgentLogAppend) (int64, error) {
+	refs, err := encodeLogRefs(entry.Refs)
+	if err != nil {
+		return 0, wrap("encode log refs", err)
+	}
+	result, err := d.db.ExecContext(ctx,
+		`INSERT INTO log_events (run_id, ts, stage, level, host, event, detail,
+		                         source, phase, scope, refs)
+		 VALUES (0, ?, '', '', ?, ?, ?, ?, ?, ?, ?)`,
+		ts.UTC().Format(time.RFC3339Nano), entry.Target, entry.Event,
+		entry.Observed, LogSourceAgent, entry.Phase, entry.Scope, refs)
+	if err != nil {
+		return 0, wrap("add agent log event", err)
+	}
+	id, err := result.LastInsertId()
+	if err != nil {
+		return 0, wrap("agent log event id", err)
+	}
+	return id, nil
+}
+
+func encodeLogRefs(refs []LogRef) (string, error) {
+	if len(refs) == 0 {
+		return "", nil
+	}
+	encoded, err := json.Marshal(refs)
+	if err != nil {
+		return "", err
+	}
+	return string(encoded), nil
+}
+
+func decodeLogRefs(raw string) ([]LogRef, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	var refs []LogRef
+	if err := json.Unmarshal([]byte(raw), &refs); err != nil {
+		return nil, err
+	}
+	return refs, nil
+}
+
 // LogEvent is one row of log_events.
 type LogEvent struct {
-	ID     int64
-	RunID  int64
-	TS     string
-	Stage  string
-	Level  string
-	Host   string
-	Event  string
-	Detail string
+	ID     int64    `json:"id"`
+	TS     string   `json:"ts"`
+	Source string   `json:"source"`
+	RunID  int64    `json:"run_id,omitempty"`
+	Stage  string   `json:"stage,omitempty"`
+	Level  string   `json:"level,omitempty"`
+	Phase  string   `json:"phase,omitempty"`
+	Host   string   `json:"target"`
+	Event  string   `json:"event"`
+	Detail string   `json:"observed"`
+	Scope  string   `json:"scope,omitempty"`
+	Refs   []LogRef `json:"refs,omitempty"`
 }
 
-// LogFilter selects log rows.
+// LogFilter selects recent-first log rows for the target log.
 type LogFilter struct {
-	RunID int64
-	Stage string
-	Level string
-	Host  string
-	Tail  int
+	Source      string
+	ServerRunID *int64
+	Phase       string
+	Stage       string
+	Level       string
+	Scope       string
+	Target      string
+	Query       string
+	Since       time.Time
+	Until       time.Time
+	Cursor      int64
+	Limit       int
 }
 
-// ListLogEvents returns log rows matching the filter, oldest first.
-func (d *DB) ListLogEvents(ctx context.Context, filter LogFilter) ([]LogEvent, error) {
-	query := `SELECT event_id, run_id, ts, stage, level, host, event, detail
-	          FROM log_events WHERE run_id = ?`
-	args := []any{filter.RunID}
+// ListLogEvents returns one recent-first page of log rows. hasMore is
+// true when another page exists below the returned rows.
+func (d *DB) ListLogEvents(ctx context.Context, filter LogFilter) ([]LogEvent, bool, error) {
+	if filter.Limit <= 0 {
+		return nil, false, fmt.Errorf("log list limit must be positive, got %d", filter.Limit)
+	}
+	query := `SELECT event_id, ts, source, run_id, stage, level, phase,
+	                 host, event, detail, scope, refs
+	          FROM log_events WHERE 1 = 1`
+	args := []any{}
+	if filter.Source != "" && filter.Source != LogSourceAll {
+		query += ` AND source = ?`
+		args = append(args, filter.Source)
+	}
+	if filter.ServerRunID != nil {
+		query += ` AND (source = ? OR run_id = ?)`
+		args = append(args, LogSourceAgent, *filter.ServerRunID)
+	}
+	if filter.Phase != "" {
+		query += ` AND phase = ?`
+		args = append(args, filter.Phase)
+	}
 	if filter.Stage != "" {
 		query += ` AND stage = ?`
 		args = append(args, filter.Stage)
@@ -585,61 +700,77 @@ func (d *DB) ListLogEvents(ctx context.Context, filter LogFilter) ([]LogEvent, e
 		query += ` AND level = ?`
 		args = append(args, filter.Level)
 	}
-	if filter.Host != "" {
+	if filter.Scope != "" {
+		query += ` AND scope = ?`
+		args = append(args, filter.Scope)
+	}
+	if filter.Target != "" {
 		query += ` AND host = ?`
-		args = append(args, filter.Host)
+		args = append(args, filter.Target)
+	}
+	if filter.Query != "" {
+		escaped := "%" + escapeLike(filter.Query) + "%"
+		query += ` AND (host LIKE ? ESCAPE '\' OR event LIKE ? ESCAPE '\'` +
+			` OR detail LIKE ? ESCAPE '\')`
+		args = append(args, escaped, escaped, escaped)
+	}
+	if !filter.Since.IsZero() {
+		query += ` AND julianday(ts) >= julianday(?)`
+		args = append(args, filter.Since.UTC().Format(time.RFC3339Nano))
+	}
+	if !filter.Until.IsZero() {
+		query += ` AND julianday(ts) <= julianday(?)`
+		args = append(args, filter.Until.UTC().Format(time.RFC3339Nano))
+	}
+	if filter.Cursor > 0 {
+		query += ` AND event_id < ?`
+		args = append(args, filter.Cursor)
 	}
 	query += ` ORDER BY event_id DESC LIMIT ?`
-	args = append(args, filter.Tail)
+	args = append(args, filter.Limit+1)
 
 	rows, err := d.db.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, wrap("list log events", err)
+		return nil, false, wrap("list log events", err)
 	}
 	defer rows.Close()
 
-	var out []LogEvent
+	out := make([]LogEvent, 0)
 	for rows.Next() {
 		var row LogEvent
-		if err := rows.Scan(&row.ID, &row.RunID, &row.TS, &row.Stage,
-			&row.Level, &row.Host, &row.Event, &row.Detail); err != nil {
-			return nil, wrap("scan log event", err)
+		var refs string
+		if err := rows.Scan(&row.ID, &row.TS, &row.Source, &row.RunID,
+			&row.Stage, &row.Level, &row.Phase, &row.Host, &row.Event,
+			&row.Detail, &row.Scope, &refs); err != nil {
+			return nil, false, wrap("scan log event", err)
+		}
+		row.Refs, err = decodeLogRefs(refs)
+		if err != nil {
+			return nil, false, wrap("decode log refs", err)
 		}
 		out = append(out, row)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, wrap("list log events", err)
+		return nil, false, wrap("list log events", err)
 	}
-	// The DESC+LIMIT tail reads newest first; flip for chronology.
-	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
-		out[i], out[j] = out[j], out[i]
+	hasMore := len(out) > filter.Limit
+	if hasMore {
+		out = out[:filter.Limit]
 	}
-	return out, nil
+	return out, hasMore, nil
 }
 
-// TrimLogEvents removes events beyond maxEventsPerRun for one run,
-// keeping the oldest.
-func (d *DB) TrimLogEvents(ctx context.Context, runID int64, maxEvents int) error {
-	_, err := d.db.ExecContext(ctx,
-		`DELETE FROM log_events
-		 WHERE run_id = ? AND event_id NOT IN (
-		   SELECT event_id FROM log_events WHERE run_id = ?
-		   ORDER BY event_id LIMIT ?
-		 )`,
-		runID, runID, maxEvents)
-	return wrap("trim log events", err)
-}
-
-// TrimRuns removes run rows beyond keepRuns, keeping the newest, and
-// deletes their log events plus the per-run tables that only ever read
-// the latest run (catch_all, source_health, crawl_health): without the
-// cascade those three accumulate one run's worth of rows forever.
 // trimRunsPerRunTables are the per-run tables TrimRuns cascades with
 // the run deletions. The names are schema constants, not user input;
 // the identifier is a fixed set, so the string-built statement is not
 // injectable (nolint: gosec).
-var trimRunsPerRunTables = []string{"log_events", "catch_all", "source_health", "crawl_health"}
+var trimRunsPerRunTables = []string{"catch_all", "source_health", "crawl_health"}
 
+// TrimRuns removes run rows beyond keepRuns, keeping the newest, and
+// deletes the per-run tables that only ever read the latest run
+// (catch_all, source_health, crawl_health): without the cascade those
+// three accumulate one run's worth of rows forever. The target log is
+// never trimmed.
 func (d *DB) TrimRuns(ctx context.Context, keepRuns int) error {
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {

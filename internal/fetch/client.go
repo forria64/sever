@@ -54,12 +54,9 @@ type Client struct {
 	userAgent    string
 	maxBodyBytes int64
 	timeout      time.Duration
-	// headers are the identity headers and hostPredicate decides
-	// which request hosts they ride. Both come from the composition
-	// root; an empty list or nil predicate preserves the bare header
-	// set.
-	headers       []Header
-	hostPredicate func(host string) bool
+	// headerProvider returns the live researcher headers for one
+	// request host. A nil provider preserves the bare header set.
+	headerProvider func(host string) []Header
 }
 
 // Header is one configured identity header.
@@ -75,12 +72,9 @@ type Config struct {
 	MaxBodyBytes int64
 	// MaxRedirectHops bounds same-host redirect following.
 	MaxRedirectHops int
-	// Headers are identity headers attached to in-scope requests.
-	Headers []Header
-	// HeaderHostPredicate decides which request hosts carry the
-	// identity headers. Nil or empty Headers means the headers never
-	// fire.
-	HeaderHostPredicate func(host string) bool
+	// HeaderProvider returns the researcher headers for one request
+	// host, or nil when the host is not inside a live target scope.
+	HeaderProvider func(host string) []Header
 }
 
 // New builds one client. The redirect policy follows redirects within
@@ -109,11 +103,10 @@ func New(cfg Config) *Client {
 				return http.ErrUseLastResponse
 			},
 		},
-		userAgent:     cfg.UserAgent,
-		maxBodyBytes:  cfg.MaxBodyBytes,
-		timeout:       cfg.Timeout,
-		headers:       cfg.Headers,
-		hostPredicate: cfg.HeaderHostPredicate,
+		userAgent:      cfg.UserAgent,
+		maxBodyBytes:   cfg.MaxBodyBytes,
+		timeout:        cfg.Timeout,
+		headerProvider: cfg.HeaderProvider,
 	}
 	return client
 }
@@ -406,18 +399,15 @@ func isRedirectStatus(status int) bool {
 	return false
 }
 
-// setIdentityHeaders attaches the configured identity headers when
-// the request host satisfies the predicate. Same-host redirect chains
-// carry request headers automatically; cross-host redirects are never
+// setIdentityHeaders attaches the researcher headers the provider
+// returns for the request host. Same-host redirect chains carry
+// request headers automatically; cross-host redirects are never
 // followed, so a header cannot leak past its host through a hop.
 func (c *Client) setIdentityHeaders(req *http.Request) {
-	if len(c.headers) == 0 || c.hostPredicate == nil {
+	if c.headerProvider == nil {
 		return
 	}
-	if !c.hostPredicate(req.URL.Hostname()) {
-		return
-	}
-	for _, header := range c.headers {
+	for _, header := range c.headerProvider(req.URL.Hostname()) {
 		req.Header.Set(header.Name, header.Value)
 	}
 }

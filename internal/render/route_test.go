@@ -47,8 +47,8 @@ func (s *stubRequest) Method() string {
 func (s *stubRequest) AllHeaders() (map[string]string, error) {
 	return s.headers, nil
 }
-func (s *stubRequest) Failure() error { panic("unexpected Failure call") }
-func (s *stubRequest) Frame() playwright.Frame { return s.frame }
+func (s *stubRequest) Failure() error             { panic("unexpected Failure call") }
+func (s *stubRequest) Frame() playwright.Frame    { return s.frame }
 func (s *stubRequest) Headers() map[string]string { panic("unexpected Headers call") }
 func (s *stubRequest) HeadersArray() ([]playwright.NameValue, error) {
 	panic("unexpected HeadersArray call")

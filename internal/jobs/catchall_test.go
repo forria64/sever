@@ -131,6 +131,23 @@ func TestCatchallDemotionHonorsForceLists(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stageCatchall: %v", err)
 	}
+	events, _, err := db.ListLogEvents(ctx, store.LogFilter{ServerRunID: &runID, Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, event := range events {
+		if event.Event != "catchall done" {
+			continue
+		}
+		found = true
+		if !strings.Contains(event.Detail, "zones") || !strings.Contains(event.Detail, "matched hosts") {
+			t.Fatalf("catchall summary detail = %q", event.Detail)
+		}
+	}
+	if !found {
+		t.Fatalf("missing catchall done summary in %+v", events)
+	}
 
 	actionByHost := map[string]gate.Action{}
 	// The lexicographically first matched host is the representative

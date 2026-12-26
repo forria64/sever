@@ -44,10 +44,21 @@ func (d *DB) SetScope(ctx context.Context, entries []ScopeEntry, runID int64) er
 // The query filters on an entry substring, with LIKE wildcards
 // escaped so % and _ match literally; limit caps the rows.
 func (d *DB) ListScope(ctx context.Context, query string, limit int) ([]ScopeEntry, error) {
-	rows, err := d.db.QueryContext(ctx,
+	return d.listScope(ctx,
 		`SELECT entry, kind, mode, set_run_id FROM scope
 		 WHERE entry LIKE ? ESCAPE '\' ORDER BY entry LIMIT ?`,
 		"%"+escapeLike(query)+"%", limit)
+}
+
+// ListAllScope returns every accepted scope row without the view
+// filter or row cap, for rebuilding the policy matcher.
+func (d *DB) ListAllScope(ctx context.Context) ([]ScopeEntry, error) {
+	return d.listScope(ctx,
+		`SELECT entry, kind, mode, set_run_id FROM scope ORDER BY entry`)
+}
+
+func (d *DB) listScope(ctx context.Context, query string, args ...any) ([]ScopeEntry, error) {
+	rows, err := d.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, wrap("list scope", err)
 	}

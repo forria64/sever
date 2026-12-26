@@ -21,15 +21,22 @@ type Progress struct {
 // Zero means not reported, never verified absence.
 func (p Progress) SetStage(ctx context.Context, stage string, done, total int) {
 	if err := p.Store.SetRunStage(ctx, p.RunID, stage, done, total); err != nil {
-		p.Logger.Error("progress update failed", "run_id", p.RunID, "error", err)
+		p.logError("progress update failed", err)
 	}
 }
 
 // Log appends one run log event.
 func (p Progress) Log(ctx context.Context, stage, level, host, event, detail string) {
 	if err := p.Store.AddLogEvent(ctx, p.RunID, time.Now(), stage, level, host, event, detail); err != nil {
-		p.Logger.Error("log event failed", "run_id", p.RunID, "error", err)
+		p.logError("log event failed", err)
 	}
+}
+
+func (p Progress) logError(message string, err error) {
+	if p.Logger == nil {
+		return
+	}
+	p.Logger.Error(message, "run_id", p.RunID, "error", err)
 }
 
 // Logf appends one formatted run log event.

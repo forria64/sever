@@ -128,7 +128,7 @@ func TestStageEnumSkipsWithoutSignaturePaths(t *testing.T) {
 	if len(rows) != 0 {
 		t.Fatalf("rows = %+v, want none without enum_path entries", rows)
 	}
-	events, err := db.ListLogEvents(ctx, store.LogFilter{RunID: runID, Stage: "enum", Tail: 10})
+	events, _, err := db.ListLogEvents(ctx, store.LogFilter{ServerRunID: &runID, Stage: "enum", Limit: 10})
 	if err != nil {
 		t.Fatal(err)
 	}

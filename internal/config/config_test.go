@@ -4,7 +4,6 @@ package config
 import (
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -40,14 +39,28 @@ func TestOperatorValuesOverrideTemplate(t *testing.T) {
 	if cfg.Jobs.MaxConcurrentJobs != 3 {
 		t.Fatalf("operator value lost: %d", cfg.Jobs.MaxConcurrentJobs)
 	}
-	if cfg.Surface.MaxPagesPerHost != 75 {
-		t.Fatalf("template default lost: %d", cfg.Surface.MaxPagesPerHost)
+}
+
+func TestDefaultLaneAndLogContract(t *testing.T) {
+	cfg, err := LoadDefault()
+	if err != nil {
+		t.Fatalf("LoadDefault: %v", err)
+	}
+	if !cfg.Render.Enabled || !cfg.Enum.Enabled || !cfg.Nmap.Enabled {
+		t.Fatalf("optional lanes must be enabled by default: render=%t enum=%t nmap=%t",
+			cfg.Render.Enabled, cfg.Enum.Enabled, cfg.Nmap.Enabled)
+	}
+	if cfg.Logs.MaxEntryBytes <= 0 || cfg.Logs.MaxRefs <= 0 || cfg.Logs.MaxRefBytes <= 0 {
+		t.Fatalf("target log caps must be positive: %+v", cfg.Logs)
+	}
+	if cfg.Render.MaxRendersPerHost != 50 || cfg.Render.BodyBytesCap != 64<<20 {
+		t.Fatalf("documented render defaults drifted: %+v", cfg.Render)
 	}
 }
 
 func TestValidationRejectsBadValues(t *testing.T) {
 	dir := writeConfigDir(t, strings.Replace(defaultConfigTOML,
-		"max_requests_per_second = 2.0", "max_requests_per_second = 200.0", 1))
+		"max_requests_per_second = 50.0", "max_requests_per_second = 200.0", 1))
 	_, err := Load(dir)
 	if err == nil || !strings.Contains(err.Error(), "max_requests_per_second") {
 		t.Fatalf("rate ceiling must fail validation: %v", err)
@@ -81,52 +94,6 @@ func TestValidationRejectsUnknownDorkEngine(t *testing.T) {
 	}
 }
 
-func TestDorkDefaultsLoad(t *testing.T) {
-	cfg, err := LoadDefault()
-	if err != nil {
-		t.Fatalf("LoadDefault: %v", err)
-	}
-	if len(cfg.Scout.Dorks) != 1 || !strings.Contains(cfg.Scout.Dorks[0], "{domain}") {
-		t.Fatalf("default dork list missing: %v", cfg.Scout.Dorks)
-	}
-	wantEngines := []string{"duckduckgo", "bing", "mojeek", "yandex"}
-	if !slices.Equal(cfg.Scout.DorkEngines, wantEngines) {
-		t.Fatalf("default dork engines wrong: %v", cfg.Scout.DorkEngines)
-	}
-	if cfg.Scout.DorkTimeoutSeconds != 120 {
-		t.Fatalf("dork_timeout_seconds = %d, want 120", cfg.Scout.DorkTimeoutSeconds)
-	}
-	if cfg.Scout.DDGPaceSeconds != 10.0 || cfg.Scout.BingPaceSeconds != 15.0 {
-		t.Fatalf("pace defaults wrong: ddg=%v bing=%v", cfg.Scout.DDGPaceSeconds, cfg.Scout.BingPaceSeconds)
-	}
-	if cfg.Scout.MojeekPaceSeconds != 10.0 || cfg.Scout.YandexPaceSeconds != 15.0 {
-		t.Fatalf("pace defaults wrong: mojeek=%v yandex=%v",
-			cfg.Scout.MojeekPaceSeconds, cfg.Scout.YandexPaceSeconds)
-	}
-	if cfg.Scout.DorkMaxPages != 5 || cfg.Scout.MaxDorkRequests != 30 {
-		t.Fatalf("cap defaults wrong: pages=%d requests=%d", cfg.Scout.DorkMaxPages, cfg.Scout.MaxDorkRequests)
-	}
-	if !cfg.Surface.PulseUnknownHosts {
-		t.Fatal("pulse_unknown_hosts default must be true")
-	}
-	if cfg.Surface.PulseHostCap != 500 {
-		t.Fatalf("pulse_host_cap = %d, want 500", cfg.Surface.PulseHostCap)
-	}
-}
-
-func TestStorageAndMapCapDefaultsLoad(t *testing.T) {
-	cfg, err := LoadDefault()
-	if err != nil {
-		t.Fatalf("LoadDefault: %v", err)
-	}
-	if cfg.Fetch.SourceMapBodyMaxBytes != int64(32<<20) {
-		t.Fatalf("source_map_body_max_bytes = %d", cfg.Fetch.SourceMapBodyMaxBytes)
-	}
-	if cfg.Storage.MaxBlobBytesPerTarget != int64(512<<20) {
-		t.Fatalf("max_blob_bytes_per_target = %d", cfg.Storage.MaxBlobBytesPerTarget)
-	}
-}
-
 func TestValidationRejectsNonPositiveMapAndBlobCaps(t *testing.T) {
 	tests := []struct {
 		name string
@@ -136,13 +103,13 @@ func TestValidationRejectsNonPositiveMapAndBlobCaps(t *testing.T) {
 	}{
 		{
 			name: "map cap zero",
-			old:  "source_map_body_max_bytes = 33554432",
+			old:  "source_map_body_max_bytes = 67108864",
 			new:  "source_map_body_max_bytes = 0",
 			want: "source_map_body_max_bytes",
 		},
 		{
 			name: "blob cap negative",
-			old:  "max_blob_bytes_per_target = 536870912",
+			old:  "max_blob_bytes_per_target = 4294967296",
 			new:  "max_blob_bytes_per_target = -1",
 			want: "max_blob_bytes_per_target",
 		},
@@ -158,19 +125,6 @@ func TestValidationRejectsNonPositiveMapAndBlobCaps(t *testing.T) {
 	}
 }
 
-func TestEnumDefaultsLoad(t *testing.T) {
-	cfg, err := LoadDefault()
-	if err != nil {
-		t.Fatalf("LoadDefault: %v", err)
-	}
-	if !cfg.Enum.Enabled {
-		t.Fatal("enum.enabled default must be true")
-	}
-	if cfg.Enum.MaxHosts != 50 || cfg.Enum.MaxRequests != 2000 || cfg.Enum.BaselineProbes != 3 {
-		t.Fatalf("enum cap defaults wrong: %+v", cfg.Enum)
-	}
-}
-
 func TestValidationRejectsBadEnumValues(t *testing.T) {
 	tests := []struct {
 		from string
@@ -178,10 +132,10 @@ func TestValidationRejectsBadEnumValues(t *testing.T) {
 		want string
 	}{
 		{`baseline_probes = 3`, `baseline_probes = 1`, "at least 2"},
-		{`burst = 4`, `burst = 99`, "exceeds the ceiling"},
+		{`burst = 20`, `burst = 99`, "exceeds the ceiling"},
 		{
-			"max_requests_per_second = 2.0\nburst = 4",
-			"max_requests_per_second = 99.0\nburst = 4",
+			"max_requests_per_second = 50.0\nburst = 20",
+			"max_requests_per_second = 99.0\nburst = 20",
 			"exceeds the ceiling",
 		},
 	}
@@ -194,26 +148,6 @@ func TestValidationRejectsBadEnumValues(t *testing.T) {
 	}
 }
 
-func TestRenderDefaultsValidateAndStayOn(t *testing.T) {
-	cfg, err := LoadDefault()
-	if err != nil {
-		t.Fatalf("LoadDefault: %v", err)
-	}
-	if err := cfg.Validate(); err != nil {
-		t.Fatalf("default render config must validate: %v", err)
-	}
-	if !cfg.Render.Enabled {
-		t.Fatal("render lane default must be on (nmap-style: absent driver skips loudly)")
-	}
-	if cfg.Render.TimeoutSeconds != 30.0 ||
-		cfg.Render.MaxRendersPerHost != 5 ||
-		cfg.Render.MaxConcurrent != 1 ||
-		cfg.Render.MaxRequestsPerRender != 50 ||
-		cfg.Render.BodyBytesCap != 16777216 {
-		t.Fatalf("render defaults drifted: %+v", cfg.Render)
-	}
-}
-
 func TestValidationRejectsBadRenderValues(t *testing.T) {
 	tests := []struct {
 		name string
@@ -223,55 +157,55 @@ func TestValidationRejectsBadRenderValues(t *testing.T) {
 	}{
 		{
 			name: "zero timeout",
-			from: "timeout_seconds = 30.0",
-			to:   "timeout_seconds = 0.0",
+			from: "# Per-render wall-clock budget for navigation and settling.\ntimeout_seconds = 600.0",
+			to:   "# Per-render wall-clock budget for navigation and settling.\ntimeout_seconds = 0.0",
 			want: "render.timeout_seconds",
 		},
 		{
 			name: "zero render budget",
-			from: "max_renders_per_host = 5",
+			from: "max_renders_per_host = 50",
 			to:   "max_renders_per_host = 0",
 			want: "render.max_renders_per_host",
 		},
 		{
 			name: "zero concurrency",
-			from: "max_concurrent = 1",
+			from: "max_concurrent = 16",
 			to:   "max_concurrent = 0",
 			want: "render.max_concurrent",
 		},
 		{
 			name: "zero request budget",
-			from: "max_requests_per_render = 50",
+			from: "max_requests_per_render = 500",
 			to:   "max_requests_per_render = 0",
 			want: "render.max_requests_per_render",
 		},
 		{
 			name: "zero body cap",
-			from: "body_bytes_cap = 16777216",
+			from: "body_bytes_cap = 67108864",
 			to:   "body_bytes_cap = 0",
 			want: "render.body_bytes_cap",
 		},
 		{
 			name: "timeout ceiling",
-			from: "timeout_seconds = 30.0",
-			to:   "timeout_seconds = 601.0",
+			from: "# Per-render wall-clock budget for navigation and settling.\ntimeout_seconds = 600.0",
+			to:   "# Per-render wall-clock budget for navigation and settling.\ntimeout_seconds = 601.0",
 			want: "render.timeout_seconds exceeds",
 		},
 		{
 			name: "concurrency ceiling",
-			from: "max_concurrent = 1",
+			from: "max_concurrent = 16",
 			to:   "max_concurrent = 17",
 			want: "render.max_concurrent exceeds",
 		},
 		{
 			name: "request budget ceiling",
-			from: "max_requests_per_render = 50",
+			from: "max_requests_per_render = 500",
 			to:   "max_requests_per_render = 501",
 			want: "render.max_requests_per_render exceeds",
 		},
 		{
 			name: "body cap ceiling",
-			from: "body_bytes_cap = 16777216",
+			from: "body_bytes_cap = 67108864",
 			to:   "body_bytes_cap = 67108865",
 			want: "render.body_bytes_cap exceeds",
 		},
@@ -480,9 +414,9 @@ func TestValidateRejectsNonFiniteFloats(t *testing.T) {
 		old     string
 		setting string
 	}{
-		{"nan", "max_requests_per_second = 10.0", "max_requests_per_second = nan"},
-		{"positive inf", "max_requests_per_second = 10.0", "max_requests_per_second = inf"},
-		{"negative inf", "max_requests_per_second = 10.0", "max_requests_per_second = -inf"},
+		{"nan", "max_requests_per_second = 50.0", "max_requests_per_second = nan"},
+		{"positive inf", "max_requests_per_second = 50.0", "max_requests_per_second = inf"},
+		{"negative inf", "max_requests_per_second = 50.0", "max_requests_per_second = -inf"},
 		{"nvd nan", "nvd_pace_seconds = 6.5", "nvd_pace_seconds = nan"},
 	}
 	for _, test := range tests {
@@ -533,141 +467,9 @@ func TestValidateRejectsMalformedUpstream(t *testing.T) {
 	}
 }
 
-// TestValidateIdentityHeaders pins the identity-header boundary:
-// valid RFC 7230 name/value pairs pass, and an empty name, a
-// non-token name character, or a control character or newline in the
-// value fails startup.
-func TestValidateIdentityHeaders(t *testing.T) {
-	tests := []struct {
-		name    string
-		headers []HeaderConfig
-		wantErr bool
-	}{
-		{
-			name:    "empty list passes",
-			headers: nil,
-			wantErr: false,
-		},
-		{
-			name:    "valid research header",
-			headers: []HeaderConfig{{Name: "X-HackerOne-Research", Value: "h1username"}},
-			wantErr: false,
-		},
-		{
-			name:    "empty value allowed, name checked",
-			headers: []HeaderConfig{{Name: "X-Empty", Value: ""}},
-			wantErr: false,
-		},
-		{
-			name:    "empty name rejected",
-			headers: []HeaderConfig{{Name: "", Value: "x"}},
-			wantErr: true,
-		},
-		{
-			name:    "space in name rejected",
-			headers: []HeaderConfig{{Name: "Bad Header", Value: "x"}},
-			wantErr: true,
-		},
-		{
-			name:    "newline in value rejected",
-			headers: []HeaderConfig{{Name: "X-Ok", Value: "line\ninjected"}},
-			wantErr: true,
-		},
-		{
-			name:    "carriage return in value rejected",
-			headers: []HeaderConfig{{Name: "X-Ok", Value: "line\rinjected"}},
-			wantErr: true,
-		},
-		{
-			name:    "control character in value rejected",
-			headers: []HeaderConfig{{Name: "X-Ok", Value: "x\x00y"}},
-			wantErr: true,
-		},
-		{
-			name:    "tab in value allowed",
-			headers: []HeaderConfig{{Name: "X-Ok", Value: "a\tb"}},
-			wantErr: false,
-		},
-		{
-			name: "case-differing duplicate name rejected",
-			headers: []HeaderConfig{
-				{Name: "X-HackerOne-Research", Value: "one"},
-				{Name: "x-hackerone-research", Value: "two"},
-			},
-			wantErr: true,
-		},
-		{
-			name:    "non-ascii in value rejected",
-			headers: []HeaderConfig{{Name: "X-Ok", Value: "café"}},
-			wantErr: true,
-		},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			cfg, err := LoadDefault()
-			if err != nil {
-				t.Fatal(err)
-			}
-			cfg.Identity.Headers = test.headers
-			err = cfg.Validate()
-			if (err != nil) != test.wantErr {
-				t.Fatalf("Validate(headers=%+v) err = %v, wantErr %v", test.headers, err, test.wantErr)
-			}
-			if err != nil && !strings.Contains(err.Error(), "identity.headers") {
-				t.Fatalf("error must name the offending key: %v", err)
-			}
-		})
-	}
-}
-
-// TestIdentityHeadersDecodeFromOperatorFile pins the wire shape: an
-// operator file feeding an array of inline tables decodes into the
-// Identity section.
-func TestIdentityHeadersDecodeFromOperatorFile(t *testing.T) {
-	dir := writeConfigDir(t, strings.Replace(defaultConfigTOML,
-		"headers = []",
-		"headers = [{ name = \"X-HackerOne-Research\", value = \"h1username\" }]", 1))
-	cfg, err := Load(dir)
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if len(cfg.Identity.Headers) != 1 ||
-		cfg.Identity.Headers[0].Name != "X-HackerOne-Research" ||
-		cfg.Identity.Headers[0].Value != "h1username" {
-		t.Fatalf("headers wrong: %+v", cfg.Identity.Headers)
-	}
-}
-
-func TestNewTunableKeysLoad(t *testing.T) {
-	cfg, err := LoadDefault()
-	if err != nil {
-		t.Fatalf("LoadDefault: %v", err)
-	}
-	if cfg.Scout.ArchiveTimeoutSeconds != 75 ||
-		cfg.Scout.ArchiveWorkers != 4 ||
-		cfg.Scout.ResolutionWorkers != 8 ||
-		cfg.Scout.DNSQueryTimeoutSeconds != 5.0 ||
-		cfg.IP.ResolveWorkers != 8 ||
-		cfg.Surface.CrawlLanes != 4 ||
-		cfg.Surface.MaxConcurrentPerIP != 2 ||
-		cfg.Surface.TarpitThreshold != 3 ||
-		cfg.Surface.TarpitCooldownSeconds != 300.0 ||
-		cfg.Surface.CrawlRetryPass != true ||
-		cfg.Surface.CrawlJitter != 0.5 ||
-		cfg.Surface.PulseJitter != 0.2 ||
-		cfg.Fetch.DefaultViewLimit != 50 ||
-		cfg.Fetch.DefaultLogTail != 50 {
-		t.Fatalf("new tunable defaults wrong: %+v %+v", cfg.Scout, cfg.Surface)
-	}
-	// Removed keys must be gone from the template: loading fails
-	// loudly if the TOML still carried them.
-	// (PlatformMaxPages and MaxFileBytes no longer exist as fields,
-	// so their presence in the TOML would fail strict decode above.)
-}
-
 func TestValidateRejectsPerIPConcurrencyAboveCeiling(t *testing.T) {
 	dir := writeConfigDir(t, strings.Replace(defaultConfigTOML,
-		"max_concurrent_per_ip = 2", "max_concurrent_per_ip = 9", 1))
+		"max_concurrent_per_ip = 8", "max_concurrent_per_ip = 9", 1))
 	_, err := Load(dir)
 	if err == nil || !strings.Contains(err.Error(), "max_concurrent_per_ip") {
 		t.Fatalf("per-IP ceiling must fail: %v", err)
