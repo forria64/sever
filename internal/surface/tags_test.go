@@ -3,7 +3,7 @@ package surface
 import (
 	"testing"
 
-	"github.com/forria/sever/internal/signatures"
+	"github.com/forria64/sever/internal/signatures"
 )
 
 func tagSets() *signatures.Sets {

@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/forria/sever/internal/signatures"
+	"github.com/forria64/sever/internal/signatures"
 )
 
 func writeSignaturesDir(t *testing.T, toml string) string {

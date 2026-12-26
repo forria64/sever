@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/forria/sever/internal/signatures"
+	"github.com/forria64/sever/internal/signatures"
 )
 
 // TechHit is one detected technology: the label the pages table

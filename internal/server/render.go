@@ -6,7 +6,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/forria/sever/internal/store"
+	"github.com/forria64/sever/internal/store"
 )
 
 // rowsOf wraps a row list or error into the tool's three-value return.

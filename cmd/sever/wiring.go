@@ -3,11 +3,11 @@ package main
 import (
 	"time"
 
-	"github.com/forria/sever/internal/config"
-	"github.com/forria/sever/internal/fetch"
-	"github.com/forria/sever/internal/jobs"
-	"github.com/forria/sever/internal/nmap"
-	"github.com/forria/sever/internal/render"
+	"github.com/forria64/sever/internal/config"
+	"github.com/forria64/sever/internal/fetch"
+	"github.com/forria64/sever/internal/jobs"
+	"github.com/forria64/sever/internal/nmap"
+	"github.com/forria64/sever/internal/render"
 )
 
 // nmapScanner builds the production scanner; nil means the lane is

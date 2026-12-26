@@ -6,9 +6,9 @@ import (
 	"os"
 	"testing"
 
-	"github.com/forria/sever/internal/config"
-	"github.com/forria/sever/internal/jobs"
-	"github.com/forria/sever/internal/store"
+	"github.com/forria64/sever/internal/config"
+	"github.com/forria64/sever/internal/jobs"
+	"github.com/forria64/sever/internal/store"
 )
 
 // noopRunner is a no-op runner for the tool harness: the ops table

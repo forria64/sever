@@ -11,7 +11,7 @@ import (
 
 	"github.com/mxschmitt/playwright-go"
 
-	"github.com/forria/sever/internal/config"
+	"github.com/forria64/sever/internal/config"
 )
 
 // TestNewWithoutDriverFailsWithInstallHint pins the skip-loudly

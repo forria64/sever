@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/forria/sever/internal/fetch"
-	"github.com/forria/sever/internal/signatures"
+	"github.com/forria64/sever/internal/fetch"
+	"github.com/forria64/sever/internal/signatures"
 )
 
 // stubResolver answers per configured verdicts: addresses, NXDOMAIN,

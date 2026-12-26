@@ -3,7 +3,7 @@ package surface
 import (
 	"testing"
 
-	"github.com/forria/sever/internal/store"
+	"github.com/forria64/sever/internal/store"
 )
 
 func TestExtractURLParams(t *testing.T) {

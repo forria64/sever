@@ -109,7 +109,7 @@ The render lane and port scanning also fail soft when their external dependency 
 Install the latest release from GitHub:
 
 ```
-go install github.com/forria/sever/cmd/sever@latest
+go install github.com/forria64/sever/cmd/sever@latest
 ```
 
 The binary lands in your GOPATH bin as `sever`.
@@ -118,7 +118,7 @@ Put that directory on PATH.
 Or install from a local checkout:
 
 ```
-git clone https://github.com/forria/sever.git
+git clone https://github.com/forria64/sever.git
 cd sever
 go install ./cmd/sever
 ```

@@ -15,10 +15,10 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/forria/sever/internal/config"
-	"github.com/forria/sever/internal/jobs"
-	"github.com/forria/sever/internal/scope"
-	"github.com/forria/sever/internal/store"
+	"github.com/forria64/sever/internal/config"
+	"github.com/forria64/sever/internal/jobs"
+	"github.com/forria64/sever/internal/scope"
+	"github.com/forria64/sever/internal/store"
 )
 
 // Preamble is the RECON TARGET ONLY scope note carried in every tool

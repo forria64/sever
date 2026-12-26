@@ -9,7 +9,7 @@ import (
 
 	"github.com/mxschmitt/playwright-go"
 
-	"github.com/forria/sever/internal/fetch"
+	"github.com/forria64/sever/internal/fetch"
 )
 
 // abortBlockedByClient is Playwright's accepted abort error code for

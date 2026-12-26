@@ -28,8 +28,8 @@ import (
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/time/rate"
 
-	"github.com/forria/sever/internal/fetch"
-	"github.com/forria/sever/internal/signatures"
+	"github.com/forria64/sever/internal/fetch"
+	"github.com/forria64/sever/internal/signatures"
 )
 
 // labelLength is the random hex label length for probe names, the

@@ -12,9 +12,9 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/forria/sever/internal/catchall"
-	"github.com/forria/sever/internal/fetch"
-	"github.com/forria/sever/internal/signatures"
+	"github.com/forria64/sever/internal/catchall"
+	"github.com/forria64/sever/internal/fetch"
+	"github.com/forria64/sever/internal/signatures"
 )
 
 // Wordlist enumeration probes the supplied path candidates against

@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/forria/sever/internal/fetch"
-	"github.com/forria/sever/internal/signatures"
-	"github.com/forria/sever/internal/store"
+	"github.com/forria64/sever/internal/fetch"
+	"github.com/forria64/sever/internal/signatures"
+	"github.com/forria64/sever/internal/store"
 )
 
 // statsMiner records Page callbacks and counts Bundles.

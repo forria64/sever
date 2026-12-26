@@ -7,11 +7,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/forria/sever/internal/gate"
-	"github.com/forria/sever/internal/scope"
-	"github.com/forria/sever/internal/scout"
-	"github.com/forria/sever/internal/store"
-	"github.com/forria/sever/internal/surface"
+	"github.com/forria64/sever/internal/gate"
+	"github.com/forria64/sever/internal/scope"
+	"github.com/forria64/sever/internal/scout"
+	"github.com/forria64/sever/internal/store"
+	"github.com/forria64/sever/internal/surface"
 )
 
 // seedScopeHosts upserts exact in-scope hostnames and the apex into the

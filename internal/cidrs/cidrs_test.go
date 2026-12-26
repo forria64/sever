@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/forria/sever/internal/signatures"
+	"github.com/forria64/sever/internal/signatures"
 )
 
 // stubHTTP records the last URL and returns canned responses per URL.

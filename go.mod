@@ -1,4 +1,4 @@
-module github.com/forria/sever
+module github.com/forria64/sever
 
 go 1.26.0
 

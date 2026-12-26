@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/forria/sever/internal/signatures"
+	"github.com/forria64/sever/internal/signatures"
 )
 
 // RouteHit is one framework route with parameter shapes.

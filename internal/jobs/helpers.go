@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/forria/sever/internal/scout"
-	"github.com/forria/sever/internal/signatures"
-	"github.com/forria/sever/internal/store"
+	"github.com/forria64/sever/internal/scout"
+	"github.com/forria64/sever/internal/signatures"
+	"github.com/forria64/sever/internal/store"
 )
 
 // timeNow is the clock seam for the runner (tests inject a fixed clock

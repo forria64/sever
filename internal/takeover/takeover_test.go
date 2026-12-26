@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/forria/sever/internal/signatures"
+	"github.com/forria64/sever/internal/signatures"
 )
 
 func attribution() []signatures.AttributionEntry {

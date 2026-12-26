@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/forria/sever/internal/fetch"
-	"github.com/forria/sever/internal/render"
-	"github.com/forria/sever/internal/signatures"
+	"github.com/forria64/sever/internal/fetch"
+	"github.com/forria64/sever/internal/render"
+	"github.com/forria64/sever/internal/signatures"
 )
 
 // TestCrawlResolvesRedirectedPageAgainstFinalURL pins the static

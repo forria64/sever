@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/forria/sever/internal/config"
-	"github.com/forria/sever/internal/gate"
-	"github.com/forria/sever/internal/scope"
-	"github.com/forria/sever/internal/signatures"
-	"github.com/forria/sever/internal/store"
+	"github.com/forria64/sever/internal/config"
+	"github.com/forria64/sever/internal/gate"
+	"github.com/forria64/sever/internal/scope"
+	"github.com/forria64/sever/internal/signatures"
+	"github.com/forria64/sever/internal/store"
 )
 
 func evidenceTestRunner(t *testing.T) (*StageRunner, *store.DB) {

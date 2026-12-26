@@ -12,11 +12,11 @@ import (
 
 	"golang.org/x/net/html"
 
-	"github.com/forria/sever/internal/catchall"
-	"github.com/forria/sever/internal/fetch"
-	"github.com/forria/sever/internal/render"
-	"github.com/forria/sever/internal/signatures"
-	"github.com/forria/sever/internal/store"
+	"github.com/forria64/sever/internal/catchall"
+	"github.com/forria64/sever/internal/fetch"
+	"github.com/forria64/sever/internal/render"
+	"github.com/forria64/sever/internal/signatures"
+	"github.com/forria64/sever/internal/store"
 )
 
 // Limits captures the crawl knobs from config.

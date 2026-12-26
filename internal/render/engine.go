@@ -35,8 +35,8 @@ import (
 
 	"github.com/mxschmitt/playwright-go"
 
-	"github.com/forria/sever/internal/config"
-	"github.com/forria/sever/internal/fetch"
+	"github.com/forria64/sever/internal/config"
+	"github.com/forria64/sever/internal/fetch"
 )
 
 // egressGuardScript runs before page scripts in every frame and removes

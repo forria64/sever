@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/forria/sever/internal/fetch"
+	"github.com/forria64/sever/internal/fetch"
 )
 
 func pulseClient(t *testing.T, handler http.HandlerFunc) (*PulseChecker, string) {

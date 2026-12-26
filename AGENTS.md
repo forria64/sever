@@ -1,7 +1,7 @@
 # AGENTS.md
 
 Guidance for AI agents working in this repository.
-The module is `github.com/forria/sever`, a Go recon MCP server for bug bounty target reconnaissance.
+The module is `github.com/forria64/sever`, a Go recon MCP server for bug bounty target reconnaissance.
 Code paths in this file are relative to the workspace root.
 
 ## Commands

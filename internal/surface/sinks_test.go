@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/dop251/goja/ast"
-	"github.com/forria/sever/internal/signatures"
+	"github.com/forria64/sever/internal/signatures"
 )
 
 func testSinkSets() *signatures.Sets {
