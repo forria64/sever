@@ -1,0 +1,120 @@
+[
+  {
+    "name": "scout_scoped_starts_run",
+    "tool": "scout",
+    "domain": "example.com",
+    "in_scope": [
+      "shop.example.com",
+      "192.0.2.0/24"
+    ],
+    "want": {
+      "status": "started"
+    }
+  },
+  {
+    "name": "view_scope_slice",
+    "tool": "view_target",
+    "domain": "example.com",
+    "section": "scope",
+    "want": {
+      "rows": 2
+    }
+  },
+  {
+    "name": "scout_invalid_scope_refused",
+    "tool": "scout",
+    "domain": "example.com",
+    "in_scope": [
+      "merchant.other.org"
+    ],
+    "want": {
+      "outcome_status": "refused",
+      "outcome_reason": "invalid_scope"
+    }
+  },
+  {
+    "name": "scout_scoped_excludes_start",
+    "tool": "scout",
+    "domain": "example.com",
+    "in_scope": [
+      "*.example.com"
+    ],
+    "out_of_scope": [
+      "blog.example.com"
+    ],
+    "want": {
+      "status": "started"
+    }
+  },
+  {
+    "name": "view_scope_slice_with_exclude",
+    "tool": "view_target",
+    "domain": "example.com",
+    "section": "scope",
+    "want": {
+      "rows": 2
+    }
+  },
+  {
+    "name": "scout_apex_exclude_refused",
+    "tool": "scout",
+    "domain": "example.com",
+    "out_of_scope": [
+      "example.com"
+    ],
+    "want": {
+      "outcome_status": "refused",
+      "outcome_reason": "invalid_scope"
+    }
+  },
+  {
+    "name": "clear_requires_confirm",
+    "tool": "clear_targets",
+    "domain": "example.com",
+    "confirm": false,
+    "want": {
+      "outcome_status": "refused",
+      "outcome_reason": "confirm_required"
+    }
+  },
+  {
+    "name": "clear_with_confirm_deletes",
+    "tool": "clear_targets",
+    "domain": "example.com",
+    "confirm": true,
+    "want": {
+      "deleted": [
+        "example.com"
+      ]
+    }
+  },
+  {
+    "name": "list_after_clear",
+    "tool": "list_targets",
+    "want": {
+      "count": 0
+    }
+  },
+  {
+    "name": "log_event_creates_target",
+    "tool": "log_event",
+    "domain": "example.com",
+    "phase": "due-diligence",
+    "target": "api.example.com",
+    "event": "reviewed scope",
+    "observed": "flat wildcard allowed",
+    "want": {
+      "log_scope": "in-scope",
+      "log_source": "agent"
+    }
+  },
+  {
+    "name": "logs_agent_entry",
+    "tool": "logs",
+    "domain": "example.com",
+    "source": "agent",
+    "want": {
+      "events": 1
+    }
+  }
+]
