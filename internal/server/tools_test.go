@@ -301,7 +301,7 @@ func TestLogsNoRunsReturnsAgentEntries(t *testing.T) {
 	h := newHarness(t)
 	ctx := t.Context()
 	if _, _, err := h.server.logEvent(ctx, nil, logEventInput{
-		Domain: "example.com", Phase: "recon", Target: "api.example.com",
+		Domain: "example.com", Phase: "due-diligence", Target: "api.example.com",
 		Event: "reviewed scope", Observed: "flat wildcard allowed",
 	}); err != nil {
 		t.Fatalf("logEvent: %v", err)
@@ -410,7 +410,7 @@ func TestLogEventScopeUsesStoredAllowlist(t *testing.T) {
 		{"admin.example.com", store.LogScopeOutOfScope},
 	} {
 		_, out, err := h.server.logEvent(ctx, nil, logEventInput{
-			Domain: "example.com", Phase: "recon", Target: tc.target,
+			Domain: "example.com", Phase: "test", Target: tc.target,
 			Event: "probe", Observed: "none",
 		})
 		if err != nil {

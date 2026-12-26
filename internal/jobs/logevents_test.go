@@ -11,8 +11,10 @@ import (
 	"github.com/forria64/sever/internal/config"
 	"github.com/forria64/sever/internal/cve"
 	"github.com/forria64/sever/internal/fetch"
+	"github.com/forria64/sever/internal/pulse"
 	"github.com/forria64/sever/internal/scope"
 	"github.com/forria64/sever/internal/signatures"
+	"github.com/forria64/sever/internal/stagekit"
 	"github.com/forria64/sever/internal/store"
 )
 
@@ -51,7 +53,7 @@ func findServerEvent(t *testing.T, db *store.DB, runID int64, eventName string) 
 }
 
 func TestFormatSortedCounts(t *testing.T) {
-	got := formatSortedCounts(map[string]int{"warn": 2, "info": 1})
+	got := stagekit.FormatSortedCounts(map[string]int{"warn": 2, "info": 1})
 	if got != "info=1, warn=2" {
 		t.Fatalf("formatSortedCounts = %q", got)
 	}
@@ -116,8 +118,19 @@ func TestStagePulseEmptyLogsSummary(t *testing.T) {
 		Config: cfg, Sigs: &signatures.Sets{}, Fetch: client, Logger: slog.Default(),
 	}}
 	progress := Progress{Store: db, RunID: runID, Logger: slog.Default()}
-	if err := runner.stagePulse(context.Background(), db, Domain("example.com"), runID,
-		progress, nil, nil); err != nil {
+	if err := pulse.Run(context.Background(), pulse.StageInput{
+		DB: db, RunID: runID, Target: "example.com", Progress: progress,
+		Fetch: client, Sigs: runner.Deps.Sigs, Logger: slog.Default(),
+		Limits: pulse.StageLimits{
+			URLsCap:           cfg.Surface.PulseURLsCap,
+			HostCap:           cfg.Surface.PulseHostCap,
+			UnknownHosts:      cfg.Surface.PulseUnknownHosts,
+			RequestsPerSecond: cfg.Surface.PulseRequestsPerSecond,
+			Burst:             cfg.Surface.Burst,
+			Jitter:            cfg.Surface.PulseJitter,
+			MaxWorkers:        cfg.Surface.PulseMaxWorkers,
+		},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	event := findServerEvent(t, db, runID, "pulse done")

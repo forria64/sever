@@ -563,11 +563,9 @@ const (
 // Engagement phase values carried by agent log entries.
 const (
 	LogPhaseDueDiligence = "due-diligence"
-	LogPhaseRecon        = "recon"
 	LogPhaseCapture      = "capture"
 	LogPhaseTest         = "test"
-	LogPhaseVerification = "verification"
-	LogPhaseSubmission   = "submission"
+	LogPhaseReport       = "report"
 )
 
 // Scope verdicts derived for agent log entries.

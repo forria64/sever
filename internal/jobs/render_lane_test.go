@@ -14,13 +14,13 @@ import (
 	"time"
 
 	"github.com/forria64/sever/internal/config"
+	"github.com/forria64/sever/internal/extract"
 	"github.com/forria64/sever/internal/fetch"
 	"github.com/forria64/sever/internal/gate"
 	"github.com/forria64/sever/internal/render"
 	"github.com/forria64/sever/internal/scope"
 	"github.com/forria64/sever/internal/signatures"
 	"github.com/forria64/sever/internal/store"
-	"github.com/forria64/sever/internal/surface"
 )
 
 // surfaceTestRunner builds a StageRunner and store wired to a fixture
@@ -252,7 +252,7 @@ func TestRecordingMinerPageRoutesAttributedToPageURL(t *testing.T) {
 	db, miner, ctx := newBlobRecordingMiner(t, nil, 0)
 	miner.Page(ctx, store.Page{
 		Hostname: "example.com", URL: "https://example.com/", StatusCode: 200,
-	}, surface.Harvested{Routes: []surface.RouteHit{{
+	}, extract.Harvested{Routes: []extract.RouteHit{{
 		Route: "/shop/:id", Params: ":id", Framework: "nextjs",
 	}}})
 	rows, err := db.ListRoutes(ctx, 10)
@@ -268,7 +268,7 @@ func TestRecordingMinerPageRoutesAttributedToPageURL(t *testing.T) {
 	if err != nil || len(params) != 1 {
 		t.Fatalf("params = %+v, err %v; want the route path parameter", params, err)
 	}
-	if params[0].Name != "id" || params[0].Location != surface.ParamLocationPath ||
+	if params[0].Name != "id" || params[0].Location != extract.ParamLocationPath ||
 		params[0].SourceURL != "https://example.com/" {
 		t.Fatalf("route param row wrong: %+v", params[0])
 	}

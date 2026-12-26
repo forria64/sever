@@ -4,7 +4,6 @@ import (
 	"net/netip"
 	"testing"
 
-	"github.com/forria64/sever/internal/config"
 	"github.com/forria64/sever/internal/signatures"
 )
 
@@ -128,7 +127,7 @@ func TestAbsenceEqualsCustomer(t *testing.T) {
 // with the wildcard signal and never probed, force lists included.
 func TestWildcardPatternRecordedNeverProbed(t *testing.T) {
 	classifier := NewClassifier(attribution())
-	policy := NewPolicy(config.GateConfig{
+	policy := NewPolicy(PolicyOptions{
 		ForceActive: []string{"*.example.com"},
 	}, nil)
 	decision := policy.Apply(classifier.Classify(Input{
@@ -161,7 +160,7 @@ func TestPrivateRangeAlwaysPrivate(t *testing.T) {
 }
 
 func TestPolicyTable(t *testing.T) {
-	policy := NewPolicy(config.GateConfig{}, nil)
+	policy := NewPolicy(PolicyOptions{}, nil)
 	cases := []struct {
 		class Class
 		want  Action
@@ -185,7 +184,7 @@ func TestPolicyTable(t *testing.T) {
 // a content catch-all match defaults to record-only, but the operator
 // knows the target and force_active promotes it to a full crawl.
 func TestCatchAllForceListOverride(t *testing.T) {
-	policy := NewPolicy(config.GateConfig{
+	policy := NewPolicy(PolicyOptions{
 		ForceActive: []string{"mirror.example.com"},
 	}, nil)
 	promoted := policy.Apply(Decision{
@@ -200,7 +199,7 @@ func TestCatchAllForceListOverride(t *testing.T) {
 	if unlisted.Action != ActionRecord {
 		t.Fatalf("catchall default must be record-only: %q", unlisted.Action)
 	}
-	inactivePolicy := NewPolicy(config.GateConfig{
+	inactivePolicy := NewPolicy(PolicyOptions{
 		ForceInactive: []string{"mirror.example.com"},
 	}, nil)
 	suppressed := inactivePolicy.Apply(Decision{
@@ -212,7 +211,7 @@ func TestCatchAllForceListOverride(t *testing.T) {
 }
 
 func TestForceListsOverride(t *testing.T) {
-	policy := NewPolicy(config.GateConfig{
+	policy := NewPolicy(PolicyOptions{
 		ForceActive:   []string{"platform.example.com"},
 		ForceInactive: []string{"shop.example.com"},
 	}, nil)
@@ -306,7 +305,7 @@ func TestPolicyResolvedCIDRExclude(t *testing.T) {
 		fakeScope: fakeScope{allowed: map[string]bool{"shop.example.com": true}},
 		exclude:   exclude,
 	}
-	policy := NewPolicy(config.GateConfig{}, scope)
+	policy := NewPolicy(PolicyOptions{}, scope)
 
 	inRange := policy.ApplyResolved(
 		Decision{Hostname: "shop.example.com", Class: ClassCustomer},
@@ -322,7 +321,7 @@ func TestPolicyResolvedCIDRExclude(t *testing.T) {
 	}
 
 	// Scope beats force lists on the IP side too.
-	forced := NewPolicy(config.GateConfig{ForceActive: []string{"shop.example.com"}}, scope)
+	forced := NewPolicy(PolicyOptions{ForceActive: []string{"shop.example.com"}}, scope)
 	stillOut := forced.ApplyResolved(
 		Decision{Hostname: "shop.example.com", Class: ClassPlatform},
 		[]netip.Addr{netip.MustParseAddr("198.51.100.7")})
@@ -358,7 +357,7 @@ func TestPolicyScopeOverlay(t *testing.T) {
 		"shop.example.com": true,
 	}}
 
-	policy := NewPolicy(config.GateConfig{}, scope)
+	policy := NewPolicy(PolicyOptions{}, scope)
 	out := policy.Apply(Decision{Hostname: "blog.example.com", Class: ClassCustomer})
 	if out.Action != ActionOutOfScope {
 		t.Fatalf("out-of-scope host must read out_of_scope: %q", out.Action)
@@ -370,14 +369,14 @@ func TestPolicyScopeOverlay(t *testing.T) {
 
 	// Scope rejects even force-active hosts: the overlay sits before
 	// the force lists.
-	forced := NewPolicy(config.GateConfig{ForceActive: []string{"blog.example.com"}}, scope)
+	forced := NewPolicy(PolicyOptions{ForceActive: []string{"blog.example.com"}}, scope)
 	suppressed := forced.Apply(Decision{Hostname: "blog.example.com", Class: ClassPlatform})
 	if suppressed.Action != ActionOutOfScope {
 		t.Fatalf("scope must beat force_active: %q", suppressed.Action)
 	}
 
 	// Private and wildcard guards sit before the overlay.
-	private := NewPolicy(config.GateConfig{}, scope)
+	private := NewPolicy(PolicyOptions{}, scope)
 	privateDecision := private.Apply(Decision{Hostname: "blog.example.com", Class: ClassPrivate})
 	if privateDecision.Action != ActionRecord {
 		t.Fatalf("private must stay record: %q", privateDecision.Action)

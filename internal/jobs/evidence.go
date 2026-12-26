@@ -3,15 +3,14 @@ package jobs
 import (
 	"context"
 	"net/url"
-	"sort"
 	"strconv"
 	"strings"
 
-	"github.com/forria64/sever/internal/gate"
+	"github.com/forria64/sever/internal/extract"
 	"github.com/forria64/sever/internal/scope"
 	"github.com/forria64/sever/internal/scout"
+	"github.com/forria64/sever/internal/stagekit"
 	"github.com/forria64/sever/internal/store"
-	"github.com/forria64/sever/internal/surface"
 )
 
 // seedScopeHosts upserts exact in-scope hostnames and the apex into the
@@ -57,126 +56,6 @@ func (r *StageRunner) seedScopeHosts(
 	return nil
 }
 
-// prioritizedProbeHosts returns the run's crawlable, non-dormant hosts
-// ordered api/graphql-tagged first, then alphabetical. A failed tag
-// read logs a warning under stage and leaves the alphabetical order.
-func prioritizedProbeHosts(
-	ctx context.Context, db *store.DB, decisions []gate.Decision,
-	progress Progress, stage, target string,
-) ([]string, error) {
-	hosts := splitGateHosts(decisions)
-	dormant, err := db.DormantHostnames(ctx, maxListRows)
-	if err != nil {
-		return nil, err
-	}
-	hosts = dropDormant(hosts, dormant)
-	tagPriority := map[string]bool{}
-	if tags, tagErr := db.ListHostTags(ctx, "", maxListRows); tagErr != nil {
-		progress.Logf(ctx, stage, "warn", target,
-			"host tag read failed", "%s host priority disabled: %v", stage, tagErr)
-	} else {
-		for _, row := range tags {
-			if row.Tag == "api" || row.Tag == "graphql" {
-				tagPriority[strings.ToLower(row.Hostname)] = true
-			}
-		}
-	}
-	sort.SliceStable(hosts, func(i, j int) bool {
-		pi := tagPriority[strings.ToLower(hosts[i])]
-		pj := tagPriority[strings.ToLower(hosts[j])]
-		if pi != pj {
-			return pi
-		}
-		return hosts[i] < hosts[j]
-	})
-	return hosts, nil
-}
-
-// stageSpec probes well-known API spec paths on crawlable hosts and
-// persists specs, routes, parameters, and api tags.
-func (r *StageRunner) stageSpec(
-	ctx context.Context, db *store.DB, domain Domain, runID int64,
-	progress Progress, decisions []gate.Decision, matcher scope.Matcher,
-) error {
-	cfg := r.Deps.Config.Surface
-	if !cfg.SpecProbeEnabled {
-		progress.SetStage(ctx, "spec", 0, 0)
-		return nil
-	}
-	hosts, err := prioritizedProbeHosts(ctx, db, decisions, progress, "spec", string(domain))
-	if err != nil {
-		return err
-	}
-	if cfg.SpecProbeMaxHosts > 0 && len(hosts) > cfg.SpecProbeMaxHosts {
-		progress.Logf(ctx, "spec", "warn", string(domain), "spec host cap applied",
-			"%d of %d hosts", cfg.SpecProbeMaxHosts, len(hosts))
-	}
-	progress.SetStage(ctx, "spec", 0, len(hosts))
-	findings := surface.ProbeSpecs(ctx, r.Deps.Fetch, r.Deps.Sigs, surface.SpecProbeLimits{
-		Enabled:           cfg.SpecProbeEnabled,
-		MaxHosts:          cfg.SpecProbeMaxHosts,
-		MaxPathsPerHost:   cfg.SpecProbePathsPerHost,
-		MaxBodyBytes:      cfg.SpecBodyMaxBytes,
-		MaxRoutes:         cfg.MaxSpecRoutes,
-		MaxParamsPerRoute: cfg.MaxSpecParamsPerRoute,
-		RatePerSecond:     cfg.MaxRequestsPerSecond,
-		Burst:             cfg.Burst,
-		Jitter:            cfg.CrawlJitter,
-	}, hosts, func(host string) bool { return matcher.MatchesHost(host) })
-	paramsCap := cfg.MaxParamsPerSource
-	processed := 0
-	for _, finding := range findings {
-		spec := finding.Spec
-		if err := db.UpsertSpec(ctx, spec, runID); err != nil {
-			progress.SetStage(ctx, "spec", processed, len(hosts))
-			return err
-		}
-		for _, route := range finding.Routes {
-			route.SpecURL = spec.URL
-			if err := db.UpsertSpecRoute(ctx, route, runID); err != nil {
-				progress.SetStage(ctx, "spec", processed, len(hosts))
-				return err
-			}
-		}
-		seenParams := map[string]bool{}
-		for _, param := range finding.Params {
-			key := param.Name + "\x00" + param.Location
-			if seenParams[key] || (paramsCap > 0 && len(seenParams) >= paramsCap) {
-				continue
-			}
-			seenParams[key] = true
-			param.Hostname = spec.Hostname
-			param.SourceURL = spec.URL
-			if err := db.UpsertParam(ctx, param, runID); err != nil {
-				progress.SetStage(ctx, "spec", processed, len(hosts))
-				return err
-			}
-		}
-		for _, hit := range finding.Endpoints {
-			host, _ := endpointHostAndPath(hit.Endpoint, spec.URL)
-			inScope := hit.InScope || matcher.MatchesHost(host)
-			if err := db.UpsertEndpoint(ctx, hit.Endpoint, spec.URL, inScope, runID); err != nil {
-				progress.SetStage(ctx, "spec", processed, len(hosts))
-				return err
-			}
-		}
-		if finding.Parsed {
-			if err := db.UpsertHostTag(ctx, store.HostTagRow{
-				Hostname: spec.Hostname, Tag: "api", Source: "spec",
-			}, runID); err != nil {
-				progress.SetStage(ctx, "spec", processed, len(hosts))
-				return err
-			}
-		}
-		processed++
-		progress.SetStage(ctx, "spec", processed, len(hosts))
-	}
-	progress.SetStage(ctx, "spec", len(hosts), len(hosts))
-	progress.Logf(ctx, "spec", "info", string(domain), "spec probe done",
-		"%d hosts, %d findings", len(hosts), len(findings))
-	return nil
-}
-
 // refreshHostTags derives and replaces host tags from crawl, form,
 // route, endpoint, enum, and spec existence evidence plus DNS CNAMEs
 // and ports. Tags are derived current state: tags that disappeared
@@ -184,7 +63,7 @@ func (r *StageRunner) stageSpec(
 // original first_run_id so delta reporting does not re-report them.
 func (r *StageRunner) refreshHostTags(ctx context.Context, db *store.DB, runID int64) error {
 	deps := r.Deps
-	subdomains, err := db.ListSubdomains(ctx, "", maxListRows)
+	subdomains, err := db.ListSubdomains(ctx, "", stagekit.MaxListRows)
 	if err != nil {
 		return err
 	}
@@ -200,7 +79,7 @@ func (r *StageRunner) refreshHostTags(ctx context.Context, db *store.DB, runID i
 		}
 		pathsByHost[host] = append(pathsByHost[host], path)
 	}
-	endpoints, err := db.ListEndpoints(ctx, "", maxListRows)
+	endpoints, err := db.ListEndpoints(ctx, "", stagekit.MaxListRows)
 	if err != nil {
 		return err
 	}
@@ -208,21 +87,21 @@ func (r *StageRunner) refreshHostTags(ctx context.Context, db *store.DB, runID i
 		host, path := endpointHostAndPath(endpoint.Endpoint, endpoint.BundleURL)
 		addPath(host, path)
 	}
-	routes, err := db.ListRoutes(ctx, maxListRows)
+	routes, err := db.ListRoutes(ctx, stagekit.MaxListRows)
 	if err != nil {
 		return err
 	}
 	for _, route := range routes {
-		addPath(surface.URLHost(route.BundleURL), route.Route)
+		addPath(extract.URLHost(route.BundleURL), route.Route)
 	}
-	forms, err := db.ListForms(ctx, "", maxListRows)
+	forms, err := db.ListForms(ctx, "", stagekit.MaxListRows)
 	if err != nil {
 		return err
 	}
 	for _, form := range forms {
-		addPath(surface.URLHost(form.PageURL), surface.URLPath(form.Action))
+		addPath(extract.URLHost(form.PageURL), extract.URLPath(form.Action))
 	}
-	enumPaths, err := db.ListEnumPaths(ctx, "", maxListRows)
+	enumPaths, err := db.ListEnumPaths(ctx, "", stagekit.MaxListRows)
 	if err != nil {
 		return err
 	}
@@ -230,7 +109,7 @@ func (r *StageRunner) refreshHostTags(ctx context.Context, db *store.DB, runID i
 		addPath(hit.Hostname, hit.Path)
 	}
 	cnames := map[string][]string{}
-	dnsRecords, err := db.ListDNS(ctx, "CNAME", maxListRows)
+	dnsRecords, err := db.ListDNS(ctx, "CNAME", stagekit.MaxListRows)
 	if err != nil {
 		return err
 	}
@@ -246,7 +125,7 @@ func (r *StageRunner) refreshHostTags(ctx context.Context, db *store.DB, runID i
 		}
 		portsByHost[host] = append(portsByHost[host], port)
 	}
-	ports, err := db.ListPorts(ctx, "", maxListRows)
+	ports, err := db.ListPorts(ctx, "", stagekit.MaxListRows)
 	if err != nil {
 		return err
 	}
@@ -255,7 +134,7 @@ func (r *StageRunner) refreshHostTags(ctx context.Context, db *store.DB, runID i
 			addPort(host, port.Port)
 		}
 	}
-	ipRecords, err := db.ListIPRecords(ctx, "", maxListRows)
+	ipRecords, err := db.ListIPRecords(ctx, "", stagekit.MaxListRows)
 	if err != nil {
 		return err
 	}
@@ -268,7 +147,7 @@ func (r *StageRunner) refreshHostTags(ctx context.Context, db *store.DB, runID i
 		}
 	}
 	specHosts := map[string]bool{}
-	specs, err := db.ListSpecs(ctx, "", maxListRows)
+	specs, err := db.ListSpecs(ctx, "", stagekit.MaxListRows)
 	if err != nil {
 		return err
 	}
@@ -282,7 +161,7 @@ func (r *StageRunner) refreshHostTags(ctx context.Context, db *store.DB, runID i
 		for _, ip := range row.IPs {
 			portsForHost = append(portsForHost, portsByIP[ip]...)
 		}
-		hits := surface.DeriveHostTags(host, pathsByHost[host], cnames[host],
+		hits := extract.DeriveHostTags(host, pathsByHost[host], cnames[host],
 			portsForHost, deps.Sigs)
 		for _, hit := range hits {
 			tagRows = append(tagRows, store.HostTagRow{
@@ -303,5 +182,5 @@ func endpointHostAndPath(endpoint, bundleURL string) (string, string) {
 	if err == nil && parsed.Host != "" {
 		return parsed.Hostname(), parsed.Path
 	}
-	return surface.URLHost(bundleURL), endpoint
+	return extract.URLHost(bundleURL), endpoint
 }

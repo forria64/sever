@@ -224,7 +224,7 @@
     "name": "log_event_creates_target",
     "tool": "log_event",
     "domain": "example.com",
-    "phase": "recon",
+    "phase": "due-diligence",
     "target": "api.example.com",
     "event": "reviewed scope",
     "observed": "flat wildcard allowed",

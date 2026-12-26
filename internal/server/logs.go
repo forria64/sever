@@ -20,8 +20,8 @@ import (
 
 func validLogPhase(value string) bool {
 	switch value {
-	case store.LogPhaseDueDiligence, store.LogPhaseRecon, store.LogPhaseCapture,
-		store.LogPhaseTest, store.LogPhaseVerification, store.LogPhaseSubmission:
+	case store.LogPhaseDueDiligence, store.LogPhaseCapture, store.LogPhaseTest,
+		store.LogPhaseReport:
 		return true
 	}
 	return false
@@ -55,7 +55,7 @@ func validLogLevel(value string) bool {
 // derived by the server from the accepted target scope.
 type logEventInput struct {
 	Domain   string         `json:"domain" jsonschema:"the target domain"`
-	Phase    string         `json:"phase" jsonschema:"due-diligence | recon | capture | test | verification | submission"`
+	Phase    string         `json:"phase" jsonschema:"due-diligence | capture | test | report"`
 	Target   string         `json:"target" jsonschema:"the exact asset touched: host, URL, or IP"`
 	Event    string         `json:"event" jsonschema:"what was done, one sentence"`
 	Observed string         `json:"observed" jsonschema:"what came back, facts only"`
@@ -84,8 +84,8 @@ func (s *Server) logEvent(
 	}
 	if !validLogPhase(input.Phase) {
 		return refusedResult(ReasonInvalidVocabulary, string(domain),
-			fmt.Sprintf("invalid phase %q; valid values: due-diligence, recon, "+
-				"capture, test, verification, submission", input.Phase)), logEventOutput{}, nil
+			fmt.Sprintf("invalid phase %q; valid values: due-diligence, capture, "+
+				"test, report", input.Phase)), logEventOutput{}, nil
 	}
 	target := strings.TrimSpace(input.Target)
 	event := strings.TrimSpace(input.Event)
@@ -96,12 +96,12 @@ func (s *Server) logEvent(
 	}
 	if len(target)+len(event)+len(observed) > s.Config.Logs.MaxEntryBytes {
 		return refusedResult(ReasonInvalidInput, string(domain),
-			fmt.Sprintf("entry exceeds %d bytes", s.Config.Logs.MaxEntryBytes)),
+				fmt.Sprintf("entry exceeds %d bytes", s.Config.Logs.MaxEntryBytes)),
 			logEventOutput{}, nil
 	}
 	if len(input.Refs) > s.Config.Logs.MaxRefs {
 		return refusedResult(ReasonInvalidInput, string(domain),
-			fmt.Sprintf("at most %d refs allowed", s.Config.Logs.MaxRefs)),
+				fmt.Sprintf("at most %d refs allowed", s.Config.Logs.MaxRefs)),
 			logEventOutput{}, nil
 	}
 	refs := make([]store.LogRef, 0, len(input.Refs))

@@ -51,8 +51,7 @@ config.
   progress is in `target_status`.
 - `log_event` - append one agent entry to the target log: `phase`,
   `target`, `event`, `observed`, and optional `refs` as `{kind, value}`
-  objects. `phase` is one of due-diligence, recon, capture, test,
-  verification, or submission. Scope is derived from the accepted
+  objects. `phase` is one of due-diligence, capture, test, or report. Scope is derived from the accepted
   target scope as `in-scope`, `out-of-scope`, or `passive`; the server
   assigns `id` and `ts`. Entries over the `[logs]` byte, ref-count, or
   ref-field caps are refused with `invalid_input`. Log rows persist

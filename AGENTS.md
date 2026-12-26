@@ -32,8 +32,8 @@ flowchart TB
 
     cmd["cmd/sever: entrypoint + composition root"]:::existing
     server["internal/server: eight MCP tool handlers"]:::existing
-    jobs["internal/jobs: run lifecycle, spec, enum, pulse"]:::existing
-    stages["pipeline stages: scout, ip, catchall, surface, takeover, nmap, cve"]:::existing
+    jobs["internal/jobs: run lifecycle"]:::existing
+    stages["pipeline stages: scout, ip, catchall, surface, spec, enum, pulse, takeover, nmap, cve"]:::existing
     render["internal/render: optional headless render lane"]:::existing
     foundations["shared foundations: gate, scope, cidrs, signatures, store, fetch, config"]:::existing
 
@@ -47,13 +47,13 @@ flowchart TB
     render -->|"uses config and fetch"| foundations
 ```
 
-`spec`, `enum`, and `pulse` are stage logic owned by `internal/jobs` with helpers in `internal/surface`.
+`spec`, `enum`, and `pulse` are stage packages with their own drivers; `jobs` owns only run lifecycle and orchestration through the shared `internal/stagekit` seam.
 The seam between jobs and stages is the `jobs.Runner` interface; tests substitute no-op runners.
 
 | Scope | Import boundary |
 |-------|-----------------|
 | `internal/jobs` | must NOT import `internal/server` |
-| Stage packages (`scout`, `gate`, `ip`, `catchall`, `surface`, `takeover`, `nmap`, `cve`) | must NOT import `internal/jobs` |
+| Stage and support packages (`scout`, `gate`, `ip`, `catchall`, `surface`, `spec`, `enum`, `pulse`, `takeover`, `nmap`, `cve`, `extract`, `pacing`, `stagekit`) | must NOT import `internal/jobs` |
 | `internal/config` and `internal/signatures` | import NOTHING internal |
 | `internal/render` | may import only `internal/config` and `internal/fetch` internally |
 

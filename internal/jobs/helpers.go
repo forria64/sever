@@ -2,7 +2,6 @@ package jobs
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net"
 	"strings"
@@ -10,6 +9,7 @@ import (
 
 	"github.com/forria64/sever/internal/scout"
 	"github.com/forria64/sever/internal/signatures"
+	"github.com/forria64/sever/internal/stagekit"
 	"github.com/forria64/sever/internal/store"
 )
 
@@ -21,29 +21,6 @@ var timeNow = time.Now
 // candidate pass.
 const dnsQueryTimeout = 10 * time.Second
 
-// isTypedNXDomain reports whether the resolve error is the typed
-// NXDOMAIN kind - genuine "name does not exist", never a transport
-// failure. Timeouts and server failures are not absence evidence.
-func isTypedNXDomain(err error) bool {
-	if err == nil {
-		return false
-	}
-	var resolveErr *scout.ResolveError
-	if !errors.As(err, &resolveErr) {
-		return false
-	}
-	return resolveErr.Kind == scout.ErrorNXDomain
-}
-
-// isNXDomainErrorText classifies a fetch error string as DNS absence:
-// the crawl records `dial tcp: lookup <host>: no such host` (or the
-// resolver's nxdomain wording) when the host is dead. Server failures
-// and timeouts are transport noise and never match.
-func isNXDomainErrorText(errorText string) bool {
-	lower := strings.ToLower(errorText)
-	return strings.Contains(lower, "no such host") || strings.Contains(lower, "nxdomain")
-}
-
 // resolutionStatus classifies one ip-stage lookup outcome for the
 // resolution partition: typed NXDOMAIN (and the stdlib text spelling
 // for non-typed test resolvers) is absence, any other error or an
@@ -52,7 +29,7 @@ func resolutionStatus(err error, addrs []net.IPAddr) string {
 	if err == nil && len(addrs) > 0 {
 		return "resolves"
 	}
-	if err != nil && (isTypedNXDomain(err) || isNXDomainErrorText(err.Error())) {
+	if err != nil && (stagekit.IsTypedNXDomain(err) || stagekit.IsNXDomainErrorText(err.Error())) {
 		return "nxdomain"
 	}
 	return "error"
@@ -101,21 +78,6 @@ func mailReplacementRecords(
 		})
 	}
 	return records
-}
-
-// isSchemeFallbackErrorText classifies a host pulse failure as worth
-// one http:// retry: a refused port, the TLS-against-plaintext shapes
-// (https spoken to an http-only endpoint), or the stdlib's
-// plaintext-over-https response shape. DNS absence never matches -
-// the dormancy branch consumes that error from the first attempt, and
-// a dead name earns no second request. A clean 4xx/5xx never matches
-// either - an answered server is not a scheme problem.
-func isSchemeFallbackErrorText(errorText string) bool {
-	lower := strings.ToLower(errorText)
-	return strings.Contains(lower, "connection refused") ||
-		strings.Contains(lower, "first record does not look like a tls handshake") ||
-		strings.Contains(lower, "tls: handshake failure") ||
-		strings.Contains(lower, "server gave http response to https client")
 }
 
 // hostingLabel returns the ASN org name when it contains any operator

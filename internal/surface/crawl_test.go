@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/forria64/sever/internal/extract"
 	"github.com/forria64/sever/internal/fetch"
 	"github.com/forria64/sever/internal/render"
 	"github.com/forria64/sever/internal/signatures"
@@ -42,7 +43,7 @@ func TestCrawlResolvesRedirectedPageAgainstFinalURL(t *testing.T) {
 		MaxDepth: 1, MaxPagesPerHost: 5, MaxLinksPerPage: 10,
 		RatePerSecond: 100, Burst: 10,
 	}, miner, nil, 0)
-	if err := crawler.Crawl(context.Background(), URLHost(target.URL), target.URL+"/start"); err != nil {
+	if err := crawler.Crawl(context.Background(), extract.URLHost(target.URL), target.URL+"/start"); err != nil {
 		t.Fatalf("Crawl: %v", err)
 	}
 	if len(miner.pages) == 0 {
@@ -68,7 +69,7 @@ func TestCrawlResolvesRedirectedPageAgainstFinalURL(t *testing.T) {
 	}
 	foundParam := false
 	for _, param := range root.Params {
-		if param.Name == "locale" && param.Location == ParamLocationQuery {
+		if param.Name == "locale" && param.Location == extract.ParamLocationQuery {
 			foundParam = true
 		}
 	}
@@ -103,7 +104,7 @@ func TestCrawlSharedThrottlePacesStaticFetches(t *testing.T) {
 	crawler.SharedThrottle = shared
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
-	if err := crawler.Crawl(ctx, URLHost(target.URL), target.URL+"/"); err == nil {
+	if err := crawler.Crawl(ctx, extract.URLHost(target.URL), target.URL+"/"); err == nil {
 		t.Fatal("crawl ignored the shared render throttle")
 	}
 }
@@ -136,7 +137,7 @@ func TestCrawlSharedThrottlePacesRobotsFetch(t *testing.T) {
 	crawler.SharedThrottle = shared
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
-	if err := crawler.Crawl(ctx, URLHost(target.URL), target.URL+"/"); err == nil {
+	if err := crawler.Crawl(ctx, extract.URLHost(target.URL), target.URL+"/"); err == nil {
 		t.Fatal("robots fetch ignored the shared render throttle")
 	}
 	if requests.Load() != 0 {

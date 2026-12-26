@@ -23,6 +23,7 @@ import (
 	"github.com/forria64/sever/internal/config"
 	"github.com/forria64/sever/internal/fetch"
 	"github.com/forria64/sever/internal/scope"
+	"github.com/forria64/sever/internal/stagekit"
 	"github.com/forria64/sever/internal/store"
 )
 
@@ -153,7 +154,7 @@ type TargetHeaders interface {
 // entries so callers can distinguish a resumed scope from the apex
 // default.
 func storedScopeMatcher(ctx context.Context, db *store.DB, apex string) (scope.Matcher, int, error) {
-	stored, err := db.ListScope(ctx, "", maxListRows)
+	stored, err := db.ListScope(ctx, "", stagekit.MaxListRows)
 	if err != nil {
 		return scope.Matcher{}, 0, err
 	}

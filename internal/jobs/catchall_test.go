@@ -211,8 +211,8 @@ func TestCatchallDemotionHonorsForceLists(t *testing.T) {
 
 // The next two helpers exist only to shape the gate config and the
 // matcher the test needs; both are direct seams over production types.
-func gateConfigWithForceLists(active, inactive []string) config.GateConfig {
-	return config.GateConfig{ForceActive: active, ForceInactive: inactive}
+func gateConfigWithForceLists(active, inactive []string) gate.PolicyOptions {
+	return gate.PolicyOptions{ForceActive: active, ForceInactive: inactive}
 }
 
 func zeroMatcherForTest() scope.Matcher {

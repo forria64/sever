@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/forria64/sever/internal/extract"
 	"github.com/forria64/sever/internal/fetch"
 	"github.com/forria64/sever/internal/signatures"
 	"github.com/forria64/sever/internal/store"
@@ -19,7 +20,7 @@ type statsMiner struct {
 	bundles int
 }
 
-func (m *statsMiner) Page(_ context.Context, _ store.Page, _ Harvested) { m.pages++ }
+func (m *statsMiner) Page(_ context.Context, _ store.Page, _ extract.Harvested) { m.pages++ }
 func (m *statsMiner) Bundle(_ context.Context, _, _ string, _ []byte, _ int, _ bool, _ string) {
 	m.bundles++
 }
@@ -62,7 +63,7 @@ func TestCrawlReportsPerHostStats(t *testing.T) {
 		truncatedEvents++
 	}
 
-	host := URLHost(server.URL)
+	host := extract.URLHost(server.URL)
 	if err := crawler.Crawl(context.Background(), host, server.URL+"/"); err != nil {
 		t.Fatalf("crawl: %v", err)
 	}
@@ -131,7 +132,7 @@ func TestCrawlReportsTruncation(t *testing.T) {
 		events = append(events, truncEvent{host: gotHost, truncated: truncated})
 	}
 
-	host := URLHost(server.URL)
+	host := extract.URLHost(server.URL)
 	if err := crawler.Crawl(context.Background(), host, server.URL+"/"); err != nil {
 		t.Fatalf("crawl: %v", err)
 	}
@@ -186,7 +187,7 @@ func TestCrawlDepthBlockedCounted(t *testing.T) {
 	}, miner, nil, 0)
 	crawler.OnStats = func(_ context.Context, got CrawlStats) { stats = append(stats, got) }
 
-	if err := crawler.Crawl(context.Background(), URLHost(server.URL), server.URL+"/"); err != nil {
+	if err := crawler.Crawl(context.Background(), extract.URLHost(server.URL), server.URL+"/"); err != nil {
 		t.Fatalf("crawl: %v", err)
 	}
 	// /mid is depth 1: its /deep link hits the depth guard.
@@ -225,7 +226,7 @@ func TestCrawlCountsDuplicateDocLinksOnce(t *testing.T) {
 	}, miner, nil, 0)
 	crawler.OnStats = func(_ context.Context, got CrawlStats) { stats = append(stats, got) }
 
-	if err := crawler.Crawl(context.Background(), URLHost(server.URL), server.URL+"/"); err != nil {
+	if err := crawler.Crawl(context.Background(), extract.URLHost(server.URL), server.URL+"/"); err != nil {
 		t.Fatalf("crawl: %v", err)
 	}
 	if len(stats) != 1 || stats[0].Truncated.Docs != 1 {

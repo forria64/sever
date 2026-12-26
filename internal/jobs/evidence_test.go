@@ -11,6 +11,7 @@ import (
 	"github.com/forria64/sever/internal/gate"
 	"github.com/forria64/sever/internal/scope"
 	"github.com/forria64/sever/internal/signatures"
+	"github.com/forria64/sever/internal/stagekit"
 	"github.com/forria64/sever/internal/store"
 )
 
@@ -181,7 +182,7 @@ func TestPrioritizedProbeHostsOrdersTaggedAndDropsDormant(t *testing.T) {
 		decisions = append(decisions, gate.Decision{Hostname: host, Action: gate.ActionFull})
 	}
 	progress := Progress{Store: db, RunID: runID, Logger: slog.Default()}
-	got, err := prioritizedProbeHosts(ctx, db, decisions, progress, "enum", "example.com")
+	got, err := stagekit.PrioritizedProbeHosts(ctx, db, decisions, progress, "enum", "example.com")
 	if err != nil {
 		t.Fatal(err)
 	}

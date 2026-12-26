@@ -3,13 +3,18 @@ package gate
 import (
 	"net/netip"
 	"strings"
-
-	"github.com/forria64/sever/internal/config"
 )
 
+// PolicyOptions carries the policy inputs that come from operator
+// config: the host force lists.
+type PolicyOptions struct {
+	ForceActive   []string
+	ForceInactive []string
+}
+
 // Policy maps a class to the allowed actions. It is a pure function of
-// class plus config plus run scope: operator force lists and the scope
-// overlay live here, never in the classifier.
+// class plus policy options plus run scope: operator force lists and
+// the scope overlay live here, never in the classifier.
 type Policy struct {
 	forceActive   map[string]bool
 	forceInactive map[string]bool
@@ -26,10 +31,10 @@ type Scope interface {
 	ExcludesIPs(addrs []netip.Addr) bool
 }
 
-// NewPolicy builds the policy layer from config and the run's scope.
-// A nil scope imposes no restriction, which keeps the zero-config
+// NewPolicy builds the policy layer from the options and the run's
+// scope. A nil scope imposes no restriction, which keeps the zero-config
 // behavior identical to the pre-scope one.
-func NewPolicy(cfg config.GateConfig, scope Scope) *Policy {
+func NewPolicy(cfg PolicyOptions, scope Scope) *Policy {
 	forceActive := make(map[string]bool, len(cfg.ForceActive))
 	for _, hostname := range cfg.ForceActive {
 		forceActive[normalizeHost(hostname)] = true

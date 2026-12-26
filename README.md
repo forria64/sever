@@ -92,7 +92,7 @@ The first six tools send the machine out and bring the evidence back; the last t
   Server rows are curated stage outcomes and warnings; live stage progress is in `target_status`.
 
 - `log_event(domain, phase, target, event, observed, refs)`: appends one agent entry to the target log.
-  `phase` is one of due-diligence, recon, capture, test, verification, or submission; `refs` is an optional typed `{kind, value}` evidence list.
+  `phase` is one of due-diligence, capture, test, or report; `refs` is an optional typed `{kind, value}` evidence list.
   Scope is derived from the accepted target scope as `in-scope`, `out-of-scope`, or `passive`, and the server assigns `id` and `ts`.
   Entries over the `[logs]` byte, ref-count, or ref-field caps are refused with `invalid_input`.
   Log rows persist until `clear_targets` deletes the target.
@@ -261,7 +261,12 @@ sever/
     ├── ip/              Stage 2: PTR, ASN, fronting, InternetDB, RIPEstat.
     ├── gate/            Stage 3: the classifier. Six classes, scope overlay on the action.
     ├── catchall/        Stage 4: per-zone catch-all baselines and wall markers.
-    ├── surface/         Stage 5: crawl and mine bundles, secrets, forms, specs, and tags; API spec probing; wordlist enumeration; pulse.
+    ├── surface/         Stage 5: paced crawl and IP dispatch, mining bundles through extract, doc-path probing.
+    ├── extract/         Stateless HTML, header, and JavaScript extraction transforms.
+    ├── spec/            API spec probing and parsing with the spec stage driver.
+    ├── enum/            Signature wordlist probing with the enum stage driver.
+    ├── pulse/           URL and host liveness checking with the pulse stage driver.
+    ├── pacing/          Shared per-host token-bucket throttle.
     ├── render/          Optional headless render lane: playwright pages bridged through fetch.
     ├── takeover/        Stage 9: one GET per candidate; dangling CNAMEs skip.
     ├── nmap/            Optional port scanner: 18 pinned ports, three NSE scripts.
