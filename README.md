@@ -86,6 +86,7 @@ The first six tools send the machine out and bring the evidence back; the last t
   Filters cover `source` (`all` default, `server`, `agent`), `run`, `all_runs`, `phase`, `stage`, `level`, `scope`, `target`, `query`, `since`, and `until`; `cursor` and `limit` page the result, with `next_cursor` in the response.
   The default is the latest run's server events plus every agent entry; a target with no runs returns an empty list.
   Common event keys are `id`, `ts`, `source`, `run_id`, `target`, `event`, and `observed`, with `stage`/`level` on server rows and `phase`/`scope`/`refs` on agent rows.
+  Server rows are curated stage outcomes and warnings; live stage progress is in `target_status`.
 
 - `log_event(domain, phase, target, event, observed, refs)`: appends one agent entry to the target log.
   `phase` is one of due-diligence, recon, capture, test, verification, or submission; `refs` is an optional typed `{kind, value}` evidence list.

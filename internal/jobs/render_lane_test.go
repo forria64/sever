@@ -140,7 +140,7 @@ func TestStageSurfaceWithoutRenderEngineCrawls(t *testing.T) {
 			}
 			skipNotes := 0
 			for _, event := range events {
-				if event.Event == "render lane skipped" {
+				if event.Event == "headless render skipped" {
 					skipNotes++
 				}
 			}
@@ -149,7 +149,7 @@ func TestStageSurfaceWithoutRenderEngineCrawls(t *testing.T) {
 				want = 1
 			}
 			if skipNotes != want {
-				t.Fatalf("render lane skipped events = %d, want %d", skipNotes, want)
+				t.Fatalf("headless render skipped events = %d, want %d", skipNotes, want)
 			}
 		})
 	}
@@ -428,12 +428,16 @@ func TestStageSurfaceEnabledRenderEngineWiring(t *testing.T) {
 		t.Fatalf("ListLogEvents: %v", err)
 	}
 	wantEvents := map[string]string{
-		"render lane enabled":             "info",
+		"headless render enabled":         "info",
 		"render request budget exhausted": "warn",
 		"crawl coverage truncated":        "warn",
+		"crawl done":                      "info",
 	}
 	seen := map[string]int{}
 	for _, event := range events {
+		if strings.Contains(strings.ToLower(event.Event+" "+event.Detail), "lane") {
+			t.Fatalf("server event contains lane wording: %+v", event)
+		}
 		if wantLevel, ok := wantEvents[event.Event]; ok {
 			seen[event.Event]++
 			if event.Level != wantLevel {

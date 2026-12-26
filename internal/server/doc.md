@@ -42,6 +42,8 @@ config.
   Common event keys are `id`, `ts`, `source`, `run_id`, `target`,
   `event`, and `observed`, with `stage`/`level` on server rows and
   `phase`/`scope`/`refs` on agent rows; empty keys are omitted.
+  Server rows are curated stage outcomes and warnings; live stage
+  progress is in `target_status`.
 - `log_event` - append one agent entry to the target log: `phase`,
   `target`, `event`, `observed`, and optional `refs` as `{kind, value}`
   objects. `phase` is one of due-diligence, recon, capture, test,

@@ -70,6 +70,7 @@ func TestDocResourceCarriesDoctrine(t *testing.T) {
 		"`public`", "`status`", "`reason`", "`invalid_domain`",
 		"`invalid_scope`", "`invalid_dir`", "`invalid_input`",
 		"`invalid_vocabulary`", "`no_runs`", "`next_cursor`", "`log_event`",
+		"curated stage outcomes", "target_status",
 		"`BlobHash`", "`SizeBytes`", "`dir` is required",
 		"recorded but never touched", "a force list cannot override scope",
 		"replaces the apex default", "an exact entry names it",

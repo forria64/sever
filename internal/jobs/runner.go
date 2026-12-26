@@ -40,6 +40,21 @@ import (
 // not the pipeline's own working sets.
 const maxListRows = 100000
 
+// formatSortedCounts renders a count map with sorted keys so summary
+// event details stay deterministic.
+func formatSortedCounts(counts map[string]int) string {
+	keys := make([]string, 0, len(counts))
+	for key := range counts {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	parts := make([]string, 0, len(keys))
+	for _, key := range keys {
+		parts = append(parts, fmt.Sprintf("%s=%d", key, counts[key]))
+	}
+	return strings.Join(parts, ", ")
+}
+
 // RenderEngine is the headless render lane contract consumed by the
 // surface stage: a renderer plus its shared per-host throttle and a
 // Close the stage owns. It is an interface so stage wiring can be
@@ -138,7 +153,7 @@ func (r *StageRunner) Run(
 	}
 
 	progress.SetStage(ctx, "gate", 0, 0)
-	decisions, err := r.stageGate(ctx, db, progress, matcher)
+	decisions, err := r.stageGate(ctx, db, progress, matcher, string(domain))
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -207,7 +222,7 @@ func (r *StageRunner) Run(
 
 	// Stage 3: takeover confirmation, then the CVE pass.
 	progress.SetStage(ctx, "takeover", 0, 0)
-	if err := r.stageTakeover(ctx, db, runID, progress, decisions); err != nil {
+	if err := r.stageTakeover(ctx, db, runID, progress, decisions, string(domain)); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -499,9 +514,15 @@ func (r *StageRunner) stageScout(
 
 	// Bounded permutation resolution under the wildcard suppression
 	// baseline.
+	scoutDone := func() {
+		progress.Logf(ctx, "scout", "info", target, "scout done",
+			"%d subdomains, %d urls, %d dns records",
+			len(enumRecords), len(archiveRecords), len(records))
+	}
 	if wildcard.DeepWildcarded {
 		progress.Logf(ctx, "scout", "info", target, "deep wildcard detected",
 			"takeover candidacy and permutation stages suppressed")
+		scoutDone()
 		return nil
 	}
 	known := map[string]bool{}
@@ -526,6 +547,7 @@ func (r *StageRunner) stageScout(
 		len(enumRecords)+len(candidates))
 	progress.Logf(ctx, "scout", "info", target, "permutation resolution done",
 		"alive %d, queries %d", len(report.Alive), report.QueriesSpent)
+	scoutDone()
 	return nil
 }
 
@@ -622,19 +644,24 @@ func (r *StageRunner) stageIP(
 		Backoff:  secondsToDuration(deps.Config.InternetDB.BackoffSeconds),
 	}
 	attributed := 0
+	privateCount := 0
+	failedCount := 0
 
 	for _, addrString := range unique {
 		addr, parseErr := netip.ParseAddr(addrString)
 		if parseErr != nil {
+			failedCount++
 			continue
 		}
 		if ip.IsPrivate(addr) {
+			privateCount++
 			progress.Logf(ctx, "ip", "info", addrString, "private range recorded",
 				"never probed, no exception")
 			continue
 		}
 		attr, err := attributor.Attribute(ctx, addr)
 		if err != nil {
+			failedCount++
 			progress.Logf(ctx, "ip", "warn", addrString, "attribution failed", "%v", err)
 			continue
 		}
@@ -680,6 +707,9 @@ func (r *StageRunner) stageIP(
 		progress.Log(ctx, "ip", "warn", target, "internetdb unqueried addresses",
 			strings.Join(degraded, ", "))
 	}
+	progress.Logf(ctx, "ip", "info", target, "ip done",
+		"%d addresses, %d attributed, %d private, %d failed, %d expanded",
+		len(unique), attributed, privateCount, failedCount, len(expandedNames))
 	return nil
 }
 
@@ -734,11 +764,6 @@ func (r *StageRunner) expandASNs(
 			Resolver: ptrResolver{},
 			Budget:   deps.Config.IP.MaxReverseQueries,
 			Deadline: secondsToDuration(deps.Config.IP.SweepDeadlineSeconds),
-			Progress: func(spent int) {
-				progress.Logf(ctx, "ip", "info", record.IP,
-					"reverse sweep progress", "AS%d: %d/%d queries",
-					record.ASN, spent, deps.Config.IP.MaxReverseQueries)
-			},
 		}
 		names, _, _, sweepErr := sweeper.Run(ctx, result.Prefixes)
 		if sweepErr != nil && !errors.Is(sweepErr, context.Canceled) {
@@ -801,7 +826,7 @@ func (r *StageRunner) gateClassifier() *gate.Classifier {
 // action, never the class: hostname exclusion in the policy, plus the
 // CIDR arm over each host's resolved addresses.
 func (r *StageRunner) stageGate(
-	ctx context.Context, db *store.DB, progress Progress, matcher scope.Matcher,
+	ctx context.Context, db *store.DB, progress Progress, matcher scope.Matcher, target string,
 ) ([]gate.Decision, error) {
 	deps := r.Deps
 	policy := gate.NewPolicy(deps.Config.Gate, matcher)
@@ -885,6 +910,7 @@ func (r *StageRunner) stageGate(
 		return nil, err
 	}
 	decisions := make([]gate.Decision, 0, len(subdomains))
+	classCounts := map[string]int{}
 	for _, row := range subdomains {
 		var addresses []netip.Addr
 		for _, ipString := range row.IPs {
@@ -921,7 +947,10 @@ func (r *StageRunner) stageGate(
 			"class %s, signal %s, action %s%s",
 			decision.Class, decision.Signal, decision.Action, note)
 		decisions = append(decisions, decision)
+		classCounts[string(decision.Class)]++
 	}
+	progress.Logf(ctx, "gate", "info", target, "gate done",
+		"%d hosts: %s", len(subdomains), formatSortedCounts(classCounts))
 	progress.SetStage(ctx, "gate", len(subdomains), len(subdomains))
 	return decisions, nil
 }
@@ -992,6 +1021,8 @@ func (r *StageRunner) stageCatchall(
 	}
 	if len(aliveHosts) == 0 {
 		progress.SetStage(ctx, "catchall", 0, 0)
+		progress.Logf(ctx, "catchall", "info", target, "catchall done",
+			"0 zones, 0 baselined, 0 matched hosts")
 		return decisions, nil
 	}
 
@@ -1069,6 +1100,7 @@ func (r *StageRunner) stageCatchall(
 	slices.Sort(baselinedZones)
 
 	done := 0
+	matchedTotal := 0
 	for _, zone := range baselinedZones {
 		if ctx.Err() != nil {
 			return decisions, ctx.Err()
@@ -1102,6 +1134,7 @@ func (r *StageRunner) stageCatchall(
 		if err := db.UpsertCatchAll(ctx, row); err != nil {
 			return decisions, err
 		}
+		matchedTotal += len(matched)
 		if len(matched) > 0 {
 			progress.Logf(ctx, "catchall", "info", zone, "catchall matches",
 				"matched %d, representative %s", len(matched), representative)
@@ -1135,6 +1168,9 @@ func (r *StageRunner) stageCatchall(
 		done++
 		progress.SetStage(ctx, "catchall", done, len(baselinedZones))
 	}
+	progress.Logf(ctx, "catchall", "info", target, "catchall done",
+		"%d zones, %d baselined, %d matched hosts",
+		len(zones), len(baselines), matchedTotal)
 	return decisions, nil
 }
 
@@ -1252,14 +1288,14 @@ func (r *StageRunner) stageSurface(
 		created, newErr := deps.Render()
 		if newErr != nil {
 			progress.Logf(ctx, "surface", "warn", target,
-				"render lane skipped", "%v", newErr)
+				"headless render skipped", "%v", newErr)
 		} else if !renderEngineIsNil(created) {
 			engine = created
 			// The crawler shares the engine's per-host throttle so static
 			// and render fetches draw from one bucket.
 			crawler.Renderer = engine
 			crawler.SharedThrottle = engine.Throttle()
-			progress.Logf(ctx, "surface", "info", target, "render lane enabled",
+			progress.Logf(ctx, "surface", "info", target, "headless render enabled",
 				"%d concurrent, %d renders per host, %d requests per render",
 				deps.Config.Render.MaxConcurrent,
 				deps.Config.Render.MaxRendersPerHost,
@@ -1347,7 +1383,7 @@ func (r *StageRunner) stageSurface(
 		retryHosts = dropDormant(retryHosts, freshDormant)
 	}
 	if len(retryHosts) > 0 {
-		progress.Logf(ctx, "surface", "info", target, "second pass",
+		progress.Logf(ctx, "surface", "info", target, "crawl retry started",
 			"%d crawl-failed hosts re-crawl", len(retryHosts))
 		// The retry pass must not re-count the stage counter: the pair
 		// already reads the first pass's totals, and hostsDone would
@@ -1367,6 +1403,9 @@ func (r *StageRunner) stageSurface(
 	writeCrawlHealth(ctx, db, runID, progress, target,
 		mergeCrawlStats(firstResult, retryResult, hasRetry, retryGroups, groups, crawlFailed))
 	closeRender()
+	progress.Logf(ctx, "surface", "info", target, "crawl done",
+		"%d hosts, %d pages, %d crawl failed",
+		miner.hostsDone.Load(), miner.pagesDone.Load(), len(crawlFailed))
 	ipRecords, err := db.ListIPRecords(ctx, "", deps.Config.IP.MaxUniqueIPs)
 	if err != nil {
 		return crawlFailed, err
@@ -1440,17 +1479,17 @@ func (r *StageRunner) stageSurface(
 		eligible := nmap.EligibleIPs(candidates, deps.Config.Nmap.MaxIPsPerRun)
 		// Lane C announces itself: a healthy scan is otherwise
 		// invisible between the pulse and the run's tail stages.
-		progress.Logf(ctx, "surface", "info", target, "lane C started",
+		progress.Logf(ctx, "surface", "info", target, "port scan started",
 			"%d of %d IPs eligible, enabled %t", len(eligible), len(ipRecords), deps.Config.Nmap.Enabled)
 		started := timeNow()
 		portRecords, notes, err := lane.Run(ctx, candidates)
-		progress.Logf(ctx, "surface", "info", target, "lane C done",
+		progress.Logf(ctx, "surface", "info", target, "port scan done",
 			"%d port records, elapsed %s", len(portRecords), timeNow().Sub(started))
 		for _, note := range notes {
-			progress.Logf(ctx, "surface", "warn", "", "lane C note", "%s", note)
+			progress.Logf(ctx, "surface", "warn", "", "port scan note", "%s", note)
 		}
 		if err != nil && ctx.Err() == nil {
-			progress.Logf(ctx, "surface", "warn", target, "lane C failed", "%v", err)
+			progress.Logf(ctx, "surface", "warn", target, "port scan failed", "%v", err)
 		}
 		for _, record := range portRecords {
 			if err := db.UpsertPort(ctx, store.Port{
@@ -1947,6 +1986,7 @@ func (r *StageRunner) stagePulse(
 		resultsByUrl[result.URL] = result
 	}
 
+	classificationCounts := map[string]int{}
 	done := 0
 	for _, entry := range targets {
 		result, ok := resultsByUrl[entry.url]
@@ -1967,6 +2007,9 @@ func (r *StageRunner) stagePulse(
 				}
 			}
 		}
+		if result.Classification != "" {
+			classificationCounts[result.Classification]++
+		}
 		// Dormancy evidence: a host-queue failure that is typed DNS
 		// absence on both schemes marks the subdomain dormant, agreeing
 		// with the crawl's own rule. Unknown-class hosts are exempt:
@@ -1985,11 +2028,9 @@ func (r *StageRunner) stagePulse(
 		}
 		done++
 		progress.SetStage(ctx, "pulse", done, len(targets))
-		if done%100 == 0 || done == len(targets) {
-			progress.Logf(ctx, "pulse", "info", target, "pulse progress",
-				"%d/%d targets", done, len(targets))
-		}
 	}
+	progress.Logf(ctx, "pulse", "info", target, "pulse done",
+		"%d urls: %s", len(targets), formatSortedCounts(classificationCounts))
 	return nil
 }
 
@@ -2049,7 +2090,7 @@ func pulseTargetURLs(targets []pulseTarget) []string {
 // against a host the run's allowlist rejects.
 func (r *StageRunner) stageTakeover(
 	ctx context.Context, db *store.DB, runID int64, progress Progress,
-	decisions []gate.Decision,
+	decisions []gate.Decision, target string,
 ) error {
 	deps := r.Deps
 	subdomains, err := db.ListSubdomains(ctx, "", deps.Config.Scout.TakeoverMaxSubdomains)
@@ -2104,6 +2145,7 @@ func (r *StageRunner) stageTakeover(
 		return err
 	}
 	progress.SetStage(ctx, "takeover", len(results), len(candidates))
+	confirmed := 0
 	for _, result := range results {
 		if err := db.UpsertTakeover(ctx, store.Takeover{
 			Hostname: result.Hostname, CNAMETarget: result.CNAMETarget,
@@ -2113,10 +2155,13 @@ func (r *StageRunner) stageTakeover(
 			return err
 		}
 		if result.Confirmed {
+			confirmed++
 			progress.Logf(ctx, "takeover", "warn", result.Hostname, "takeover confirmed",
 				"service %s, evidence %q", result.Service, result.Evidence)
 		}
 	}
+	progress.Logf(ctx, "takeover", "info", target, "takeover done",
+		"%d candidates, %d confirmed", len(candidates), confirmed)
 	return nil
 }
 
@@ -2198,10 +2243,6 @@ func (r *StageRunner) stageCVE(ctx context.Context, db *store.DB, domain Domain,
 				return
 			}
 			progress.SetStage(ctx, "cve", index, total)
-			if index%5 == 0 || index == total {
-				progress.Logf(ctx, "cve", "info", target, "cve progress",
-					"%d/%d products", index, total)
-			}
 		})
 	if err != nil && ctx.Err() == nil {
 		return err
@@ -2235,7 +2276,8 @@ func (r *StageRunner) stageCVE(ctx context.Context, db *store.DB, domain Domain,
 			return err
 		}
 	}
-	progress.Logf(ctx, "cve", "info", target, "cve pass done", "%d findings", len(findings))
+	progress.Logf(ctx, "cve", "info", target, "cve pass done",
+		"%d products, %d findings", len(inputs), len(findings))
 	return nil
 }
 
@@ -2340,10 +2382,6 @@ func crawlHostDoneLogger(
 		}
 		done := miner.hostsDone.Add(1)
 		progress.SetStage(ctx, "surface", int(done), int(*hostsTotal))
-		if done%25 == 0 || done == *hostsTotal {
-			progress.Logf(ctx, "surface", "info", host, "crawl progress",
-				"%d/%d hosts, %d pages", done, *hostsTotal, miner.pagesDone.Load())
-		}
 	}
 }
 
