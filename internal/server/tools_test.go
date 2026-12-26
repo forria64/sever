@@ -3,8 +3,11 @@ package server
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/forria64/sever/internal/store"
 )
 
 func newWireSession(t *testing.T) *mcp.ClientSession {
@@ -23,7 +26,10 @@ func newWireSession(t *testing.T) *mcp.ClientSession {
 	t.Cleanup(func() {
 		_ = session.Close()
 		select {
-		case <-serverDone:
+		case err := <-serverDone:
+			if err != nil {
+				t.Logf("server run: %v", err)
+			}
 		case <-t.Context().Done():
 		}
 	})
@@ -214,15 +220,275 @@ func TestUnknownSectionRefused(t *testing.T) {
 	}
 }
 
-func TestLogsNoRunsRefused(t *testing.T) {
+func TestLogsNoRunsReturnsEmpty(t *testing.T) {
 	h := newHarness(t)
-	res, _, err := h.server.logs(t.Context(), nil, logsInput{Domain: "nosuch.example.org"})
+	res, out, err := h.server.logs(t.Context(), nil, logsInput{Domain: "nosuch.example.org"})
 	if err != nil {
-		t.Fatalf("no runs must refuse, not fail: %v", err)
+		t.Fatalf("logs must not fail: %v", err)
 	}
-	outcome := decodeOutcome(t, res)
-	if outcome.Status != StatusRefused || outcome.Reason != ReasonNoRuns {
-		t.Fatalf("outcome = %+v, want refused/no_runs", outcome)
+	if res != nil && res.IsError {
+		t.Fatalf("logs must not refuse: %+v", res)
+	}
+	if len(out.Events) != 0 || out.NextCursor != nil {
+		t.Fatalf("events=%d next_cursor=%v, want empty", len(out.Events), out.NextCursor)
+	}
+}
+
+func TestLogEventCreatesTargetAndDerivesScope(t *testing.T) {
+	h := newHarness(t)
+	ctx := t.Context()
+	refs := []store.LogRef{{Kind: "url", Value: "https://api.example.com/v1/users?id=1"}}
+	res, out, err := h.server.logEvent(ctx, nil, logEventInput{
+		Domain: "example.com", Phase: "test", Target: "api.example.com",
+		Event: "probed id", Observed: "500 error", Refs: refs,
+	})
+	if err != nil || (res != nil && res.IsError) {
+		t.Fatalf("logEvent: res=%+v err=%v", res, err)
+	}
+	if out.ID == 0 || out.Source != store.LogSourceAgent || out.Scope != store.LogScopeInScope {
+		t.Fatalf("logEvent output = %+v", out)
+	}
+	if len(out.Refs) != 1 || out.Refs[0] != refs[0] {
+		t.Fatalf("refs = %+v, want %+v", out.Refs, refs)
+	}
+
+	_, logsOut, err := h.server.logs(ctx, nil, logsInput{Domain: "example.com", Source: "agent"})
+	if err != nil {
+		t.Fatalf("logs: %v", err)
+	}
+	if len(logsOut.Events) != 1 {
+		t.Fatalf("events = %+v, want one", logsOut.Events)
+	}
+	event := logsOut.Events[0]
+	if event.ID != out.ID || event.Source != store.LogSourceAgent ||
+		event.Phase != "test" || event.Host != "api.example.com" ||
+		event.Event != "probed id" || event.Detail != "500 error" ||
+		event.Scope != store.LogScopeInScope || len(event.Refs) != 1 {
+		t.Fatalf("stored event = %+v", event)
+	}
+	raw, err := json.Marshal(event)
+	if err != nil {
+		t.Fatalf("marshal event: %v", err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("unmarshal event: %v", err)
+	}
+	for key, want := range map[string]string{
+		"target": "api.example.com", "event": "probed id", "observed": "500 error",
+		"source": "agent", "phase": "test", "scope": "in-scope",
+	} {
+		if decoded[key] != want {
+			t.Fatalf("wire key %q = %v, want %q (event %+v)", key, decoded[key], want, decoded)
+		}
+	}
+
+	for _, tc := range []struct {
+		target string
+		scope  string
+	}{
+		{"other.example.org", store.LogScopeOutOfScope},
+		{"scope review", store.LogScopePassive},
+	} {
+		_, scoped, err := h.server.logEvent(ctx, nil, logEventInput{
+			Domain: "example.com", Phase: "test", Target: tc.target,
+			Event: "probe", Observed: "none",
+		})
+		if err != nil {
+			t.Fatalf("logEvent(%q): %v", tc.target, err)
+		}
+		if scoped.Scope != tc.scope {
+			t.Fatalf("scope(%q) = %q, want %q", tc.target, scoped.Scope, tc.scope)
+		}
+	}
+}
+
+func TestLogEventScopeUsesStoredAllowlist(t *testing.T) {
+	h := newHarness(t)
+	ctx := t.Context()
+	db, err := h.st.Open(ctx, "example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetScope(ctx, []store.ScopeEntry{
+		{Entry: "*.example.com", Kind: "wildcard", Mode: "include"},
+		{Entry: "admin.example.com", Kind: "exact", Mode: "exclude"},
+	}, 0); err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	_ = db.Close()
+	for _, tc := range []struct {
+		target string
+		scope  string
+	}{
+		{"api.example.com", store.LogScopeInScope},
+		{"admin.example.com", store.LogScopeOutOfScope},
+	} {
+		_, out, err := h.server.logEvent(ctx, nil, logEventInput{
+			Domain: "example.com", Phase: "recon", Target: tc.target,
+			Event: "probe", Observed: "none",
+		})
+		if err != nil {
+			t.Fatalf("logEvent(%q): %v", tc.target, err)
+		}
+		if out.Scope != tc.scope {
+			t.Fatalf("scope(%q) = %q, want %q", tc.target, out.Scope, tc.scope)
+		}
+	}
+}
+
+func TestLogEventValidationRefusals(t *testing.T) {
+	h := newHarness(t)
+	valid := logEventInput{
+		Domain: "example.com", Phase: "test", Target: "api.example.com",
+		Event: "probe", Observed: "none",
+	}
+	cases := []struct {
+		name   string
+		mutate func(*logEventInput)
+		reason string
+	}{
+		{"invalid domain", func(in *logEventInput) { in.Domain = "bad//domain" }, ReasonInvalidDomain},
+		{"invalid phase", func(in *logEventInput) { in.Phase = "later" }, ReasonInvalidVocabulary},
+		{"missing target", func(in *logEventInput) { in.Target = " " }, ReasonInvalidInput},
+		{"missing event", func(in *logEventInput) { in.Event = "" }, ReasonInvalidInput},
+		{"missing observed", func(in *logEventInput) { in.Observed = "" }, ReasonInvalidInput},
+		{"invalid ref", func(in *logEventInput) { in.Refs = []store.LogRef{{Kind: "url"}} }, ReasonInvalidInput},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			input := valid
+			tc.mutate(&input)
+			res, _, err := h.server.logEvent(t.Context(), nil, input)
+			if err != nil {
+				t.Fatalf("logEvent: %v", err)
+			}
+			outcome := decodeOutcome(t, res)
+			if outcome == nil || outcome.Status != StatusRefused || outcome.Reason != tc.reason {
+				t.Fatalf("outcome = %+v, want refused/%s", outcome, tc.reason)
+			}
+		})
+	}
+}
+
+func TestLogsFiltersAndPaging(t *testing.T) {
+	h := newHarness(t)
+	ctx := t.Context()
+	base := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	db, err := h.st.Open(ctx, "example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run1, err := db.StartRun(ctx, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AddLogEvent(ctx, run1, base, "scout", "info",
+		"old.example.com", "old event", "old detail"); err != nil {
+		t.Fatal(err)
+	}
+	run2, err := db.StartRun(ctx, base.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AddLogEvent(ctx, run2, base.Add(2*time.Minute), "surface", "warn",
+		"shop.example.com", "crawl failed", "100% timeout"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.AddAgentLogEvent(ctx, base.Add(3*time.Minute), store.AgentLogAppend{
+		Phase: "test", Target: "api.example.com", Event: "probed id",
+		Observed: "deadline", Scope: store.LogScopeInScope,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	read := func(input logsInput) logsOutput {
+		t.Helper()
+		input.Domain = "example.com"
+		res, out, err := h.server.logs(ctx, nil, input)
+		if err != nil || (res != nil && res.IsError) {
+			t.Fatalf("logs(%+v): res=%+v err=%v", input, res, err)
+		}
+		return out
+	}
+
+	defaults := read(logsInput{})
+	if len(defaults.Events) != 2 {
+		t.Fatalf("default events = %+v, want run2 plus agent", defaults.Events)
+	}
+	if defaults.Events[0].Source != store.LogSourceAgent ||
+		defaults.Events[1].Event != "crawl failed" {
+		t.Fatalf("default order = %+v", defaults.Events)
+	}
+
+	if got := read(logsInput{Source: "server"}); len(got.Events) != 1 || got.Events[0].Event != "crawl failed" {
+		t.Fatalf("source server = %+v", got.Events)
+	}
+	if got := read(logsInput{Source: "server", AllRuns: true}); len(got.Events) != 2 {
+		t.Fatalf("all_runs source server = %+v", got.Events)
+	}
+	if got := read(logsInput{Run: run1}); len(got.Events) != 2 || got.Events[1].Event != "old event" {
+		t.Fatalf("run filter = %+v", got.Events)
+	}
+
+	for _, tc := range []struct {
+		name  string
+		input logsInput
+		want  int
+	}{
+		{"phase", logsInput{Phase: "test"}, 1},
+		{"stage", logsInput{Stage: "surface"}, 1},
+		{"level", logsInput{Level: "warn"}, 1},
+		{"scope", logsInput{Scope: "in-scope"}, 1},
+		{"target", logsInput{Target: "shop.example.com"}, 1},
+		{"query escapes", logsInput{Query: "%"}, 1},
+		{"since until", logsInput{AllRuns: true, Since: base.Add(time.Minute).Format(time.RFC3339),
+			Until: base.Add(3 * time.Minute).Format(time.RFC3339)}, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := read(tc.input); len(got.Events) != tc.want {
+				t.Fatalf("events = %+v, want %d", got.Events, tc.want)
+			}
+		})
+	}
+
+	page := read(logsInput{Limit: 1})
+	if len(page.Events) != 1 || page.NextCursor == nil {
+		t.Fatalf("first page = %+v, want one event and a cursor", page)
+	}
+	next := read(logsInput{Cursor: *page.NextCursor, Limit: 1})
+	if len(next.Events) != 1 || next.Events[0].ID >= page.Events[0].ID {
+		t.Fatalf("second page = %+v", next.Events)
+	}
+
+	for _, tc := range []struct {
+		name   string
+		input  logsInput
+		reason string
+	}{
+		{"run and all_runs", logsInput{Run: 1, AllRuns: true}, ReasonInvalidInput},
+		{"bad source", logsInput{Source: "bogus"}, ReasonInvalidVocabulary},
+		{"bad phase", logsInput{Phase: "bogus"}, ReasonInvalidVocabulary},
+		{"bad scope", logsInput{Scope: "bogus"}, ReasonInvalidVocabulary},
+		{"bad level", logsInput{Level: "bogus"}, ReasonInvalidVocabulary},
+		{"bad since", logsInput{Since: "yesterday"}, ReasonInvalidInput},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := tc.input
+			input.Domain = "example.com"
+			res, _, err := h.server.logs(ctx, nil, input)
+			if err != nil {
+				t.Fatalf("logs: %v", err)
+			}
+			outcome := decodeOutcome(t, res)
+			if outcome == nil || outcome.Status != StatusRefused || outcome.Reason != tc.reason {
+				t.Fatalf("outcome = %+v, want refused/%s", outcome, tc.reason)
+			}
+		})
 	}
 }
 

@@ -63,7 +63,7 @@ func renderEngineIsNil(engine RenderEngine) bool {
 	}
 	value := reflect.ValueOf(engine)
 	switch value.Kind() {
-	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Ptr, reflect.Slice:
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
 		return value.IsNil()
 	default:
 		return false
@@ -223,9 +223,6 @@ func (r *StageRunner) Run(
 		progress.Logf(ctx, "cve", "error", string(domain), "cve pass failed", "%v", err)
 	}
 
-	if err := db.TrimLogEvents(ctx, runID, deps.Config.Logs.MaxEventsPerRun); err != nil {
-		progress.Logf(ctx, "cve", "warn", "", "log trim failed", "%v", err)
-	}
 	if err := db.TrimRuns(ctx, deps.Config.Logs.KeepRuns); err != nil {
 		progress.Logf(ctx, "cve", "warn", "", "run trim failed", "%v", err)
 	}

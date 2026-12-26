@@ -241,7 +241,7 @@ func TestExpandASNSSkipsProxyEdges(t *testing.T) {
 
 	// The proxy-only ASN must have contributed nothing and logged the
 	// skip. Count the log events.
-	events, err := db.ListLogEvents(ctx, store.LogFilter{RunID: runID, Tail: 100})
+	events, _, err := db.ListLogEvents(ctx, store.LogFilter{ServerRunID: &runID, Limit: 100})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -475,7 +475,7 @@ func TestRecordingMinerBudgetSkipsBodyAndLogsOnce(t *testing.T) {
 			t.Fatalf("budget skip row wrong: %+v", row)
 		}
 	}
-	events, err := db.ListLogEvents(ctx, store.LogFilter{RunID: miner.runID, Tail: 100})
+	events, _, err := db.ListLogEvents(ctx, store.LogFilter{ServerRunID: &miner.runID, Limit: 100})
 	if err != nil {
 		t.Fatal(err)
 	}

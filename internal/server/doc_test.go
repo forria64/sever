@@ -36,7 +36,7 @@ func TestDocResourceCarriesDoctrine(t *testing.T) {
 	}
 	for _, tool := range []string{
 		"scout", "list_targets", "target_status", "view_target", "logs",
-		"pull_bundles", "clear_targets",
+		"log_event", "pull_bundles", "clear_targets",
 	} {
 		if !strings.Contains(text, "`"+tool+"`") {
 			t.Fatalf("doc missing tool %q", tool)
@@ -68,7 +68,8 @@ func TestDocResourceCarriesDoctrine(t *testing.T) {
 		"pulse_new", "pulse_changed", "spec_new", "param_new", "id_shape_new",
 		"tag_new", "auth_header_new", "sink_new", "cat_new", "enum_path_new",
 		"`public`", "`status`", "`reason`", "`invalid_domain`",
-		"`invalid_scope`", "`invalid_dir`", "`no_runs`",
+		"`invalid_scope`", "`invalid_dir`", "`invalid_input`",
+		"`invalid_vocabulary`", "`no_runs`", "`next_cursor`", "`log_event`",
 		"`BlobHash`", "`SizeBytes`", "`dir` is required",
 		"recorded but never touched", "a force list cannot override scope",
 		"replaces the apex default", "an exact entry names it",

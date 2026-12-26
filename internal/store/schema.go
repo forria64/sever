@@ -8,7 +8,7 @@ import (
 )
 
 // schemaVersion is the current store schema version.
-const schemaVersion = 4
+const schemaVersion = 5
 
 const schemaSQL = `
 CREATE TABLE IF NOT EXISTS schema_version (
@@ -262,7 +262,11 @@ CREATE TABLE IF NOT EXISTS log_events (
 	level    TEXT NOT NULL,
 	host     TEXT NOT NULL DEFAULT '',
 	event    TEXT NOT NULL,
-	detail   TEXT NOT NULL DEFAULT ''
+	detail   TEXT NOT NULL DEFAULT '',
+	source   TEXT NOT NULL DEFAULT 'server',
+	phase    TEXT NOT NULL DEFAULT '',
+	scope    TEXT NOT NULL DEFAULT '',
+	refs     TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_log_events_run ON log_events (run_id, ts);
 
@@ -527,6 +531,22 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	}
 	if err := ensureColumn(ctx, db, "pulse_results", "denial_shape",
 		`ALTER TABLE pulse_results ADD COLUMN denial_shape TEXT NOT NULL DEFAULT ''`); err != nil {
+		return err
+	}
+	if err := ensureColumn(ctx, db, "log_events", "source",
+		`ALTER TABLE log_events ADD COLUMN source TEXT NOT NULL DEFAULT 'server'`); err != nil {
+		return err
+	}
+	if err := ensureColumn(ctx, db, "log_events", "phase",
+		`ALTER TABLE log_events ADD COLUMN phase TEXT NOT NULL DEFAULT ''`); err != nil {
+		return err
+	}
+	if err := ensureColumn(ctx, db, "log_events", "scope",
+		`ALTER TABLE log_events ADD COLUMN scope TEXT NOT NULL DEFAULT ''`); err != nil {
+		return err
+	}
+	if err := ensureColumn(ctx, db, "log_events", "refs",
+		`ALTER TABLE log_events ADD COLUMN refs TEXT NOT NULL DEFAULT ''`); err != nil {
 		return err
 	}
 

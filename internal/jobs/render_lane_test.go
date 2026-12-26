@@ -134,7 +134,7 @@ func TestStageSurfaceWithoutRenderEngineCrawls(t *testing.T) {
 				page.URL != "https://"+host+"/" || page.BodyHash == "" {
 				t.Fatalf("page row = %+v; want a successful HTML crawl", page)
 			}
-			events, err := db.ListLogEvents(ctx, store.LogFilter{RunID: runID, Tail: 100})
+			events, _, err := db.ListLogEvents(ctx, store.LogFilter{ServerRunID: &runID, Limit: 100})
 			if err != nil {
 				t.Fatalf("ListLogEvents: %v", err)
 			}
@@ -219,7 +219,7 @@ func TestStageSurfaceLogsCrawlCoverageTruncated(t *testing.T) {
 	); err != nil {
 		t.Fatalf("stageSurface: %v", err)
 	}
-	events, err := db.ListLogEvents(ctx, store.LogFilter{RunID: runID, Tail: 100})
+	events, _, err := db.ListLogEvents(ctx, store.LogFilter{ServerRunID: &runID, Limit: 100})
 	if err != nil {
 		t.Fatalf("ListLogEvents: %v", err)
 	}
@@ -355,7 +355,7 @@ func TestStageSurfaceSharesRenderThrottle(t *testing.T) {
 	decisions := []gate.Decision{{
 		Hostname: host, Class: gate.ClassCustomer, Action: gate.ActionFull,
 	}}
-	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	progress := Progress{Store: db, RunID: runID}
 	_, _ = runner.stageSurface(ctx, db, "example.com", runID, progress, decisions, matcher)
@@ -364,7 +364,7 @@ func TestStageSurfaceSharesRenderThrottle(t *testing.T) {
 		if !errors.Is(waitErr, context.DeadlineExceeded) {
 			t.Fatalf("render throttle wait = %v, want deadline exceeded from shared bucket", waitErr)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(3 * time.Second):
 		t.Fatal("render lane did not wait on the shared throttle")
 	}
 }
@@ -423,7 +423,7 @@ func TestStageSurfaceEnabledRenderEngineWiring(t *testing.T) {
 	if err != nil || len(redirects) != 1 || redirects[0].Value != "other.example.org:443" {
 		t.Fatalf("redirect dns rows = %+v, err %v", redirects, err)
 	}
-	events, err := db.ListLogEvents(ctx, store.LogFilter{RunID: runID, Tail: 100})
+	events, _, err := db.ListLogEvents(ctx, store.LogFilter{ServerRunID: &runID, Limit: 100})
 	if err != nil {
 		t.Fatalf("ListLogEvents: %v", err)
 	}

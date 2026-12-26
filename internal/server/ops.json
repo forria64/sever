@@ -83,18 +83,17 @@
     "name": "logs_latest_run",
     "tool": "logs",
     "domain": "example.com",
-    "tail": 10,
+    "limit": 10,
     "want": {
       "events": 0
     }
   },
   {
-    "name": "logs_missing_run_refused",
+    "name": "logs_missing_target_empty",
     "tool": "logs",
     "domain": "nosuch.example.org",
     "want": {
-      "outcome_status": "refused",
-      "outcome_reason": "no_runs"
+      "events": 0
     }
   },
   {
@@ -219,6 +218,28 @@
     "tool": "list_targets",
     "want": {
       "count": 0
+    }
+  },
+  {
+    "name": "log_event_creates_target",
+    "tool": "log_event",
+    "domain": "example.com",
+    "phase": "recon",
+    "target": "api.example.com",
+    "event": "reviewed scope",
+    "observed": "flat wildcard allowed",
+    "want": {
+      "log_scope": "in-scope",
+      "log_source": "agent"
+    }
+  },
+  {
+    "name": "logs_agent_entry",
+    "tool": "logs",
+    "domain": "example.com",
+    "source": "agent",
+    "want": {
+      "events": 1
     }
   }
 ]

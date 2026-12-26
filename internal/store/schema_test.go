@@ -63,7 +63,19 @@ CREATE TABLE js_source_maps (
   error TEXT NOT NULL DEFAULT ''
 );
 INSERT INTO js_source_maps (bundle_url, map_url, status_code)
-VALUES ('https://example.com/app.js', 'https://example.com/app.js.map', 200);`); err != nil {
+VALUES ('https://example.com/app.js', 'https://example.com/app.js.map', 200);
+CREATE TABLE log_events (
+  event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id INTEGER NOT NULL,
+  ts TEXT NOT NULL,
+  stage TEXT NOT NULL,
+  level TEXT NOT NULL,
+  host TEXT NOT NULL DEFAULT '',
+  event TEXT NOT NULL,
+  detail TEXT NOT NULL DEFAULT ''
+);
+INSERT INTO log_events (run_id, ts, stage, level, host, event, detail)
+VALUES (1, '2026-12-26T12:00:00Z', 'scout', 'info', 'example.com', 'legacy', 'old');`); err != nil {
 		raw.Close()
 		t.Fatal(err)
 	}
@@ -112,5 +124,14 @@ VALUES ('https://example.com/app.js', 'https://example.com/app.js.map', 200);`);
 	if maps[0].MapURL != "https://example.com/app.js.map" || maps[0].BlobHash != "" ||
 		maps[0].SizeBytes != 0 {
 		t.Fatalf("migrated source map row wrong: %+v", maps[0])
+	}
+	events, more, err := db.ListLogEvents(context.Background(), LogFilter{Limit: 10})
+	if err != nil || more {
+		t.Fatalf("ListLogEvents: %v (more=%v)", err, more)
+	}
+	if len(events) != 1 || events[0].Source != LogSourceServer ||
+		events[0].Event != "legacy" || events[0].Phase != "" ||
+		events[0].Scope != "" || len(events[0].Refs) != 0 {
+		t.Fatalf("migrated log event wrong: %+v", events)
 	}
 }

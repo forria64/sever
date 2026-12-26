@@ -2,7 +2,7 @@
 //
 // Startup: resolve paths, rewrite the binary-owned base layer on disk,
 // load and validate the config, compile the signature sets, run restart
-// recovery, wire the stage composition, then serve the seven MCP tools
+// recovery, wire the stage composition, then serve the eight MCP tools
 // until the client disconnects.
 package main
 

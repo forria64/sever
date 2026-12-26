@@ -188,8 +188,7 @@ type CVEConfig struct {
 
 // LogsConfig bounds run retention.
 type LogsConfig struct {
-	KeepRuns        int `toml:"keep_runs"`
-	MaxEventsPerRun int `toml:"max_events_per_run"`
+	KeepRuns int `toml:"keep_runs"`
 }
 
 // StorageConfig caps section reads and stored blob size.
@@ -268,10 +267,10 @@ const (
 	// higher values defeat the shared-hosting pacing this key exists for.
 	maxConcurrentPerIPCeiling = 8
 
-	maxRenderTimeoutSeconds       = 600.0
-	maxRenderConcurrent           = 16
-	maxRenderRequestsPerRender    = 500
-	maxRenderBodyBytesCap   int64 = 64 << 20
+	maxRenderTimeoutSeconds          = 600.0
+	maxRenderConcurrent              = 16
+	maxRenderRequestsPerRender       = 500
+	maxRenderBodyBytesCap      int64 = 64 << 20
 )
 
 // Config is the full configuration. Treat it as read-only after Load
@@ -584,7 +583,6 @@ func (c *Config) Validate() error {
 	positiveInt("cve", "memo_ttl_hours", c.CVE.MemoTTLHours)
 
 	positiveInt("logs", "keep_runs", c.Logs.KeepRuns)
-	positiveInt("logs", "max_events_per_run", c.Logs.MaxEventsPerRun)
 
 	positiveInt("storage", "max_section_records", c.Storage.MaxSectionRecords)
 	positiveInt64("storage", "max_blob_bytes_per_target", c.Storage.MaxBlobBytesPerTarget)

@@ -25,18 +25,19 @@ func (noopRunner) Run(
 // harness wires a full server against a temp store and remembers each
 // op's output for the want-key assertions.
 type harness struct {
-	t           *testing.T
-	manager     *jobs.Manager
-	st          *store.Store
-	cfg         *config.Config
-	server      *Server
-	lastScout   *scoutOutput
-	lastList    []targetRow
-	lastStatus  targetStatusOutput
-	lastView    map[string]any
-	lastLogs    map[string]any
-	lastClear   map[string]any
-	lastOutcome *ToolOutcome
+	t            *testing.T
+	manager      *jobs.Manager
+	st           *store.Store
+	cfg          *config.Config
+	server       *Server
+	lastScout    *scoutOutput
+	lastList     []targetRow
+	lastStatus   targetStatusOutput
+	lastView     map[string]any
+	lastLogs     map[string]any
+	lastLogEvent map[string]any
+	lastClear    map[string]any
+	lastOutcome  *ToolOutcome
 }
 
 func newHarness(t *testing.T) *harness {
@@ -76,7 +77,19 @@ type op struct {
 	Query    string         `json:"query,omitempty"`
 	Limit    int            `json:"limit,omitempty"`
 	Level    string         `json:"level,omitempty"`
-	Tail     int            `json:"tail,omitempty"`
+	Run      int64          `json:"run,omitempty"`
+	AllRuns  bool           `json:"all_runs,omitempty"`
+	Source   string         `json:"source,omitempty"`
+	Phase    string         `json:"phase,omitempty"`
+	Stage    string         `json:"stage,omitempty"`
+	Scope    string         `json:"scope,omitempty"`
+	Target   string         `json:"target,omitempty"`
+	Since    string         `json:"since,omitempty"`
+	Until    string         `json:"until,omitempty"`
+	Cursor   int64          `json:"cursor,omitempty"`
+	Event    string         `json:"event,omitempty"`
+	Observed string         `json:"observed,omitempty"`
+	Refs     []store.LogRef `json:"refs,omitempty"`
 	Confirm  bool           `json:"confirm,omitempty"`
 	Want     map[string]any `json:"want"`
 }

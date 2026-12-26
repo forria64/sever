@@ -115,13 +115,35 @@ func (h *harness) runOp(test op) error {
 		return nil
 	case "logs":
 		res, out, err := h.server.logs(context.Background(), nil, logsInput{
-			Domain: test.Domain, Tail: test.Tail,
+			Domain: test.Domain, Run: test.Run, AllRuns: test.AllRuns,
+			Source: test.Source, Phase: test.Phase, Stage: test.Stage,
+			Level: test.Level, Scope: test.Scope, Target: test.Target,
+			Query: test.Query, Since: test.Since, Until: test.Until,
+			Cursor: test.Cursor, Limit: test.Limit,
 		})
 		if err != nil {
 			return err
 		}
 		h.lastOutcome = decodeOutcome(h.t, res)
-		h.lastLogs = normalizeMap(h.t, out)
+		h.lastLogs = normalizeMap(h.t, map[string]any{
+			"events":      out.Events,
+			"next_cursor": out.NextCursor,
+		})
+		return nil
+	case "log_event":
+		res, out, err := h.server.logEvent(context.Background(), nil, logEventInput{
+			Domain: test.Domain, Phase: test.Phase, Target: test.Target,
+			Event: test.Event, Observed: test.Observed, Refs: test.Refs,
+		})
+		if err != nil {
+			return err
+		}
+		h.lastOutcome = decodeOutcome(h.t, res)
+		h.lastLogEvent = normalizeMap(h.t, map[string]any{
+			"id": out.ID, "ts": out.TS, "source": out.Source,
+			"phase": out.Phase, "target": out.Target, "event": out.Event,
+			"observed": out.Observed, "scope": out.Scope, "refs": out.Refs,
+		})
 		return nil
 	case "clear_targets":
 		res, out, err := h.server.clearTargets(context.Background(), nil, clearTargetsInput{
@@ -221,6 +243,16 @@ func (h *harness) lookup(key string) (any, bool) {
 			if value == nil {
 				return 0, true
 			}
+		}
+		return nil, false
+	case "log_scope":
+		if value, ok := h.lastLogEvent["scope"]; ok {
+			return value, true
+		}
+		return nil, false
+	case "log_source":
+		if value, ok := h.lastLogEvent["source"]; ok {
+			return value, true
 		}
 		return nil, false
 	case "deleted":

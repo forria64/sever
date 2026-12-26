@@ -19,7 +19,7 @@ Code paths in this file are relative to the workspace root.
 ### What this is
 
 sever is a recon MCP server for bug bounty target reconnaissance, written in Go 1.26 and served over stdio using `github.com/modelcontextprotocol/go-sdk`.
-It exposes seven tools (`scout`, `list_targets`, `target_status`, `view_target`, `logs`, `pull_bundles`, `clear_targets`).
+It exposes eight tools (`scout`, `list_targets`, `target_status`, `view_target`, `logs`, `log_event`, `pull_bundles`, `clear_targets`).
 One `scout` call starts a multi-stage background run per target; results accumulate in a per-target SQLite database plus content-addressed blob files.
 The server performs HTTP GETs, DNS queries, keyless third-party API reads, optional headless rendering, and optional nmap scans only; it takes no credentials and performs no exploitation.
 Wordlist enumeration, headless rendering, and port scanning are config-gated and enabled by default in the base config; a missing external dependency makes that lane skip loudly with a run-log warn and a nil stage error.
@@ -31,7 +31,7 @@ flowchart TB
     classDef existing fill:#58a6ff,stroke:#1f6feb,color:#e6edf3,stroke-width:2px
 
     cmd["cmd/sever: entrypoint + composition root"]:::existing
-    server["internal/server: seven MCP tool handlers"]:::existing
+    server["internal/server: eight MCP tool handlers"]:::existing
     jobs["internal/jobs: run lifecycle, spec, enum, pulse"]:::existing
     stages["pipeline stages: scout, ip, catchall, surface, takeover, nmap, cve"]:::existing
     render["internal/render: optional headless render lane"]:::existing
@@ -78,7 +78,7 @@ A run drives stages in fixed order, each reporting progress through `jobs.Progre
 | Area | Contract |
 |------|----------|
 | Layout | One target directory per domain at `~/.local/share/sever/targets/<domain>/` holding `target.db` (WAL mode, pure-Go SQLite) and content-addressed `blobs/`; legacy flat database layouts migrate on open. |
-| Schema | One embedded SQL schema run as migrations at open; current schema version is 4; new columns go through `ensureColumn`, new tables use `CREATE TABLE IF NOT EXISTS`. |
+| Schema | One embedded SQL schema run as migrations at open; current schema version is 5; new columns go through `ensureColumn`, new tables use `CREATE TABLE IF NOT EXISTS`. |
 | Writers | `Upsert*` and `Replace*` store methods plus blob-aware bundle and source-map writers; a crawled URL is delivered once per crawl pass as either the rendered union row or the static row. |
 | Blobs | Temp-plus-rename writes, per-directory serialization, target byte budget, and unreferenced-hash garbage collection. |
 | Queries | User-supplied filters escape LIKE wildcards; multi-value fields use `joinPack`; every target database has discovery provenance stamps backing `delta`. |
@@ -119,6 +119,7 @@ Signature tables are data, not code: they carry tech literals, tech regexes, sec
 | Coverage budgets | Every cap that leaves discovered work unexamined is counted and emitted as a warn-level run-log event; silent truncation is a defect; a new budget must account, wire its warning, and pin both with a test. |
 | Bounded concurrency | Per-query timeouts, atomic shared budgets, mutex-guarded budgets shared with external callbacks, shared context-aware throttles, and cancellation checks prevent runaway or duplicate work. |
 | Operational logging | Log through slog as JSON on stderr; never `fmt.Println`; the render engine discards playwright stdout. |
+| Target log | `log_events` is the permanent target log: pipeline events write `source='server'`, `log_event` writes `source='agent'`, no trimming, and `logs` reads recent-first with cursor paging and unified keys. Agent `scope` is derived from the accepted scope. Only `clear_targets` removes rows. |
 | Package docs | Every package starts with a comment explaining its contract and why it exists; inline comments explain why, rarely what. |
 | Lint specifics | 120-column limit, exhaustive switches with explicit enum cases, errcheck for every non-deferred-cleanup error, gosec enabled outside tests; `G404` is excluded for pacing jitter; targeted exclusions need a reason comment. |
 | Testing | Stdlib `testing` only, small table and helper tests, seams for network stages, no external network in tests, loopback fixtures and env-gated live harnesses only; the server lifecycle test uses a temp store, no-op runner, and the default-config builder. |

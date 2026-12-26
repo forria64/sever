@@ -1,7 +1,7 @@
-// Package server wires the seven MCP tools onto the official Go SDK
+// Package server wires the eight MCP tools onto the official Go SDK
 // over stdio: scout, list_targets, target_status, view_target, logs,
-// pull_bundles, clear_targets. The model's role: one call to start,
-// sliced reads, judgment.
+// log_event, pull_bundles, clear_targets. The model's role: one call
+// to start, sliced reads, judgment.
 package server
 
 import (
@@ -37,7 +37,7 @@ type Server struct {
 	Runner jobs.Runner
 }
 
-// Register attaches the seven tools to the MCP server.
+// Register attaches the eight tools to the MCP server.
 func (s *Server) Register(mcpServer *mcp.Server) {
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name: "scout",
@@ -85,10 +85,20 @@ func (s *Server) Register(mcpServer *mcp.Server) {
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name: "logs",
-		Description: Preamble + " Read run log events for one target: " +
-			"filter by run, stage, level; tail caps the newest events " +
-			"returned (default 50).",
+		Description: Preamble + " Read the target log: server run events " +
+			"and agent entries, recent first. Filter by source, run, " +
+			"all_runs, phase, stage, level, scope, target, query, since, " +
+			"and until; cursor and limit page the result. Defaults to the " +
+			"latest run's server events plus every agent entry.",
 	}, s.logs)
+
+	mcp.AddTool(mcpServer, &mcp.Tool{
+		Name: "log_event",
+		Description: Preamble + " Append one agent entry to the target log: " +
+			"phase, target, event, observed, and optional typed refs. " +
+			"The server assigns id and timestamp and derives scope from " +
+			"the accepted scope.",
+	}, s.logEvent)
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name: "pull_bundles",
@@ -111,7 +121,7 @@ func (s *Server) Register(mcpServer *mcp.Server) {
 	mcpServer.AddResource(&mcp.Resource{
 		URI:  docResourceURI,
 		Name: "sever usage",
-		Description: Preamble + " The server's usage doctrine: the seven " +
+		Description: Preamble + " The server's usage doctrine: the eight " +
 			"tools, the pipeline stages, the gate classes, the " +
 			"view_target sections, and the destructive-action discipline.",
 		MIMEType: "text/markdown",
@@ -465,56 +475,6 @@ func (s *Server) latestRunID(
 		return 0, failedResult(err, string(domain))
 	}
 	return latest.ID, nil
-}
-
-// logsInput filters run events.
-type logsInput struct {
-	Domain string `json:"domain" jsonschema:"the target domain"`
-	Run    int64  `json:"run" jsonschema:"run id, default latest"`
-	Stage  string `json:"stage" jsonschema:"optional stage filter"`
-	Level  string `json:"level" jsonschema:"optional level filter"`
-	Tail   int    `json:"tail" jsonschema:"newest events to return, defaults to fetch.default_log_tail"`
-}
-
-func (s *Server) logs(
-	ctx context.Context, _ *mcp.CallToolRequest, input logsInput,
-) (*mcp.CallToolResult, map[string]any, error) {
-	domain, err := jobs.NormalizeDomain(input.Domain)
-	if err != nil {
-		return refusedResult(ReasonInvalidDomain, input.Domain, err.Error()), nil, nil
-	}
-	db, err := s.Store.Open(ctx, string(domain))
-	if err != nil {
-		return failedResult(err, string(domain)), nil, nil
-	}
-	defer func() { _ = db.Close() }()
-
-	runID := input.Run
-	if runID == 0 {
-		latest, err := db.LatestRun(ctx)
-		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return refusedResult(ReasonNoRuns, string(domain),
-					fmt.Sprintf("no runs for %s", domain)), nil, nil
-			}
-			return failedResult(err, string(domain)), nil, nil
-		}
-		runID = latest.ID
-	}
-	tail := input.Tail
-	if tail <= 0 {
-		tail = s.Config.Fetch.DefaultLogTail
-	}
-	if tail > s.Config.Storage.MaxSectionRecords {
-		tail = s.Config.Storage.MaxSectionRecords
-	}
-	events, err := db.ListLogEvents(ctx, store.LogFilter{
-		RunID: runID, Stage: input.Stage, Level: strings.ToLower(input.Level), Tail: tail,
-	})
-	if err != nil {
-		return failedResult(err, string(domain)), nil, nil
-	}
-	return nil, map[string]any{"events": events}, nil
 }
 
 // clearTargetsInput deletes one or all targets.

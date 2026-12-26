@@ -7,7 +7,7 @@ credentials, stores no keys, and performs no exploitation. Port
 scanning is optional and off unless nmap is present and enabled in
 config.
 
-## The seven tools
+## The eight tools
 
 - `scout` - start a background recon run for one target domain.
   Returns the run id immediately; results accumulate in the target
@@ -32,8 +32,23 @@ config.
   rather than `list_targets` for progress.
 - `view_target` - read one target database. `section` picks the
   slice, `query` is a substring filter, `limit` caps the rows.
-- `logs` - read run log events for one target: filter by run, stage,
-  level; `tail` caps the newest events returned (default 50).
+- `logs` - read the target log, server run events and agent entries,
+  recent first. Filters: `source` (`all` default, `server`, `agent`),
+  `run`, `all_runs`, `phase`, `stage`, `level`, `scope`, `target`,
+  `query`, `since`, and `until`; `cursor` is the last seen event id,
+  `limit` caps the page, and `next_cursor` is null on the last page.
+  With no `run` the default is the latest run's server events plus
+  every agent entry; a target with no runs returns an empty list.
+  Common event keys are `id`, `ts`, `source`, `run_id`, `target`,
+  `event`, and `observed`, with `stage`/`level` on server rows and
+  `phase`/`scope`/`refs` on agent rows; empty keys are omitted.
+- `log_event` - append one agent entry to the target log: `phase`,
+  `target`, `event`, `observed`, and optional `refs` as `{kind, value}`
+  objects. `phase` is one of due-diligence, recon, capture, test,
+  verification, or submission. Scope is derived from the accepted
+  target scope as `in-scope`, `out-of-scope`, or `passive`; the server
+  assigns `id` and `ts`. Log rows persist until `clear_targets`
+  deletes the target.
 - `pull_bundles` - write stored JavaScript bundle and source map blobs
   for one target into a named local directory. `dir` is required with
   no default; optional `query` filters by host or URL substring and
@@ -66,9 +81,11 @@ config.
 3. `view_target` with no section returns the compact summary: row
    counts per section plus the latest run state. Start there; drill
    into sections only when the summary earns it.
-4. `logs` is the debugging surface: gate decisions appear as
-   `classified` events with class, signal, and allowed action;
-   pacing problems and degradations appear as warn-level events.
+4. `logs` is both the run debugging surface and the agent ledger:
+   gate decisions appear as `classified` events with class, signal,
+   and allowed action; pacing problems and degradations appear as
+   warn-level events; `log_event` entries share the same recent-first
+   stream.
 
 ## view_target sections
 
@@ -173,9 +190,9 @@ the cancel survives.
 A refused or failed call returns one shape: `status` (`refused` when
 the server understood the call and declined it, `failed` when it
 tried and something broke), `reason` (`invalid_domain`,
-`invalid_scope`, `invalid_dir`, `unknown_section`, `confirm_required`,
-`no_runs`, `transport`), and a human-readable `message`. Branch on the fields;
-never parse the message.
+`invalid_scope`, `invalid_dir`, `invalid_input`, `invalid_vocabulary`,
+`unknown_section`, `confirm_required`, `no_runs`, `transport`), and a human-readable `message`.
+Branch on the fields; never parse the message.
 
 ## Boundaries
 
