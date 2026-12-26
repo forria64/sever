@@ -4,7 +4,7 @@ import (
 	"regexp"
 	"testing"
 
-	"github.com/forria/sever/internal/signatures"
+	"github.com/forria64/sever/internal/signatures"
 )
 
 // testRouteParsers mirrors the shipped base table: the same names,

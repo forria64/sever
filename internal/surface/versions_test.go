@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/forria/sever/internal/signatures"
+	"github.com/forria64/sever/internal/signatures"
 )
 
 func TestNormalizeProductName(t *testing.T) {

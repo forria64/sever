@@ -30,16 +30,6 @@ name = "cloudflare-challenge"
 header_names = ["cf-mitigated"]
 body_regexes = [
     "Just a Moment\\.\\.\\.",
-    "challenges\\.cloudflare\\.com",
-    "cf-turnstile",
     "Attention Required!",
     "Error 10(03|15|20)",
-]
-
-[[wall_marker]]
-name = "generic-captcha"
-body_regexes = [
-    "hcaptcha\\.com",
-    "g-recaptcha",
-    "recaptcha/api\\.js",
 ]

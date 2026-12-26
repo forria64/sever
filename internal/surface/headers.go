@@ -6,7 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/forria/sever/internal/store"
+	"github.com/forria64/sever/internal/store"
 )
 
 // HeaderLines renders headers as sorted lowercase "name: value" lines.

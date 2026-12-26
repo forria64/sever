@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/forria/sever/internal/fetch"
-	"github.com/forria/sever/internal/signatures"
+	"github.com/forria64/sever/internal/fetch"
+	"github.com/forria64/sever/internal/signatures"
 )
 
 // stubResolver answers per configured verdicts: addresses, NXDOMAIN,
@@ -26,8 +26,17 @@ type verdict int
 const (
 	verdictResolves verdict = iota
 	verdictNXDomain
+	verdictTypedNXDomain
 	verdictTransport
 )
+
+// typedNXDomainError mirrors scout.ResolveError's absence contract
+// without importing scout from catchall.
+type typedNXDomainError struct{}
+
+func (typedNXDomainError) Error() string { return "resolve example.com: nxdomain" }
+
+func (typedNXDomainError) IsNXDomain() bool { return true }
 
 func (s *stubResolver) LookupHost(_ context.Context, name string) ([]net.IPAddr, error) {
 	lowered := strings.ToLower(name)
@@ -42,6 +51,8 @@ func (s *stubResolver) LookupHost(_ context.Context, name string) ([]net.IPAddr,
 	switch s.answers[suffix] {
 	case verdictNXDomain:
 		return nil, &net.DNSError{Err: "no such host", Name: name, IsNotFound: true}
+	case verdictTypedNXDomain:
+		return nil, typedNXDomainError{}
 	case verdictTransport:
 		return nil, errors.New("connection refused")
 	default: // verdictResolves and any unlisted suffix
@@ -134,6 +145,31 @@ func TestSingleNXDomainProbeEndsZoneBeforeFetches(t *testing.T) {
 	baseline := baselineZone(t, baseliner, "example.com")
 	if baseline.Exists {
 		t.Fatal("NXDOMAIN probes must not form a baseline")
+	}
+	if baseline.Reason != ReasonDNS {
+		t.Fatalf("reason %q, want dns", baseline.Reason)
+	}
+	if baseline.ProbesTotal != 1 {
+		t.Fatalf("resolve-first must stop after the first probe, sent %d", baseline.ProbesTotal)
+	}
+}
+
+func TestTypedNXDomainProbeEndsZone(t *testing.T) {
+	// The production resolver returns a typed absence error that is
+	// not a *net.DNSError; catchall must recognize it through the
+	// IsNXDomain contract and stop the zone before fetches.
+	baseliner := &Baseliner{
+		Fetch: &stubFetcher{answers: map[string]response{
+			"": plainResponse(404, "app"),
+		}},
+		Resolver: &stubResolver{answers: map[string]verdict{
+			"": verdictTypedNXDomain,
+		}},
+		Probes: 6, Rate: 1000, Burst: 100,
+	}
+	baseline := baselineZone(t, baseliner, "example.com")
+	if baseline.Exists {
+		t.Fatal("typed NXDOMAIN probes must not form a baseline")
 	}
 	if baseline.Reason != ReasonDNS {
 		t.Fatalf("reason %q, want dns", baseline.Reason)

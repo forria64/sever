@@ -194,6 +194,113 @@ func TestValidationRejectsBadEnumValues(t *testing.T) {
 	}
 }
 
+func TestRenderDefaultsValidateAndStayOn(t *testing.T) {
+	cfg, err := LoadDefault()
+	if err != nil {
+		t.Fatalf("LoadDefault: %v", err)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("default render config must validate: %v", err)
+	}
+	if !cfg.Render.Enabled {
+		t.Fatal("render lane default must be on (nmap-style: absent driver skips loudly)")
+	}
+	if cfg.Render.TimeoutSeconds != 30.0 ||
+		cfg.Render.MaxRendersPerHost != 5 ||
+		cfg.Render.MaxConcurrent != 1 ||
+		cfg.Render.MaxRequestsPerRender != 50 ||
+		cfg.Render.BodyBytesCap != 16777216 {
+		t.Fatalf("render defaults drifted: %+v", cfg.Render)
+	}
+}
+
+func TestValidationRejectsBadRenderValues(t *testing.T) {
+	tests := []struct {
+		name string
+		from string
+		to   string
+		want string
+	}{
+		{
+			name: "zero timeout",
+			from: "timeout_seconds = 30.0",
+			to:   "timeout_seconds = 0.0",
+			want: "render.timeout_seconds",
+		},
+		{
+			name: "zero render budget",
+			from: "max_renders_per_host = 5",
+			to:   "max_renders_per_host = 0",
+			want: "render.max_renders_per_host",
+		},
+		{
+			name: "zero concurrency",
+			from: "max_concurrent = 1",
+			to:   "max_concurrent = 0",
+			want: "render.max_concurrent",
+		},
+		{
+			name: "zero request budget",
+			from: "max_requests_per_render = 50",
+			to:   "max_requests_per_render = 0",
+			want: "render.max_requests_per_render",
+		},
+		{
+			name: "zero body cap",
+			from: "body_bytes_cap = 16777216",
+			to:   "body_bytes_cap = 0",
+			want: "render.body_bytes_cap",
+		},
+		{
+			name: "timeout ceiling",
+			from: "timeout_seconds = 30.0",
+			to:   "timeout_seconds = 601.0",
+			want: "render.timeout_seconds exceeds",
+		},
+		{
+			name: "concurrency ceiling",
+			from: "max_concurrent = 1",
+			to:   "max_concurrent = 17",
+			want: "render.max_concurrent exceeds",
+		},
+		{
+			name: "request budget ceiling",
+			from: "max_requests_per_render = 50",
+			to:   "max_requests_per_render = 501",
+			want: "render.max_requests_per_render exceeds",
+		},
+		{
+			name: "body cap ceiling",
+			from: "body_bytes_cap = 16777216",
+			to:   "body_bytes_cap = 67108865",
+			want: "render.body_bytes_cap exceeds",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			replaced := strings.Replace(defaultConfigTOML, test.from, test.to, 1)
+			if replaced == defaultConfigTOML {
+				t.Fatalf("anchor %q not found in template", test.from)
+			}
+			dir := writeConfigDir(t, replaced)
+			_, err := Load(dir)
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("%s: got %v, want error containing %q",
+					test.name, err, test.want)
+			}
+		})
+	}
+}
+
+func TestValidationRejectsUnknownRenderKey(t *testing.T) {
+	dir := writeConfigDir(t, strings.Replace(defaultConfigTOML,
+		"driver_path = \"\"", "wrong_key = 1\ndriver_path = \"\"", 1))
+	_, err := Load(dir)
+	if err == nil || !strings.Contains(err.Error(), "render.wrong_key") {
+		t.Fatalf("unknown render key must fail: %v", err)
+	}
+}
+
 // writeConfigDir materializes a config tree with the given content as
 // its default.toml.
 func writeConfigDir(t *testing.T, content string) string {

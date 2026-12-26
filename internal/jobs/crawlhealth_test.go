@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/forria/sever/internal/store"
-	"github.com/forria/sever/internal/surface"
+	"github.com/forria64/sever/internal/store"
+	"github.com/forria64/sever/internal/surface"
 )
 
 // TestFirstIPRejectsNonAddresses pins the crawl-health contract: the

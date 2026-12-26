@@ -1,7 +1,7 @@
 package scout
 
 import (
-	"github.com/forria/sever/internal/signatures"
+	"github.com/forria64/sever/internal/signatures"
 )
 
 // FingerprintMailProviders matches MX sweep values against the

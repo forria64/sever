@@ -9,8 +9,8 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/forria/sever/internal/signatures"
-	"github.com/forria/sever/internal/store"
+	"github.com/forria64/sever/internal/signatures"
+	"github.com/forria64/sever/internal/store"
 )
 
 // Source labels stored in tech_versions.source.

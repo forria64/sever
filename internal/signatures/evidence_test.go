@@ -258,6 +258,33 @@ kind = "global-call"
 global = "eval"
 receiver_object = "document"
 `,
+		"unknown first_arg": `
+schema_version = 1
+
+[[sink_pattern]]
+name = "bad-first-arg"
+kind = "global-call"
+global = "setTimeout"
+first_arg = "number"
+`,
+		"property kind with first_arg": `
+schema_version = 1
+
+[[sink_pattern]]
+name = "property-first-arg"
+kind = "property-assignment"
+property = "innerHTML"
+first_arg = "string"
+`,
+		"constructor with first_arg": `
+schema_version = 1
+
+[[sink_pattern]]
+name = "constructor-first-arg"
+kind = "constructor"
+global = "Function"
+first_arg = "string"
+`,
 	}
 	for name, toml := range cases {
 		dir := writeDir(t, map[string]string{"base/sink-patterns.toml": toml})

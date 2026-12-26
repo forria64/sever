@@ -4,7 +4,7 @@ import (
 	"net/netip"
 	"strings"
 
-	"github.com/forria/sever/internal/config"
+	"github.com/forria64/sever/internal/config"
 )
 
 // Policy maps a class to the allowed actions. It is a pure function of

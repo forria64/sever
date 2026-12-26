@@ -237,8 +237,11 @@ type CookieFingerprint struct {
 
 // HeaderFingerprint matches one response header: presence when Pattern
 // is nil, a value regex when set, with group one as the version.
+// Header names the response header to read; it defaults to Name when
+// the entry is keyed directly by its header name.
 type HeaderFingerprint struct {
 	Name    string
+	Header  string
 	Pattern *regexp.Regexp
 	Product string
 }
@@ -260,15 +263,23 @@ const (
 	SinkConstructor        SinkKind = "constructor"
 )
 
+// SinkFirstArgString narrows a call pattern to calls whose first
+// argument is a string literal, template literal, or string
+// concatenation.
+const SinkFirstArgString = "string"
+
 // SinkPattern is one dangerous receiver: the kind picks the AST node
 // shape, Property or Global names the receiver, and ReceiverObject
 // optionally narrows a property or method entry to one object.
+// FirstArg optionally narrows a call entry by its first argument's
+// runtime shape.
 type SinkPattern struct {
 	Name           string
 	Kind           SinkKind
 	Property       string
 	Global         string
 	ReceiverObject string
+	FirstArg       string
 }
 
 // Cat is one cat sighting pattern: RE2 over page content.
@@ -303,13 +314,13 @@ type WallMarker struct {
 	// StatusCodes lists challenge status codes such as 403, 429, 503.
 	StatusCodes []int
 	// HeaderNames lists header names whose presence alone marks a
-	// wall (cf-ray, cf-mitigated); compared case-insensitively.
+	// wall (cf-mitigated); compared case-insensitively.
 	HeaderNames []string
 	// HeaderValues lists "name: value" prefixes compared
 	// case-insensitively against the raw header block.
 	HeaderValues []string
 	// BodyRegexes are the compiled challenge-page body patterns
-	// (Just a Moment, turnstile iframes, platform error codes).
+	// (Just a Moment, platform error codes).
 	BodyRegexes []*regexp.Regexp
 }
 

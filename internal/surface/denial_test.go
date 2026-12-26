@@ -5,7 +5,7 @@ import (
 	"regexp"
 	"testing"
 
-	"github.com/forria/sever/internal/signatures"
+	"github.com/forria64/sever/internal/signatures"
 )
 
 func TestClassifyDenialConjunction(t *testing.T) {

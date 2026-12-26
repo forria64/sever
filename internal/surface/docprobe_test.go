@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/forria/sever/internal/fetch"
-	"github.com/forria/sever/internal/signatures"
-	"github.com/forria/sever/internal/store"
+	"github.com/forria64/sever/internal/fetch"
+	"github.com/forria64/sever/internal/signatures"
+	"github.com/forria64/sever/internal/store"
 )
 
 // fakeMiner records Doc callbacks only; the probeDocPaths test reads
@@ -72,6 +72,38 @@ func TestProbeDocPathsAttributesOffApexDoc(t *testing.T) {
 	}
 	if doc.DocType != "pdf" {
 		t.Fatalf("doc type: got %q want pdf (from Content-Type)", doc.DocType)
+	}
+}
+
+// TestProbeDocPathsErrorConsumesBudget pins the doc budget: a failed
+// doc fetch is still a probe and must count against the per-host cap.
+func TestProbeDocPathsErrorConsumesBudget(t *testing.T) {
+	dropped := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if err == nil {
+			_ = conn.Close()
+		}
+	}))
+	defer dropped.Close()
+
+	client := fetch.New(fetch.Config{Timeout: 2 * time.Second, MaxBodyBytes: 1 << 20})
+	miner := &fakeMiner{}
+	crawler := NewCrawler(client, &signatures.Sets{}, Limits{
+		MaxDocPaths: 1, RatePerSecond: 100, Burst: 10,
+	}, miner, nil, 0)
+	links := []string{
+		dropped.URL + "/a.pdf", dropped.URL + "/b.pdf", dropped.URL + "/c.pdf",
+	}
+	probed, skipped := crawler.probeDocPaths(
+		context.Background(), NewThrottle(100, 10, 0), "example.com", links, 1, nil)
+	if probed != 1 {
+		t.Fatalf("probed %d, want 1 (failed fetches count against the budget)", probed)
+	}
+	if skipped != 2 {
+		t.Fatalf("skipped %d, want 2 remaining doc links", skipped)
+	}
+	if len(miner.docs) != 1 || miner.docs[0].DocType != "pdf" {
+		t.Fatalf("docs = %+v, want one error row for the first probe", miner.docs)
 	}
 }
 

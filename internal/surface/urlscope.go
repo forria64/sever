@@ -9,8 +9,8 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/forria/sever/internal/fetch"
-	"github.com/forria/sever/internal/scope"
+	"github.com/forria64/sever/internal/fetch"
+	"github.com/forria64/sever/internal/scope"
 )
 
 // SameHost reports whether the URL belongs to the given host (any port,

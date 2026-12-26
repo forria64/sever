@@ -28,7 +28,7 @@ literals = ["wp-content", "wp-includes"]
 name = "nextjs"
 source = "body"
 mode = "any"
-literals = ["__next_data__", "/_next/"]
+literals = ["__next_data__", "/_next/", "next.version"]
 
 [[tech_literal]]
 name = "nuxt"
@@ -7582,7 +7582,7 @@ literals = ["cloudbeds_widget"]
 name = "cloudflare"
 source = "body"
 mode = "any"
-literals = ["cloudflare"]
+literals = ["window.cloudflare"]
 
 [[tech_literal]]
 name = "cloudflare-browser-insights"
@@ -16491,18 +16491,6 @@ literals = [
   "nextbasket.nextunlimited",
   "nextfavourites.busy",
   "nextfavourites.data.shoppinglists"
-]
-
-[[tech_literal]]
-name = "next-js"
-aliases = [
-  { from = "next-js", to = "next.js" },
-]
-source = "body"
-mode = "any"
-literals = [
-  "__next_data__",
-  "next.version"
 ]
 
 [[tech_literal]]

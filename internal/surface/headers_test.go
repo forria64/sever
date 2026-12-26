@@ -6,7 +6,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/forria/sever/internal/store"
+	"github.com/forria64/sever/internal/store"
 )
 
 func TestHeaderLinesSortedLowercase(t *testing.T) {

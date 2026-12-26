@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/forria/sever/internal/signatures"
+	"github.com/forria64/sever/internal/signatures"
 )
 
 // TechHit is one detected technology: the label the pages table
@@ -20,26 +20,48 @@ type TechHit struct {
 // detectTech runs the literal table then the gated regex table over
 // body and header text. All-mode entries need every literal; regex
 // entries only try patterns whose gate literal is present. Labels cap
-// at maxLabels per page. Version emission is independent of match
-// counting: a ModeAll entry whose pattern captures a version on one
-// branch still satisfies its mode by the bare match.
+// at maxLabels per page; a duplicate label keeps its first hit but
+// inherits version evidence from later matches. Version emission is
+// independent of match counting: a ModeAll entry whose pattern
+// captures a version on one branch still satisfies its mode by the
+// bare match.
 //
 // headerLines is the "name: value" rendering of the response headers;
-// SourceHeader entries match against it.
+// SourceHeader literals match against the joined block and
+// SourceHeader regexes match one header line at a time. Per-line
+// matching keeps a random value in one header (for example an opaque
+// CDN request id) from satisfying a fingerprint gated on another
+// header.
 func detectTech(
 	body []byte, headerLines []string, cookieNames []string,
 	headers http.Header, sets *signatures.Sets, maxLabels int,
 ) []TechHit {
 	bodyText := strings.ToLower(string(body))
-	headerText := strings.ToLower(strings.Join(headerLines, "\n"))
+	lowerHeaderLines := make([]string, len(headerLines))
+	for i, line := range headerLines {
+		lowerHeaderLines[i] = strings.ToLower(line)
+	}
+	headerText := strings.Join(lowerHeaderLines, "\n")
 
 	var hits []TechHit
-	seen := map[string]bool{}
+	byLabel := map[string]int{}
 	add := func(hit TechHit) {
-		if seen[hit.Label] || len(hits) >= maxLabels {
+		if index, ok := byLabel[hit.Label]; ok {
+			existing := &hits[index]
+			if existing.Version == "" && hit.Version != "" {
+				existing.Version = hit.Version
+				if hit.Product != "" {
+					existing.Product = hit.Product
+				}
+			} else if existing.Product == "" {
+				existing.Product = hit.Product
+			}
 			return
 		}
-		seen[hit.Label] = true
+		if len(hits) >= maxLabels {
+			return
+		}
+		byLabel[hit.Label] = len(hits)
 		hits = append(hits, hit)
 	}
 
@@ -67,17 +89,19 @@ func detectTech(
 	}
 
 	for _, regexEntry := range sets.TechRegexes {
-		haystack := bodyText
-		if regexEntry.Source == signatures.SourceHeader {
-			haystack = headerText
-		}
 		matched := 0
 		captured := ""
 		for _, pattern := range regexEntry.Patterns {
-			if pattern.Gate != "" && !strings.Contains(haystack, strings.ToLower(pattern.Gate)) {
-				continue
+			var match []string
+			if regexEntry.Source == signatures.SourceHeader {
+				match = matchHeaderPattern(pattern, lowerHeaderLines)
+			} else {
+				gate := strings.ToLower(pattern.Gate)
+				if gate != "" && !strings.Contains(bodyText, gate) {
+					continue
+				}
+				match = pattern.Pattern.FindStringSubmatch(bodyText)
 			}
-			match := pattern.Pattern.FindStringSubmatch(haystack)
 			if match == nil {
 				continue
 			}
@@ -112,7 +136,11 @@ func detectTech(
 	}
 
 	for _, fingerprint := range sets.HeaderFingerprints {
-		values := headers.Values(fingerprint.Name)
+		headerName := fingerprint.Header
+		if headerName == "" {
+			headerName = fingerprint.Name
+		}
+		values := headers.Values(headerName)
 		if len(values) == 0 {
 			continue
 		}
@@ -136,6 +164,23 @@ func detectTech(
 		}
 	}
 	return hits
+}
+
+// matchHeaderPattern runs one header-source pattern against the header
+// lines one at a time: the gate and the regex must agree on the same
+// header line, so an unrelated header value can never satisfy the
+// fingerprint.
+func matchHeaderPattern(pattern signatures.GatedPattern, lines []string) []string {
+	gate := strings.ToLower(pattern.Gate)
+	for _, line := range lines {
+		if gate != "" && !strings.Contains(line, gate) {
+			continue
+		}
+		if match := pattern.Pattern.FindStringSubmatch(line); match != nil {
+			return match
+		}
+	}
+	return nil
 }
 
 // techHit decomposes one label's captured version into the product

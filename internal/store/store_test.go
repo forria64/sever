@@ -26,6 +26,165 @@ func openTestDB(t *testing.T) *DB {
 	return db
 }
 
+// TestReplaceHostTagsDropsStaleAndPreservesFirstRun pins the current-state
+// rule for derived host tags: vanished tags are removed, while surviving
+// tags keep their original first_run_id for delta reporting.
+func TestReplaceHostTagsDropsStaleAndPreservesFirstRun(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	stale := HostTagRow{Hostname: "app.example.com", Tag: "upload", Source: "path"}
+	kept := HostTagRow{Hostname: "app.example.com", Tag: "staging", Source: "hostname"}
+	if err := db.UpsertHostTag(ctx, stale, 1); err != nil {
+		t.Fatalf("UpsertHostTag stale: %v", err)
+	}
+	if err := db.UpsertHostTag(ctx, kept, 1); err != nil {
+		t.Fatalf("UpsertHostTag kept: %v", err)
+	}
+	if err := db.ReplaceHostTags(ctx, []HostTagRow{kept}, 2); err != nil {
+		t.Fatalf("ReplaceHostTags: %v", err)
+	}
+	rows, err := db.ListHostTags(ctx, "app.example.com", 10)
+	if err != nil {
+		t.Fatalf("ListHostTags: %v", err)
+	}
+	if len(rows) != 1 || rows[0] != kept {
+		t.Fatalf("host tags = %+v, want only the current tag", rows)
+	}
+	delta, err := db.ListDelta(ctx, 2, "tag_new", "", 10)
+	if err != nil {
+		t.Fatalf("ListDelta: %v", err)
+	}
+	if len(delta) != 0 {
+		t.Fatalf("surviving tag re-reported as new in run 2: %+v", delta)
+	}
+	firstRun, err := db.ListDelta(ctx, 1, "tag_new", "", 10)
+	if err != nil {
+		t.Fatalf("ListDelta run 1: %v", err)
+	}
+	if len(firstRun) != 1 || firstRun[0].Key != kept.Hostname ||
+		firstRun[0].Detail != kept.Tag+" "+kept.Source {
+		t.Fatalf("surviving tag lost its run-1 provenance: %+v", firstRun)
+	}
+}
+
+// TestReplaceMailFindingsReplacesAcrossRuns pins the current-state rule:
+// repeating a run's mail collection does not duplicate findings, and a
+// later run's findings replace the earlier set wholesale.
+func TestReplaceMailFindingsReplacesAcrossRuns(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	first := []MailFinding{
+		{Severity: "medium", Protocol: "spf", Detail: "SPF ends with soft all; spoofing is possible"},
+		{Severity: "high", Protocol: "verdict", Detail: "example.com is spoofable: no strict SPF"},
+	}
+	for runID := int64(1); runID <= 2; runID++ {
+		if err := db.ReplaceMailFindings(ctx, first, runID); err != nil {
+			t.Fatalf("ReplaceMailFindings: %v", err)
+		}
+	}
+	rows, err := db.ListMailFindings(ctx, 100)
+	if err != nil {
+		t.Fatalf("ListMailFindings: %v", err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("repeated replace produced %d rows, want 2", len(rows))
+	}
+	for _, row := range rows {
+		if row.FirstRunID != 1 {
+			t.Fatalf("surviving finding lost first-seen provenance: %+v", row)
+		}
+	}
+	replacement := []MailFinding{
+		{Severity: "medium", Protocol: "spf", Detail: "SPF ends with soft all; spoofing is possible"},
+		{Severity: "high", Protocol: "spf", Detail: "no SPF record published; sender domain is unprotected"},
+	}
+	if err := db.ReplaceMailFindings(ctx, replacement, 3); err != nil {
+		t.Fatalf("ReplaceMailFindings replacement: %v", err)
+	}
+	rows, err = db.ListMailFindings(ctx, 100)
+	if err != nil {
+		t.Fatalf("ListMailFindings: %v", err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("stale findings survived replacement: %+v", rows)
+	}
+	for _, row := range rows {
+		wantFirst := int64(3)
+		if row.Detail == first[0].Detail {
+			wantFirst = 1
+		}
+		if row.FirstRunID != wantFirst {
+			t.Fatalf("finding %q first_run_id = %d, want %d", row.Detail, row.FirstRunID, wantFirst)
+		}
+	}
+}
+
+// TestReplaceMailRecordsReplacesAcrossRuns pins the current-state rule
+// for the per-protocol record set: a clean collection's records replace
+// the stored set wholesale, a stale absence row from an outage run is
+// evicted by the clean run, MX provider rows ride the same replacement
+// set, and the rdap rows the runner writes separately survive it.
+func TestReplaceMailRecordsReplacesAcrossRuns(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	clean := []MailRecord{
+		{Protocol: "tlsrpt", Key: "present", Value: "true"},
+		{Protocol: "spf", Key: "policy", Value: "strict"},
+		{Protocol: "mx", Key: "provider", Value: "example-mail"},
+	}
+	if err := db.ReplaceMailRecords(ctx, clean, 1); err != nil {
+		t.Fatalf("ReplaceMailRecords clean: %v", err)
+	}
+	// An outage run recorded absence for a protocol it could not
+	// observe (the live-target shape the runner's partial gate exists
+	// for); the row lands beside the clean evidence.
+	if err := db.SetMailRecord(ctx, "tlsrpt", "present", "false"); err != nil {
+		t.Fatalf("SetMailRecord outage: %v", err)
+	}
+	rows, err := db.ListMailRecords(ctx, "", 100)
+	if err != nil {
+		t.Fatalf("ListMailRecords after outage: %v", err)
+	}
+	if len(rows) != 4 {
+		t.Fatalf("outage row not stored: %+v", rows)
+	}
+	// The next clean collection replaces the whole set: the outage's
+	// absence row is evicted, the surviving evidence stays.
+	if err := db.ReplaceMailRecords(ctx, clean, 2); err != nil {
+		t.Fatalf("ReplaceMailRecords replacement: %v", err)
+	}
+	rows, err = db.ListMailRecords(ctx, "", 100)
+	if err != nil {
+		t.Fatalf("ListMailRecords after replacement: %v", err)
+	}
+	if len(rows) != 3 {
+		t.Fatalf("stale outage record survived replacement: %+v", rows)
+	}
+	for _, row := range rows {
+		if row.Protocol == "tlsrpt" && row.Value == "false" {
+			t.Fatalf("outage absence row survived: %+v", rows)
+		}
+		if row.FirstRunID != 1 {
+			t.Fatalf("surviving record lost first-seen provenance: %+v", row)
+		}
+	}
+	// The rdap rows the runner upserts separately must survive the
+	// replacement: they are registrar metadata, not collection output.
+	if err := db.SetMailRecord(ctx, "rdap", "registrar", "example registrar"); err != nil {
+		t.Fatalf("SetMailRecord rdap: %v", err)
+	}
+	if err := db.ReplaceMailRecords(ctx, nil, 3); err != nil {
+		t.Fatalf("ReplaceMailRecords empty: %v", err)
+	}
+	rows, err = db.ListMailRecords(ctx, "", 100)
+	if err != nil {
+		t.Fatalf("ListMailRecords after empty replace: %v", err)
+	}
+	if len(rows) != 1 || rows[0].Protocol != "rdap" {
+		t.Fatalf("rdap rows must survive mail replacement: %+v", rows)
+	}
+}
+
 func TestUpsertTechVersionDedupes(t *testing.T) {
 	db := openTestDB(t)
 	ctx := context.Background()
@@ -360,6 +519,41 @@ func TestDNSUpsertDedupes(t *testing.T) {
 	records, _ = db.ListDNS(ctx, "AAAA", 10)
 	if len(records) != 0 {
 		t.Fatal("rtype filter failed")
+	}
+}
+
+func TestRenderedPageOverwriteKeepsFlag(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+
+	page := Page{
+		Hostname:   "example.com",
+		URL:        "https://example.com/",
+		StatusCode: 200,
+		Title:      "static",
+		BodyHash:   "static-hash",
+	}
+	if err := db.UpsertPage(ctx, page, 1); err != nil {
+		t.Fatalf("UpsertPage static: %v", err)
+	}
+	pages, err := db.ListPages(ctx, "example.com", 10)
+	if err != nil || len(pages) != 1 || pages[0].Rendered {
+		t.Fatalf("static row must read rendered=false: %v %+v", err, pages)
+	}
+
+	rendered := page
+	rendered.Title = "rendered"
+	rendered.BodyHash = "rendered-hash"
+	rendered.Rendered = true
+	if err := db.UpsertPage(ctx, rendered, 2); err != nil {
+		t.Fatalf("UpsertPage rendered: %v", err)
+	}
+	pages, err = db.ListPages(ctx, "example.com", 10)
+	if err != nil || len(pages) != 1 {
+		t.Fatalf("ListPages after render: %v %+v", err, pages)
+	}
+	if !pages[0].Rendered || pages[0].Title != "rendered" {
+		t.Fatalf("rendered overwrite lost: %+v", pages[0])
 	}
 }
 
@@ -925,6 +1119,14 @@ INSERT INTO pages (hostname, url) VALUES ('legacy.example.com', 'https://legacy.
 	}
 	if gotType != "INTEGER" {
 		t.Fatalf("pages.first_run_id type %q, want INTEGER", gotType)
+	}
+	if err := db.db.QueryRow(
+		`SELECT type FROM pragma_table_info('pages') WHERE name = 'rendered'`,
+	).Scan(&gotType); err != nil {
+		t.Fatalf("pages.rendered missing after migration: %v", err)
+	}
+	if gotType != "INTEGER" {
+		t.Fatalf("pages.rendered type %q, want INTEGER", gotType)
 	}
 
 	// The migrated rows never enter the delta: their stamps stayed 0.

@@ -3,7 +3,7 @@ package surface
 import (
 	"testing"
 
-	"github.com/forria/sever/internal/signatures"
+	"github.com/forria64/sever/internal/signatures"
 )
 
 func tagSets() *signatures.Sets {
@@ -15,6 +15,29 @@ func tagSets() *signatures.Sets {
 		{Name: "aws", CNAMESuffixes: []string{"cloudfront.net"}},
 		{Name: "k8s", Ports: []int{6443}},
 	}}
+}
+
+// TestShippedHostTagsIgnoreStaticMediaPath pins the upload-tag
+// precision rule: a framework static media directory is not user
+// upload surface, while real upload paths still tag the host.
+func TestShippedHostTagsIgnoreStaticMediaPath(t *testing.T) {
+	sets := loadTestSets(t)
+	hits := DeriveHostTags("app.example.com", []string{"/_next/static/media/"}, nil, nil, sets)
+	for _, hit := range hits {
+		if hit.Tag == "upload" {
+			t.Fatalf("static media path tagged upload: %+v", hits)
+		}
+	}
+	hits = DeriveHostTags("app.example.com", []string{"/uploads/avatar.png"}, nil, nil, sets)
+	found := false
+	for _, hit := range hits {
+		if hit.Tag == "upload" && hit.Source == "path" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("real upload path missed: %+v", hits)
+	}
 }
 
 func TestDeriveHostTagsBoundaries(t *testing.T) {

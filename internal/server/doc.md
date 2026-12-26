@@ -107,17 +107,19 @@ sink name, receiver, a truncated source preview of the assigned or
 called expression, and bundle attribution - evidence of a dangerous
 receiver, never a claim of exploitability; `cats` rows count cat
 sightings per page: pattern name, match count, page attribution;
-`enum_paths` rows are wordlist enumeration hits: hostname, path, URL,
-`kind` (`content`, `route` for 401/403/405 route-existence evidence,
-or `redirect`), the answering status and content type, body bytes,
-`redirect_to` (the followed final URL for a same-host redirect, or the
-target host when the redirect changed host; empty for other kinds), and
-`baseline_status` of the calibrated absent-path baseline. `secrets`
-rows carry a
-confidence grade (`fixed`, `likely`, `speculative`, `public`; `public`
-marks vendor-public tokens). Counters
-read zero before their stage has run: that means not reported yet,
-not a verified absence.
+`pages` rows carry a `Rendered` flag set when the headless render
+lane's DOM was merged with the static row; `enum_paths` rows are wordlist
+enumeration hits: hostname, path, URL, `kind` (`content`, `route` for
+401/403/405 route-existence evidence, or `redirect`), the answering
+status and content type, body bytes, `redirect_to` (the followed final
+URL for a same-host redirect, or the target host when the redirect
+changed host; empty for other kinds), and `baseline_status` of the
+calibrated absent-path baseline. A blanket block (dominant repeated
+candidate answers on one host) is suppressed from `enum_paths` and
+logged as a warning. `secrets` rows carry a confidence grade (`fixed`,
+`likely`, `speculative`, `public`; `public` marks vendor-public
+tokens). Counters read zero before their stage has run: that means not
+reported yet, not a verified absence.
 
 `delta` reads the latest run only and reports what appeared or
 changed during it: one row per finding with `kind`, `key`, and
@@ -187,5 +189,8 @@ never parse the message.
   addresses, so a host inside an excluded CIDR range stays untouched.
   Identity headers (operator config) ride in-scope traffic only.
 - Port scanning only runs when nmap is present and enabled.
+- Headless rendering runs only when the render lane is enabled in
+  config and a playwright driver plus browser binary are present;
+  a configured lane that cannot start skips with a run-log note.
 - A multi-hour run is normal: poll `target_status` rather than
   re-probing or spin-waiting.

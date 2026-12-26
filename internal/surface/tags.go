@@ -3,7 +3,7 @@ package surface
 import (
 	"strings"
 
-	"github.com/forria/sever/internal/signatures"
+	"github.com/forria64/sever/internal/signatures"
 )
 
 // HostTagHit is one derived host tag and the signal source that matched.

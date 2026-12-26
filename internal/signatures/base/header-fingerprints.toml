@@ -2,10 +2,11 @@ schema_version = 1
 
 # Binary-owned base: technology fingerprints from response headers,
 # grounded in the Wappalyzer upstream "headers" lanes (enthec
-# webappanalyzer). The header name is canonical (case-insensitive);
-# the optional pattern matches the header value, with group one as the
-# version when present. An empty pattern means header presence alone.
-# Operator overlays add or override by name.
+# webappanalyzer). The header field names the canonical response header
+# when name is a unique fingerprint key; without header, name is the
+# header name. The optional pattern matches the header value, with
+# group one as the version when present. An empty pattern means header
+# presence alone. Operator overlays add or override by name.
 
 [[header_fingerprint]]
 name = "x-aspnet-version"
@@ -19,26 +20,31 @@ product = "jenkins"
 
 [[header_fingerprint]]
 name = "server-jetty"
+header = "Server"
 pattern = 'Jetty(?:\(?([\d.]*\d+))?\)?'
 product = "jetty"
 
 [[header_fingerprint]]
 name = "server-glassfish"
+header = "Server"
 pattern = 'GlassFish(?: Server)?(?: Open Source Edition)?(?: ?/?([\d.]+))?'
 product = "glassfish"
 
 [[header_fingerprint]]
 name = "server-gunicorn"
+header = "Server"
 pattern = 'gunicorn(?:/([\d.]+))?'
 product = "gunicorn"
 
 [[header_fingerprint]]
 name = "server-python"
+header = "Server"
 pattern = '(?:^|\s)Python(?:/([\d.]+))?'
 product = "python"
 
 [[header_fingerprint]]
 name = "x-powered-by-express"
+header = "X-Powered-By"
 pattern = '^Express(?:$|,)'
 product = "express"
 
@@ -52,6 +58,7 @@ product = "vercel"
 
 [[header_fingerprint]]
 name = "server-vercel"
+header = "Server"
 pattern = '^(?:now|Vercel)$'
 product = "vercel"
 
@@ -69,6 +76,7 @@ product = "drupal"
 
 [[header_fingerprint]]
 name = "x-generator-drupal"
+header = "X-Generator"
 pattern = '^Drupal(?:\s([\d.]+))?'
 product = "drupal"
 
@@ -82,26 +90,31 @@ product = "hubspot-cms"
 
 [[header_fingerprint]]
 name = "server-github-pages"
+header = "Server"
 pattern = '^GitHub\.com$'
 product = "github-pages"
 
 [[header_fingerprint]]
 name = "server-google-frontend"
+header = "Server"
 pattern = '^Google Frontend$'
 product = "google-cloud-load-balancing"
 
 [[header_fingerprint]]
 name = "via-google-cdn"
+header = "Via"
 pattern = '^1\.1 google$'
 product = "google-cloud-cdn"
 
 [[header_fingerprint]]
 name = "via-heroku"
+header = "Via"
 pattern = '[\d.-]+ vegur$'
 product = "heroku"
 
 [[header_fingerprint]]
 name = "server-pantheon"
+header = "Server"
 pattern = '^Pantheon'
 product = "pantheon"
 
@@ -111,10 +124,26 @@ product = "sentry"
 
 [[header_fingerprint]]
 name = "server-datadome"
+header = "Server"
 pattern = '^DataDome$'
 product = "datadome"
 
 [[header_fingerprint]]
 name = "server-ddos-guard"
+header = "Server"
 pattern = '^ddos-guard$'
 product = "ddos-guard"
+
+[[header_fingerprint]]
+name = "server-cloudflare"
+header = "Server"
+pattern = '(?i)^cloudflare$'
+product = "cloudflare"
+
+[[header_fingerprint]]
+name = "cf-ray"
+product = "cloudflare"
+
+[[header_fingerprint]]
+name = "cf-cache-status"
+product = "cloudflare"

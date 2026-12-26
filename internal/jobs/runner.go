@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -16,20 +17,21 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
-	"github.com/forria/sever/internal/catchall"
-	"github.com/forria/sever/internal/cidrs"
-	"github.com/forria/sever/internal/config"
-	"github.com/forria/sever/internal/cve"
-	"github.com/forria/sever/internal/fetch"
-	"github.com/forria/sever/internal/gate"
-	"github.com/forria/sever/internal/ip"
-	"github.com/forria/sever/internal/nmap"
-	"github.com/forria/sever/internal/scope"
-	"github.com/forria/sever/internal/scout"
-	"github.com/forria/sever/internal/signatures"
-	"github.com/forria/sever/internal/store"
-	"github.com/forria/sever/internal/surface"
-	"github.com/forria/sever/internal/takeover"
+	"github.com/forria64/sever/internal/catchall"
+	"github.com/forria64/sever/internal/cidrs"
+	"github.com/forria64/sever/internal/config"
+	"github.com/forria64/sever/internal/cve"
+	"github.com/forria64/sever/internal/fetch"
+	"github.com/forria64/sever/internal/gate"
+	"github.com/forria64/sever/internal/ip"
+	"github.com/forria64/sever/internal/nmap"
+	"github.com/forria64/sever/internal/render"
+	"github.com/forria64/sever/internal/scope"
+	"github.com/forria64/sever/internal/scout"
+	"github.com/forria64/sever/internal/signatures"
+	"github.com/forria64/sever/internal/store"
+	"github.com/forria64/sever/internal/surface"
+	"github.com/forria64/sever/internal/takeover"
 )
 
 // maxListRows is the effectively-unbounded read cap for list queries a
@@ -37,6 +39,36 @@ import (
 // versions): the storage config caps section reads for the tool layer,
 // not the pipeline's own working sets.
 const maxListRows = 100000
+
+// RenderEngine is the headless render lane contract consumed by the
+// surface stage: a renderer plus its shared per-host throttle and a
+// Close the stage owns. It is an interface so stage wiring can be
+// tested with a fake engine.
+type RenderEngine interface {
+	render.Renderer
+	Throttle() *render.Throttle
+	Close() error
+}
+
+// RenderFactory builds the run's render engine on invocation; nil
+// means the lane is disabled. The factory is invoked once per run.
+type RenderFactory func() (RenderEngine, error)
+
+// renderEngineIsNil treats both a nil interface and an interface holding
+// a typed-nil pointer as absent, so a factory cannot pass a nil engine
+// past the guard into Throttle or Close.
+func renderEngineIsNil(engine RenderEngine) bool {
+	if engine == nil {
+		return true
+	}
+	value := reflect.ValueOf(engine)
+	switch value.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Ptr, reflect.Slice:
+		return value.IsNil()
+	default:
+		return false
+	}
+}
 
 // StageDeps is the full wiring the runner needs: built once at startup
 // by cmd/sever (the composition root).
@@ -51,6 +83,10 @@ type StageDeps struct {
 	// CIDRs serves the dynamic proxy feed prefixes. Nil (or a zero
 	// Fetcher) means static attribution CIDRs only.
 	CIDRs *cidrs.Fetcher
+	// Render builds the headless render engine on invocation; nil
+	// (the lane disabled in config) keeps the lane off. The stage
+	// invokes it once per run and owns the engine's Close.
+	Render RenderFactory
 }
 
 // StageRunner implements the Runner seam by composing the real
@@ -123,36 +159,41 @@ func (r *StageRunner) Run(
 	}
 
 	progress.SetStage(ctx, "surface", 0, 0)
-	crawlFailed, err := r.stageSurface(ctx, db, domain, runID, progress, decisions, matcher)
-	if err != nil {
+	crawlFailed, surfaceErr := r.stageSurface(ctx, db, domain, runID, progress, decisions, matcher)
+	if surfaceErr != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		progress.Logf(ctx, "surface", "error", string(domain), "surface failed", "%v", err)
-	}
-	if err := r.refreshHostTags(ctx, db, runID); err != nil {
+		progress.Logf(ctx, "surface", "error", string(domain), "surface failed", "%v", surfaceErr)
+		progress.Logf(ctx, "surface", "warn", string(domain), "host tags kept",
+			"surface stage failed; previous tags retained")
+	} else if err := r.refreshHostTags(ctx, db, runID); err != nil {
 		progress.Logf(ctx, "surface", "warn", string(domain), "host tag refresh failed", "%v", err)
 	}
 
 	progress.SetStage(ctx, "spec", 0, 0)
-	if err := r.stageSpec(ctx, db, domain, runID, progress, decisions, matcher); err != nil {
+	specErr := r.stageSpec(ctx, db, domain, runID, progress, decisions, matcher)
+	if specErr != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		progress.Logf(ctx, "spec", "error", string(domain), "spec failed", "%v", err)
-	}
-	if err := r.refreshHostTags(ctx, db, runID); err != nil {
+		progress.Logf(ctx, "spec", "error", string(domain), "spec failed", "%v", specErr)
+		progress.Logf(ctx, "spec", "warn", string(domain), "host tags kept",
+			"spec stage failed; previous tags retained")
+	} else if err := r.refreshHostTags(ctx, db, runID); err != nil {
 		progress.Logf(ctx, "spec", "warn", string(domain), "host tag refresh failed", "%v", err)
 	}
 
 	progress.SetStage(ctx, "enum", 0, 0)
-	if err := r.stageEnum(ctx, db, domain, runID, progress, decisions, matcher); err != nil {
+	enumErr := r.stageEnum(ctx, db, domain, runID, progress, decisions, matcher)
+	if enumErr != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		progress.Logf(ctx, "enum", "error", string(domain), "enum failed", "%v", err)
-	}
-	if err := r.refreshHostTags(ctx, db, runID); err != nil {
+		progress.Logf(ctx, "enum", "error", string(domain), "enum failed", "%v", enumErr)
+		progress.Logf(ctx, "enum", "warn", string(domain), "host tags kept",
+			"enum stage failed; previous tags retained")
+	} else if err := r.refreshHostTags(ctx, db, runID); err != nil {
 		progress.Logf(ctx, "enum", "warn", string(domain), "host tag refresh failed", "%v", err)
 	}
 
@@ -267,6 +308,7 @@ func (r *StageRunner) stageScout(
 
 	var wildcard scout.WildcardBaseline
 	var records []scout.SweepRecord
+	var sweepErr error
 	var enumRecords []scout.HostnameRecord
 	var enumProblems []string
 	var enumStats []scout.SourceStat
@@ -274,6 +316,7 @@ func (r *StageRunner) stageScout(
 	var archiveProblems []string
 	var archiveStats []scout.SourceStat
 	var mailResult scout.MailResult
+	var mailErr error
 	var rdapResult scout.RDAPResult
 	var mu sync.Mutex
 
@@ -291,6 +334,7 @@ func (r *StageRunner) stageScout(
 		sweep, err := scout.SweepTarget(ctx, deps.Resolver, target)
 		mu.Lock()
 		records = sweep
+		sweepErr = err
 		mu.Unlock()
 		return err
 	})
@@ -333,6 +377,7 @@ func (r *StageRunner) stageScout(
 		result, err := scout.RunMail(ctx, deps.Resolver, target)
 		mu.Lock()
 		mailResult = result
+		mailErr = err
 		mu.Unlock()
 		return err
 	})
@@ -390,14 +435,6 @@ func (r *StageRunner) stageScout(
 			return err
 		}
 	}
-	// Mail-provider fingerprints ride the MX sweep values: the data
-	// was already fetched, the labels cost nothing, and attribution
-	// (which SaaS stack this estate runs) is half the company profile.
-	for _, provider := range scout.FingerprintMailProviders(records, deps.Sigs) {
-		if err := db.SetMailRecord(ctx, "mx", "provider", provider); err != nil {
-			return err
-		}
-	}
 	for _, record := range archiveRecords {
 		if err := db.UpsertURL(ctx, record.URL, record.Sources); err != nil {
 			return err
@@ -427,15 +464,28 @@ func (r *StageRunner) stageScout(
 			return err
 		}
 	}
-	for _, finding := range mailResult.Findings {
-		if err := db.AddMailFinding(ctx, finding.Severity, finding.Detail, finding.Protocol); err != nil {
+	// A failed or partial mail collection must not clear the previous
+	// findings or records: only a clean collection with a clean MX sweep
+	// replaces the current-state sets.
+	if mailFindingsClean(mailErr, mailResult, sweepErr) {
+		findings := make([]store.MailFinding, 0, len(mailResult.Findings))
+		for _, finding := range mailResult.Findings {
+			findings = append(findings, store.MailFinding{
+				Severity: finding.Severity, Detail: finding.Detail, Protocol: finding.Protocol,
+			})
+		}
+		if err := db.ReplaceMailFindings(ctx, findings, runID); err != nil {
 			return err
 		}
-	}
-	for _, record := range mailResult.Records {
-		if err := db.SetMailRecord(ctx, record.Protocol, record.Key, record.Value); err != nil {
+		if err := db.ReplaceMailRecords(ctx,
+			mailReplacementRecords(mailResult, records, deps.Sigs), runID); err != nil {
 			return err
 		}
+	} else {
+		progress.Logf(ctx, "scout", "warn", target,
+			"mail posture collection incomplete",
+			"findings and records not replaced: %s",
+			mailReplacementSkipReason(mailErr, mailResult, sweepErr))
 	}
 	for key, value := range map[string]string{
 		"registrar": rdapResult.Registrar,
@@ -519,11 +569,8 @@ func (r *StageRunner) stageIP(
 			addrs, err := resolveWithRetry(groupCtx, deps.Resolver, hostname,
 				deps.Config.Gate.AttributionRetryCount,
 				secondsToDuration(deps.Config.Gate.AttributionRetryBackoffSeconds))
-			if err != nil || len(addrs) == 0 {
-				status := "error"
-				if err != nil && isNXDomainErrorText(err.Error()) {
-					status = "nxdomain"
-				}
+			status := resolutionStatus(err, addrs)
+			if status != "resolves" {
 				mu.Lock()
 				resolutions = append(resolutions, resolved{hostname: hostname, status: status})
 				mu.Unlock()
@@ -534,7 +581,7 @@ func (r *StageRunner) stageIP(
 				values = append(values, addr.String())
 			}
 			mu.Lock()
-			resolutions = append(resolutions, resolved{hostname: hostname, ips: values, status: "resolves"})
+			resolutions = append(resolutions, resolved{hostname: hostname, ips: values, status: status})
 			mu.Unlock()
 			return nil
 		})
@@ -603,7 +650,7 @@ func (r *StageRunner) stageIP(
 		}
 		if err := db.UpsertIPRecord(ctx, store.IPRecord{
 			IP: attr.IP, PTR: attr.PTR, ASN: attr.ASN, ASNName: attr.ASNName,
-			Prefix: attr.Prefix, Proxied: attr.Proxied,
+			Prefix: attr.Prefix, Country: attr.Country, Proxied: attr.Proxied,
 			InternetDBPorts: attr.InternetDBPorts,
 			InternetDBCPEs:  attr.InternetDBCPEs,
 			InternetDBTags:  attr.InternetDBTags,
@@ -1161,6 +1208,7 @@ func (r *StageRunner) stageSurface(
 		RatePerSecond:         deps.Config.Surface.MaxRequestsPerSecond,
 		Burst:                 deps.Config.Surface.Burst,
 		Jitter:                deps.Config.Surface.CrawlJitter,
+		MaxRendersPerHost:     deps.Config.Render.MaxRendersPerHost,
 	}, miner, deps.Logger, deps.Config.Surface.MaxMapFetchesPerRun)
 	crawler.OnStats = func(ctx context.Context, stats surface.CrawlStats) {
 		progress.Logf(ctx, "surface", "info", stats.Host, "crawl stats",
@@ -1187,6 +1235,40 @@ func (r *StageRunner) stageSurface(
 		ipsByHost[strings.ToLower(row.Hostname)] = row.IPs
 	}
 	groups := groupHostsByIP(crawlHosts, ipsByHost)
+	// The headless render lane: the factory builds the engine once
+	// per run, and any failure (disabled lane, missing driver, missing
+	// browser) is a fail-soft skip note. The engine serves the crawl
+	// phases and closes before the port scan. No crawlable host means
+	// no launch.
+	var engine RenderEngine
+	closeRender := func() {
+		if engine == nil {
+			return
+		}
+		_ = engine.Close()
+		engine = nil
+		crawler.Renderer = nil
+		crawler.SharedThrottle = nil
+	}
+	defer closeRender()
+	if len(crawlHosts) > 0 && deps.Render != nil {
+		created, newErr := deps.Render()
+		if newErr != nil {
+			progress.Logf(ctx, "surface", "warn", target,
+				"render lane skipped", "%v", newErr)
+		} else if !renderEngineIsNil(created) {
+			engine = created
+			// The crawler shares the engine's per-host throttle so static
+			// and render fetches draw from one bucket.
+			crawler.Renderer = engine
+			crawler.SharedThrottle = engine.Throttle()
+			progress.Logf(ctx, "surface", "info", target, "render lane enabled",
+				"%d concurrent, %d renders per host, %d requests per render",
+				deps.Config.Render.MaxConcurrent,
+				deps.Config.Render.MaxRendersPerHost,
+				deps.Config.Render.MaxRequestsPerRender)
+		}
+	}
 	miner.hostsTotal = int64(len(crawlHosts))
 	progress.SetStage(ctx, "surface", 0, int(miner.hostsTotal))
 
@@ -1212,6 +1294,27 @@ func (r *StageRunner) stageSurface(
 			return
 		}
 		coordinator.RecordFetchTimeout(ip)
+	}
+	// Render-side cross-host redirects land in the same dns rows the
+	// static path produces: owner is the crawled host, the target is
+	// the destination the browser never reached.
+	crawler.OnRedirect = func(ctx context.Context, owner, target string) {
+		_ = db.UpsertDNS(ctx, owner, "redirect", target, 0)
+	}
+	// Budget truncation becomes one warn per host: the vault's logs
+	// tool is where the intel cost of the caps surfaces.
+	crawler.OnTruncated = func(ctx context.Context, host string, t surface.TruncatedCoverage) {
+		progress.Logf(ctx, "surface", "warn", host, "crawl coverage truncated",
+			"%d links queued over page budget, %d links past depth, "+
+				"%d bundles unmined, %d renders skipped, %d render requests over budget, "+
+				"%d renders over body cap, %d doc paths unprobed",
+			t.Queued, t.DepthBlocked, t.Bundles, t.Renders, t.RenderRequests,
+			t.RenderTruncated, t.Docs)
+	}
+	// Render-lane diagnostics route into the run log: render failures
+	// and wall hits are invisible in the vault otherwise.
+	crawler.OnRenderEvent = func(ctx context.Context, host, event, detail string) {
+		progress.Logf(ctx, "surface", "warn", host, event, "%s", detail)
 	}
 
 	firstResult := crawlFirst(ctx, coordinator, groups, crawler)
@@ -1266,6 +1369,7 @@ func (r *StageRunner) stageSurface(
 
 	writeCrawlHealth(ctx, db, runID, progress, target,
 		mergeCrawlStats(firstResult, retryResult, hasRetry, retryGroups, groups, crawlFailed))
+	closeRender()
 	ipRecords, err := db.ListIPRecords(ctx, "", deps.Config.IP.MaxUniqueIPs)
 	if err != nil {
 		return crawlFailed, err
@@ -1403,6 +1507,32 @@ func (m *recordingMiner) Page(ctx context.Context, page store.Page, harvested su
 	if target, ok := surface.CrossHostRedirectTarget(page.Error); ok {
 		_ = m.db.UpsertDNS(ctx, hostOfURL(page.URL), "redirect", target, 0)
 	}
+	// Page-body routes from the render lane: attribution follows the
+	// source, so the routes table carries the page URL where a bundle
+	// URL would sit for bundle-mined routes. Route path parameters feed
+	// the params table the same way bundle-mined routes do.
+	writtenParams := map[string]bool{}
+	writeParam := func(name string) {
+		key := name + "\x00" + surface.ParamLocationPath
+		budget := m.cfg.Surface.MaxParamsPerSource
+		if writtenParams[key] || (budget > 0 && len(writtenParams) >= budget) {
+			return
+		}
+		writtenParams[key] = true
+		_ = m.db.UpsertParam(ctx, store.PageParam{
+			Name: name, Location: surface.ParamLocationPath,
+			Hostname: page.Hostname, SourceURL: page.URL,
+		}, m.runID)
+	}
+	for _, route := range harvested.Routes {
+		_ = m.db.UpsertRoute(ctx, route.Route, route.Params, page.URL, route.Framework)
+		for _, name := range surface.ExtractPathParams(route.Params) {
+			writeParam(name)
+		}
+		for _, name := range surface.ExtractPathParams(route.Route) {
+			writeParam(name)
+		}
+	}
 }
 
 // Cat records one cat sighting: the smallest unit of joy in the vault.
@@ -1508,7 +1638,7 @@ func (m *recordingMiner) Bundle(
 		_ = m.db.UpsertBundleDep(ctx, dep.Package, dep.Version, bundleURL, bundleHost,
 			bundleDepProvenance(dep.Source))
 	}
-	for _, route := range surface.ExtractRoutes(body, m.sigs, 100) {
+	for _, route := range surface.ExtractRoutes(body, m.sigs, surface.RouteCapPerSource) {
 		_ = m.db.UpsertRoute(ctx, route.Route, route.Params, bundleURL, route.Framework)
 		for _, name := range surface.ExtractPathParams(route.Params) {
 			writeParam(name, surface.ParamLocationPath)

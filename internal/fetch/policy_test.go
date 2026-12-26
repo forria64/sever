@@ -64,6 +64,56 @@ func TestCrossHostRedirectNotFollowed(t *testing.T) {
 	if !errors.Is(err, ErrCrossHostRedirect) {
 		t.Fatalf("wrong error: %v", err)
 	}
+	// The structured extraction: the target host rides the error
+	// (host:port form, no scheme, per the redirect policy's record).
+	parsedTarget, parseErr := url.Parse(target.URL)
+	if parseErr != nil {
+		t.Fatal(parseErr)
+	}
+	targetHost, ok := RedirectTarget(err)
+	if !ok {
+		t.Fatalf("RedirectTarget failed on %v", err)
+	}
+	if targetHost != parsedTarget.Host {
+		t.Fatalf("redirect target %q, want %q", targetHost, parsedTarget.Host)
+	}
+	// A non-redirect error never extracts.
+	_, ok = RedirectTarget(errors.New("unrelated failure"))
+	if ok {
+		t.Fatal("unrelated error must not extract a redirect target")
+	}
+	_, ok = RedirectTarget(nil)
+	if ok {
+		t.Fatal("nil error must not extract a redirect target")
+	}
+}
+
+// TestSameHostSchemeDowngradeIsNotRedirectTarget pins the downgrade
+// distinction: an https-to-http hop stays refused under the redirect
+// sentinel, but it never left the host and must not surface as a
+// cross-host redirect destination.
+func TestSameHostSchemeDowngradeIsNotRedirectTarget(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://"+r.Host+"/plain", http.StatusFound)
+	}))
+	t.Cleanup(server.Close)
+	client := New(Config{
+		UserAgent:       "sever-test",
+		Timeout:         5 * time.Second,
+		MaxBodyBytes:    64,
+		MaxRedirectHops: 5,
+	})
+	client.HTTP.Transport = server.Client().Transport
+	_, err := client.Get(context.Background(), server.URL+"/start")
+	if err == nil {
+		t.Fatal("scheme downgrade must be refused")
+	}
+	if !errors.Is(err, ErrCrossHostRedirect) {
+		t.Fatalf("downgrade must surface the redirect sentinel: %v", err)
+	}
+	if target, ok := RedirectTarget(err); ok {
+		t.Fatalf("same-host downgrade reported as cross-host target %q", target)
+	}
 }
 
 func TestSelfRedirectSurfacesSentinel(t *testing.T) {

@@ -232,12 +232,70 @@ func (d *DB) ListTakeover(ctx context.Context, limit int) ([]Takeover, error) {
 	return out, wrap("iterate takeover", rows.Err())
 }
 
-// AddMailFinding records one mail posture finding.
-func (d *DB) AddMailFinding(ctx context.Context, severity, detail, protocol string) error {
-	_, err := d.db.ExecContext(ctx,
-		`INSERT INTO mail (severity, detail, protocol) VALUES (?, ?, ?)`,
-		severity, detail, protocol)
-	return wrap("add mail finding", err)
+type mailFindingKey struct {
+	severity string
+	detail   string
+	protocol string
+}
+
+// ReplaceMailFindings replaces the current mail posture findings with
+// one run's findings in a single transaction, so repeated runs never
+// accumulate duplicate rows. Surviving findings keep their original
+// first_run_id for provenance.
+func (d *DB) ReplaceMailFindings(ctx context.Context, findings []MailFinding, runID int64) error {
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return wrap("begin mail findings", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	existing := map[mailFindingKey]int64{}
+	rows, err := tx.QueryContext(ctx,
+		`SELECT severity, detail, protocol, first_run_id FROM mail`)
+	if err != nil {
+		return wrap("read mail findings", err)
+	}
+	for rows.Next() {
+		var key mailFindingKey
+		var first int64
+		if err := rows.Scan(&key.severity, &key.detail, &key.protocol, &first); err != nil {
+			_ = rows.Close()
+			return wrap("scan mail finding", err)
+		}
+		existing[key] = first
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return wrap("iterate mail findings", err)
+	}
+	if err := rows.Close(); err != nil {
+		return wrap("close mail findings", err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM mail`); err != nil {
+		return wrap("clear mail findings", err)
+	}
+	seen := map[mailFindingKey]bool{}
+	for _, finding := range findings {
+		key := mailFindingKey{
+			severity: finding.Severity, detail: finding.Detail, protocol: finding.Protocol,
+		}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		first := runID
+		if prior, ok := existing[key]; ok {
+			first = prior
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO mail (severity, detail, protocol, first_run_id) VALUES (?, ?, ?, ?)`,
+			finding.Severity, finding.Detail, finding.Protocol, first); err != nil {
+			return wrap("insert mail finding", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return wrap("commit mail findings", err)
+	}
+	return nil
 }
 
 // SetMailRecord records one per-protocol structured value.
@@ -250,18 +308,92 @@ func (d *DB) SetMailRecord(ctx context.Context, protocol, key, value string) err
 	return wrap("set mail record", err)
 }
 
+type mailRecordKey struct {
+	protocol string
+	key      string
+	value    string
+}
+
+// ReplaceMailRecords replaces the per-protocol structured record set in
+// one transaction. Mail records describe the current protocol posture:
+// a clean collection replaces the stored set wholesale so stale rows
+// (including absence evidence recorded during a resolver outage) are
+// evicted. Surviving rows keep their original first_run_id. RDAP rows
+// are not part of this set and are upserted separately; MX provider
+// rows are part of the replacement set.
+func (d *DB) ReplaceMailRecords(ctx context.Context, records []MailRecord, runID int64) error {
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return wrap("begin mail records", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	existing := map[mailRecordKey]int64{}
+	rows, err := tx.QueryContext(ctx,
+		`SELECT protocol, detail_key, detail_value, first_run_id
+		 FROM mail_records WHERE protocol <> 'rdap'`)
+	if err != nil {
+		return wrap("read mail records", err)
+	}
+	for rows.Next() {
+		var key mailRecordKey
+		var first int64
+		if err := rows.Scan(&key.protocol, &key.key, &key.value, &first); err != nil {
+			_ = rows.Close()
+			return wrap("scan mail record", err)
+		}
+		existing[key] = first
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return wrap("iterate mail records", err)
+	}
+	if err := rows.Close(); err != nil {
+		return wrap("close mail records", err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM mail_records WHERE protocol <> 'rdap'`); err != nil {
+		return wrap("clear mail records", err)
+	}
+	seen := map[mailRecordKey]bool{}
+	for _, record := range records {
+		key := mailRecordKey{
+			protocol: record.Protocol, key: record.Key, value: record.Value,
+		}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		first := runID
+		if prior, ok := existing[key]; ok {
+			first = prior
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO mail_records (protocol, detail_key, detail_value, first_run_id)
+			 VALUES (?, ?, ?, ?)
+			 ON CONFLICT (protocol, detail_key, detail_value) DO NOTHING`,
+			record.Protocol, record.Key, record.Value, first); err != nil {
+			return wrap("insert mail record", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return wrap("commit mail records", err)
+	}
+	return nil
+}
+
 // MailFinding is one row of mail.
 type MailFinding struct {
-	ID       int64
-	Severity string
-	Detail   string
-	Protocol string
+	ID         int64
+	Severity   string
+	Detail     string
+	Protocol   string
+	FirstRunID int64
 }
 
 // ListMailFindings returns mail findings.
 func (d *DB) ListMailFindings(ctx context.Context, limit int) ([]MailFinding, error) {
 	rows, err := d.db.QueryContext(ctx,
-		`SELECT finding_id, severity, detail, protocol FROM mail
+		`SELECT finding_id, severity, detail, protocol, first_run_id FROM mail
 		 ORDER BY finding_id LIMIT ?`, limit)
 	if err != nil {
 		return nil, wrap("list mail findings", err)
@@ -271,7 +403,7 @@ func (d *DB) ListMailFindings(ctx context.Context, limit int) ([]MailFinding, er
 	var out []MailFinding
 	for rows.Next() {
 		var row MailFinding
-		if err := rows.Scan(&row.ID, &row.Severity, &row.Detail, &row.Protocol); err != nil {
+		if err := rows.Scan(&row.ID, &row.Severity, &row.Detail, &row.Protocol, &row.FirstRunID); err != nil {
 			return nil, wrap("scan mail finding", err)
 		}
 		out = append(out, row)
@@ -281,16 +413,17 @@ func (d *DB) ListMailFindings(ctx context.Context, limit int) ([]MailFinding, er
 
 // MailRecord is one row of mail_records.
 type MailRecord struct {
-	Protocol string
-	Key      string
-	Value    string
+	Protocol   string
+	Key        string
+	Value      string
+	FirstRunID int64
 }
 
 // ListMailRecords returns the structured per-protocol values (query
 // matches a protocol or value substring, per the view_target substring
 // contract).
 func (d *DB) ListMailRecords(ctx context.Context, query string, limit int) ([]MailRecord, error) {
-	sqlQuery := `SELECT protocol, detail_key, detail_value FROM mail_records`
+	sqlQuery := `SELECT protocol, detail_key, detail_value, first_run_id FROM mail_records`
 	args := []any{}
 	if query != "" {
 		sqlQuery += ` WHERE protocol LIKE ? ESCAPE '\' OR detail_value LIKE ? ESCAPE '\'`
@@ -308,7 +441,7 @@ func (d *DB) ListMailRecords(ctx context.Context, query string, limit int) ([]Ma
 	var out []MailRecord
 	for rows.Next() {
 		var row MailRecord
-		if err := rows.Scan(&row.Protocol, &row.Key, &row.Value); err != nil {
+		if err := rows.Scan(&row.Protocol, &row.Key, &row.Value, &row.FirstRunID); err != nil {
 			return nil, wrap("scan mail record", err)
 		}
 		out = append(out, row)

@@ -3,7 +3,7 @@ package scout
 import (
 	"testing"
 
-	"github.com/forria/sever/internal/signatures"
+	"github.com/forria64/sever/internal/signatures"
 	"regexp"
 )
 

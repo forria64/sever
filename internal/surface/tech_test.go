@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/forria/sever/internal/signatures"
+	"github.com/forria64/sever/internal/signatures"
 )
 
 func writeSignaturesDir(t *testing.T, toml string) string {
@@ -111,6 +111,50 @@ func TestDetectTechHeaderSource(t *testing.T) {
 		t.Fatalf("header label missing: %+v", hits)
 	} else if label.Version != "" {
 		t.Fatalf("versionless header entry captured %q", label.Version)
+	}
+}
+
+// TestShippedNextJSFingerprintsProduceOneLabel pins the duplicate-label
+// regression: __NEXT_DATA__, next.version, and X-Powered-By Next.js
+// all describe one product and must land under one label carrying the
+// header's version evidence.
+func TestShippedNextJSFingerprintsProduceOneLabel(t *testing.T) {
+	sets := loadTestSets(t)
+	body := []byte(`<script>window.__NEXT_DATA__ = {}; next.version = "16.1.0"</script>`)
+	headers := http.Header{"X-Powered-By": []string{"Next.js 16.1.0"}}
+	hits := detectTech(body, []string{"X-Powered-By: Next.js 16.1.0"}, nil, headers, sets, 50)
+	labels := techLabels(hits)
+	count := 0
+	for _, label := range labels {
+		if label == "nextjs" {
+			count++
+		}
+		if label == "next-js" {
+			t.Fatalf("duplicate next-js label returned: %v", labels)
+		}
+	}
+	if count != 1 {
+		t.Fatalf("nextjs labels %d in %v, want exactly one", count, labels)
+	}
+	hit := findHit(hits, "nextjs")
+	if hit == nil || hit.Product != "next" || hit.Version != "16.1.0" {
+		t.Fatalf("nextjs version evidence wrong: %+v", hits)
+	}
+}
+
+// TestShippedNextJSVersionlessHeaderFires pins the default Next.js
+// header shape: X-Powered-By: Next.js carries no version, and the
+// product must still be detected from the header alone.
+func TestShippedNextJSVersionlessHeaderFires(t *testing.T) {
+	sets := loadTestSets(t)
+	headers := http.Header{"X-Powered-By": []string{"Next.js"}}
+	hits := detectTech(nil, []string{"X-Powered-By: Next.js"}, nil, headers, sets, 50)
+	hit := findHit(hits, "nextjs")
+	if hit == nil {
+		t.Fatalf("versionless Next.js header produced no nextjs hit: %+v", hits)
+	}
+	if hit.Version != "" {
+		t.Fatalf("versionless header produced version %q", hit.Version)
 	}
 }
 
@@ -233,6 +277,71 @@ func TestDetectTechModeAllCountsBareMatches(t *testing.T) {
 	hits := detectTech(body, nil, nil, nil, sets, 40)
 	if label := findHit(hits, "autobahn-python"); label == nil {
 		t.Fatalf("ModeAll bare match must still label: %+v", hits)
+	}
+}
+
+// TestDetectTechHeaderRegexStaysOnItsHeaderLine pins the per-line header
+// regex contract: an unrelated random header value cannot satisfy a
+// fingerprint gated on another header.
+func TestDetectTechHeaderRegexStaysOnItsHeaderLine(t *testing.T) {
+	sets := loadTestSets(t)
+	headers := []string{
+		"X-Amz-Cf-Id: synthetic-request-jsp-value",
+		"X-Powered-By: Next.js",
+	}
+	hits := detectTech(nil, headers, nil, nil, sets, 50)
+	if findHit(hits, "javaserver-pages") != nil {
+		t.Fatalf("unrelated header value fired javaserver-pages: %+v", hits)
+	}
+	hits = detectTech(nil, []string{"X-Powered-By: JSP/2.3"}, nil, nil, sets, 50)
+	hit := findHit(hits, "javaserver-pages")
+	if hit == nil || hit.Version != "2.3" {
+		t.Fatalf("real JSP header fingerprint wrong: %+v", hits)
+	}
+}
+
+// TestShippedCloudflareDetectionAvoidsBareWord pins the Cloudflare
+// precision contract: prose mentioning the vendor must not label the
+// page, while the safe window render and header fingerprints still do.
+func TestShippedCloudflareDetectionAvoidsBareWord(t *testing.T) {
+	sets := loadTestSets(t)
+	prose := detectTech(
+		[]byte(`<html><body>Privacy notice: we use Cloudflare for protection.</body></html>`),
+		nil, nil, nil, sets, 50)
+	if findHit(prose, "cloudflare") != nil {
+		t.Fatalf("bare Cloudflare prose fired the label: %+v", prose)
+	}
+	script := detectTech(
+		[]byte(`<script>window.CloudFlare = {};</script>`),
+		nil, nil, nil, sets, 50)
+	if findHit(script, "cloudflare") == nil {
+		t.Fatalf("window.cloudflare literal missed: %+v", script)
+	}
+	cfRayHeaders := http.Header{"Cf-Ray": []string{"8a1b2c3d4e5f"}}
+	if hits := detectTech(nil, []string{"Cf-Ray: 8a1b2c3d4e5f"}, nil,
+		cfRayHeaders, sets, 50); findHit(hits, "cloudflare") == nil {
+		t.Fatalf("cf-ray header fingerprint missed: %+v", hits)
+	}
+	serverHeaders := http.Header{"Server": []string{"cloudflare"}}
+	if hits := detectTech(nil, []string{"Server: cloudflare"}, nil,
+		serverHeaders, sets, 50); findHit(hits, "cloudflare") == nil {
+		t.Fatalf("server cloudflare fingerprint missed: %+v", hits)
+	}
+}
+
+// TestShippedHeaderFingerprintUsesMappedHeader pins the separate
+// header field: synthesized keys such as server-jetty read the Server
+// header instead of looking up a header literally named server-jetty.
+func TestShippedHeaderFingerprintUsesMappedHeader(t *testing.T) {
+	shipped := loadTestSets(t)
+	sets := &signatures.Sets{
+		HeaderFingerprints: shipped.HeaderFingerprints,
+	}
+	headers := http.Header{"Server": []string{"Jetty(9.4.44)"}}
+	hits := detectTech(nil, nil, nil, headers, sets, 50)
+	hit := findHit(hits, "jetty")
+	if hit == nil || hit.Version != "9.4.44" {
+		t.Fatalf("mapped Server fingerprint missed: %+v", hits)
 	}
 }
 

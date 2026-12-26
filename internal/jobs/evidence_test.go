@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/forria/sever/internal/config"
-	"github.com/forria/sever/internal/gate"
-	"github.com/forria/sever/internal/scope"
-	"github.com/forria/sever/internal/signatures"
-	"github.com/forria/sever/internal/store"
+	"github.com/forria64/sever/internal/config"
+	"github.com/forria64/sever/internal/gate"
+	"github.com/forria64/sever/internal/scope"
+	"github.com/forria64/sever/internal/signatures"
+	"github.com/forria64/sever/internal/store"
 )
 
 func evidenceTestRunner(t *testing.T) (*StageRunner, *store.DB) {
@@ -68,7 +68,7 @@ func TestSeedScopeHosts(t *testing.T) {
 	}
 }
 
-func TestRefreshHostTagsDerivesAndUpserts(t *testing.T) {
+func TestRefreshHostTagsDerivesCurrentState(t *testing.T) {
 	runner, db := evidenceTestRunner(t)
 	ctx := context.Background()
 	runID, err := db.StartRun(ctx, time.Now())
@@ -89,8 +89,38 @@ func TestRefreshHostTagsDerivesAndUpserts(t *testing.T) {
 	for _, tag := range tags {
 		got[tag.Tag] = true
 	}
-	if !got["api"] || !got["staging"] {
-		t.Fatalf("tags = %+v, want api and staging", tags)
+	if len(tags) != 2 || !got["api"] || !got["staging"] {
+		t.Fatalf("tags = %+v, want exactly api and staging", tags)
+	}
+}
+
+// TestRefreshHostTagsRemovesStaleTags pins the current-state seam: a
+// tag that no longer derives from the evidence is removed from the
+// target DB on the next refresh.
+func TestRefreshHostTagsRemovesStaleTags(t *testing.T) {
+	runner, db := evidenceTestRunner(t)
+	ctx := context.Background()
+	runID, err := db.StartRun(ctx, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpsertSubdomain(ctx, "app.example.com", []string{"enum"}, time.Now(), runID); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpsertHostTag(ctx, store.HostTagRow{
+		Hostname: "app.example.com", Tag: "upload", Source: "path",
+	}, runID); err != nil {
+		t.Fatal(err)
+	}
+	if err := runner.refreshHostTags(ctx, db, runID); err != nil {
+		t.Fatal(err)
+	}
+	tags, err := db.ListHostTags(ctx, "app.example.com", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tags) != 0 {
+		t.Fatalf("stale tag refresh left rows: %+v", tags)
 	}
 }
 

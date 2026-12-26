@@ -19,9 +19,9 @@ import (
 	"golang.org/x/net/idna"
 	"golang.org/x/net/publicsuffix"
 
-	"github.com/forria/sever/internal/config"
-	"github.com/forria/sever/internal/scope"
-	"github.com/forria/sever/internal/store"
+	"github.com/forria64/sever/internal/config"
+	"github.com/forria64/sever/internal/scope"
+	"github.com/forria64/sever/internal/store"
 )
 
 // scopeEntriesToStore parses the run's scope entries into store rows.

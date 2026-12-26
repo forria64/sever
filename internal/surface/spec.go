@@ -8,9 +8,9 @@ import (
 
 	yaml "go.yaml.in/yaml/v4"
 
-	"github.com/forria/sever/internal/fetch"
-	"github.com/forria/sever/internal/signatures"
-	"github.com/forria/sever/internal/store"
+	"github.com/forria64/sever/internal/fetch"
+	"github.com/forria64/sever/internal/signatures"
+	"github.com/forria64/sever/internal/store"
 )
 
 // SpecProbeLimits bounds the spec probing stage.

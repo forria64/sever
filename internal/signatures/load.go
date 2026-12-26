@@ -234,6 +234,7 @@ type rawCookieFingerprint struct {
 
 type rawHeaderFingerprint struct {
 	Name    string `toml:"name"`
+	Header  string `toml:"header"`
 	Pattern string `toml:"pattern"`
 	Product string `toml:"product"`
 }
@@ -249,6 +250,7 @@ type rawSinkPattern struct {
 	Property       string `toml:"property"`
 	Global         string `toml:"global"`
 	ReceiverObject string `toml:"receiver_object"`
+	FirstArg       string `toml:"first_arg"`
 }
 
 type rawCat struct {
@@ -438,6 +440,7 @@ type rawSinkPatternEntry struct {
 	property       string
 	global         string
 	receiverObject string
+	firstArg       string
 }
 
 type rawCatEntry struct {
@@ -801,7 +804,7 @@ func loadFile(path string, fileTier tier, b *builder, origins map[entryKey]origi
 			return err
 		}
 		b.headerFingerprints.put(key, rawHeaderFingerprint{
-			Name: entry.Name, Pattern: entry.Pattern, Product: entry.Product,
+			Name: entry.Name, Header: entry.Header, Pattern: entry.Pattern, Product: entry.Product,
 		})
 	}
 
@@ -821,6 +824,7 @@ func loadFile(path string, fileTier tier, b *builder, origins map[entryKey]origi
 		b.sinkPatterns.put(key, rawSinkPatternEntry{
 			name: entry.Name, kind: entry.Kind, property: entry.Property,
 			global: entry.Global, receiverObject: entry.ReceiverObject,
+			firstArg: entry.FirstArg,
 		})
 	}
 

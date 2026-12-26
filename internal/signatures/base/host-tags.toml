@@ -79,7 +79,7 @@ path_tokens = ["ws", "websocket", "socket", "socket.io", "sockjs", "realtime", "
 [[host_tag]]
 name = "upload"
 host_tokens = ["upload", "uploads", "media", "files", "attachments"]
-path_tokens = ["upload", "uploads", "media", "files", "attachments", "avatar", "avatars"]
+path_tokens = ["upload", "uploads", "files", "attachments", "avatar", "avatars"]
 
 [[host_tag]]
 name = "fetch-proxy"

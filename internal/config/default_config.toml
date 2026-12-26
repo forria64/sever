@@ -327,6 +327,41 @@ max_ips_per_run = 25
 # auto | syn | connect
 scan_type = "auto"
 
+[render]
+
+# The headless render lane is on by default, nmap-style: a machine
+# without the playwright driver (installed once by the operator) or
+# a browser binary makes the lane skip loudly with a run-log note,
+# never a failure.
+enabled = true
+
+# Directory holding the playwright driver (the node runtime and the
+# package/ CLI subdirectory). Empty uses PLAYWRIGHT_DRIVER_PATH, then
+# the library's default cache directory.
+driver_path = ""
+
+# Path to the browser executable. Empty launches the browser binary
+# the driver install downloaded (playwright's registry default).
+browser_path = ""
+
+# Per-render wall-clock budget for navigation and settling.
+timeout_seconds = 30.0
+
+# Renders per crawled host; the budget is spent before each render.
+max_renders_per_host = 5
+
+# Browser-wide concurrent renders. The browser is memory-heavy; one
+# concurrent render is the default.
+max_concurrent = 1
+
+# Fetches serviced for one render (navigation plus subresources).
+max_requests_per_render = 50
+
+# Per-fetch and serialized-DOM body cap for the render lane. Larger
+# than the page body cap: browser subresources include JavaScript
+# bundles and a hydrated DOM routinely exceeds the static page cap.
+body_bytes_cap = 16777216
+
 [identity]
 
 # Identity headers attached to every in-scope request. Programs that

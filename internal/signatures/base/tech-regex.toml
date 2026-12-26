@@ -31,7 +31,7 @@ name = "nextjs"
 source = "header"
 mode = "any"
 product = "next"
-pattern = [{ regex = '(?i)x-powered-by: *Next\.js ?([0-9][0-9.]*)', gate = "x-powered-by:" }]
+pattern = [{ regex = '(?i)x-powered-by: *Next\.js ?([0-9][0-9.]*)?', gate = "x-powered-by:" }]
 
 [[tech_regex]]
 name = "vite"
@@ -1496,16 +1496,6 @@ source = "body"
 mode = "any"
 product = "muracms"
 pattern = [{ regex = 'mura\scms\s([\d\.]+)', gate = "mura cms" }]
-
-[[tech_regex]]
-name = "next-js"
-aliases = [
-  { from = "next-js", to = "next.js" },
-]
-source = "header"
-mode = "any"
-product = "next.js"
-pattern = [{ regex = 'next\.js ?([0-9.]+)?', gate = "x-powered-by:" }]
 
 [[tech_regex]]
 name = "nrdevo"

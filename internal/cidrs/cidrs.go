@@ -25,7 +25,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/forria/sever/internal/signatures"
+	"github.com/forria64/sever/internal/signatures"
 )
 
 // maxPrefixesPerSource bounds memory against a hostile or broken feed.

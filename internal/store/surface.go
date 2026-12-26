@@ -20,8 +20,8 @@ func (d *DB) UpsertPage(ctx context.Context, page Page, runID int64) error {
 	_, err := d.db.ExecContext(ctx,
 		`INSERT INTO pages (hostname, url, status_code, title, content_type,
 		                    tech, body_hash, missing_security_headers,
-		                    cookie_issues, private_range, error, denial_shape, first_run_id)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		                    cookie_issues, private_range, error, denial_shape, rendered, first_run_id)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT (url) DO UPDATE SET
 		   hostname = excluded.hostname,
 		   status_code = excluded.status_code,
@@ -34,13 +34,14 @@ func (d *DB) UpsertPage(ctx context.Context, page Page, runID int64) error {
 		   private_range = excluded.private_range,
 		   error = excluded.error,
 		   denial_shape = excluded.denial_shape,
+		   rendered = excluded.rendered,
 		   last_changed_run_id = CASE WHEN pages.body_hash <> excluded.body_hash
 		                              OR pages.status_code <> excluded.status_code
 		                             THEN ? ELSE pages.last_changed_run_id END`,
 		page.Hostname, page.URL, page.StatusCode, page.Title, page.ContentType,
 		joinPack(page.Tech), page.BodyHash, joinPack(page.MissingSecurityHeaders),
 		joinPack(page.CookieIssues), boolToInt(page.PrivateRange), page.Error,
-		page.DenialShape, runID, runID)
+		page.DenialShape, boolToInt(page.Rendered), runID, runID)
 	if err != nil {
 		return wrap("upsert page", err)
 	}
@@ -92,6 +93,7 @@ type Page struct {
 	PrivateRange           bool
 	Error                  string
 	DenialShape            string
+	Rendered               bool
 	Headers                []PageHeader
 	Cookies                []PageCookie
 	Params                 []PageParam
@@ -106,7 +108,7 @@ type Page struct {
 func (d *DB) ListPages(ctx context.Context, query string, limit int) ([]Page, error) {
 	sqlQuery := `SELECT hostname, url, status_code, title, content_type, tech,
 	                 body_hash, missing_security_headers, cookie_issues,
-	                 private_range, error, denial_shape
+	                 private_range, error, denial_shape, rendered
 	          FROM pages`
 	args := []any{}
 	if query != "" {
@@ -126,16 +128,17 @@ func (d *DB) ListPages(ctx context.Context, query string, limit int) ([]Page, er
 	for rows.Next() {
 		var row Page
 		var tech, headers, cookies string
-		var private int
+		var private, rendered int
 		if err := rows.Scan(&row.Hostname, &row.URL, &row.StatusCode, &row.Title,
 			&row.ContentType, &tech, &row.BodyHash, &headers, &cookies,
-			&private, &row.Error, &row.DenialShape); err != nil {
+			&private, &row.Error, &row.DenialShape, &rendered); err != nil {
 			return nil, wrap("scan page", err)
 		}
 		row.Tech = splitPack(tech)
 		row.MissingSecurityHeaders = splitPack(headers)
 		row.CookieIssues = splitPack(cookies)
 		row.PrivateRange = private == 1
+		row.Rendered = rendered == 1
 		out = append(out, row)
 	}
 	return out, wrap("iterate pages", rows.Err())

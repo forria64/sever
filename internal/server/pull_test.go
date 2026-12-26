@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/forria/sever/internal/config"
-	"github.com/forria/sever/internal/store"
+	"github.com/forria64/sever/internal/config"
+	"github.com/forria64/sever/internal/store"
 )
 
 func seedPullAssets(t *testing.T, st *store.Store) {

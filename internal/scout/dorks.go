@@ -272,29 +272,27 @@ func yandexSearchID() int {
 // Mojeek's automated-traffic gate is an ALTCHA proof-of-work: the
 // captcha challenge is a PBKDF2 derivation the client must grind
 // through, and the solved token becomes the chllg cookie that
-// authenticates the search requests. The shape and the solver loop
-// mirror the SearXNG implementation, which is the maintained public
-// reference; a stale or missing token gets a captcha page under 200
-// that blockReason catches.
+// authenticates the search requests. Mojeek serves ALTCHA v3, which
+// wraps the parameters and signs them; a stale or missing token gets
+// a captcha page under 200 that blockReason catches.
 
 const (
 	// mojeekBaseURL is the site root for search, captcha, and cookie
 	// scoping.
 	mojeekBaseURL = "https://www.mojeek.com"
 
-	// altchaMaxCounter bounds the proof-of-work grind: the SearXNG
-	// reference solver gives up at 1000 iterations, but live Mojeek
-	// challenges exceeded that twice against the same keyPrefix
-	// length, so the bound follows the challenge's own maxnumber (the
-	// ALTCHA spec's ceiling) clamped to a hard cap. The hard cap keeps
-	// a pathological challenge from grinding a crawl worker for
-	// minutes.
+	// altchaMaxCounter bounds the proof-of-work counter search. The
+	// v3 challenge carries no maxnumber, so the search runs from zero
+	// to this hard cap; altchaMaxWork bounds the total HMAC iterations
+	// across the whole search so a high-cost challenge cannot grind a
+	// crawl worker for minutes.
 	altchaMaxCounter = 10000
+	altchaMaxWork    = 40_000_000
 
 	// altchaMaxCost and altchaMaxKeyLength bound the PBKDF2 grind's
 	// per-candidate cost: Cost is the HMAC iteration count and
 	// KeyLength the output size, both challenge-supplied, so a hostile
-	// endpoint inflating either defeats the maxnumber cap's protection
+	// endpoint inflating either defeats the counter cap's protection
 	// without these clamps. Values exceeding the caps fail the solve.
 	altchaMaxCost      = 10000
 	altchaMaxKeyLength = 64
@@ -314,12 +312,17 @@ func prepareMojeek(ctx context.Context, fetch pageFetch) error {
 	if err != nil {
 		return err
 	}
-	if challenge.MaxNumber < 1 {
-		return fmt.Errorf("invalid altcha challenge (maxnumber %d)", challenge.MaxNumber)
+	if err := validateAltchaChallenge(challenge); err != nil {
+		return err
 	}
-	derivedKey, counter, ok := solveAltcha(challenge)
+	derivedKey, counter, ok := solveAltcha(ctx, challenge)
 	if !ok {
-		return fmt.Errorf("altcha proof-of-work exceeded the solver bound (maxnumber %d)", challenge.MaxNumber)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return fmt.Errorf(
+			"altcha proof-of-work exceeded the solver bound (cost %d, keyPrefix %d hex chars)",
+			challenge.Parameters.Cost, len(challenge.Parameters.KeyPrefix))
 	}
 	if err := verifyAltcha(ctx, fetch, challenge, derivedKey, counter); err != nil {
 		return err
@@ -327,19 +330,57 @@ func prepareMojeek(ctx context.Context, fetch pageFetch) error {
 	return nil
 }
 
-// altchaChallenge mirrors the JSON the challenge endpoint serves.
-// The algorithm field reads like "PBKDF2/SHA-256"; only the hash part
-// is consumed, and unsupported algorithms fail the solve.
+// altchaChallenge mirrors the ALTCHA v3 JSON the challenge endpoint
+// serves: the signed parameters wrapper plus its signature. The raw
+// body is kept so the verify payload returns the challenge unchanged.
 type altchaChallenge struct {
-	Algorithm  string `json:"algorithm"`
-	Salt       string `json:"salt"`
-	Nonce      string `json:"nonce"`
-	Cost       int    `json:"cost"`
-	KeyLength  int    `json:"keyLength"`
-	KeyPrefix  string `json:"keyPrefix"`
-	MaxNumber  int    `json:"maxnumber"`
-	Signature  string `json:"signature"`
-	Challenge_ string `json:"challenge"`
+	Parameters altchaParameters `json:"parameters"`
+	Signature  string           `json:"signature"`
+	raw        json.RawMessage
+}
+
+// altchaParameters is the signed challenge parameter block. The
+// algorithm field reads like "PBKDF2/SHA-256"; only the hash part is
+// consumed, and unsupported algorithms fail the solve.
+type altchaParameters struct {
+	Algorithm    string `json:"algorithm"`
+	Salt         string `json:"salt"`
+	Nonce        string `json:"nonce"`
+	Cost         int    `json:"cost"`
+	KeyLength    int    `json:"keyLength"`
+	KeyPrefix    string `json:"keyPrefix"`
+	KeySignature string `json:"keySignature,omitempty"`
+	ExpiresAt    int64  `json:"expiresAt,omitempty"`
+}
+
+// validateAltchaChallenge rejects a structurally invalid challenge
+// before any grind starts.
+func validateAltchaChallenge(challenge *altchaChallenge) error {
+	parameters := challenge.Parameters
+	if parameters.Algorithm == "" || parameters.Salt == "" ||
+		parameters.Nonce == "" || parameters.KeyPrefix == "" {
+		return fmt.Errorf("invalid altcha challenge (missing parameters)")
+	}
+	if parameters.Cost < 1 || parameters.Cost > altchaMaxCost {
+		return fmt.Errorf("invalid altcha challenge (cost %d)", parameters.Cost)
+	}
+	if parameters.KeyLength < 1 || parameters.KeyLength > altchaMaxKeyLength {
+		return fmt.Errorf("invalid altcha challenge (keyLength %d)", parameters.KeyLength)
+	}
+	hexFields := []struct {
+		name  string
+		value string
+	}{
+		{name: "nonce", value: parameters.Nonce},
+		{name: "salt", value: parameters.Salt},
+		{name: "keyPrefix", value: parameters.KeyPrefix},
+	}
+	for _, field := range hexFields {
+		if _, err := hex.DecodeString(field.value); err != nil {
+			return fmt.Errorf("invalid altcha challenge (%s not hex)", field.name)
+		}
+	}
+	return nil
 }
 
 // fetchAltchaChallenge GETs the challenge endpoint and decodes the
@@ -356,47 +397,63 @@ func fetchAltchaChallenge(ctx context.Context, fetch pageFetch) (*altchaChalleng
 	if err := json.Unmarshal(body, &challenge); err != nil {
 		return nil, fmt.Errorf("challenge decode: %w", err)
 	}
+	challenge.raw = append(json.RawMessage(nil), body...)
 	return &challenge, nil
 }
 
+// altchaCounterLimit bounds the counter search for one challenge: the
+// smaller of the hard counter cap and the work cap divided by cost.
+func altchaCounterLimit(cost int) int {
+	if cost < 1 {
+		return 0
+	}
+	return min(altchaMaxCounter, altchaMaxWork/cost)
+}
+
 // solveAltcha grinds the PBKDF2 derivation until the derived key
-// starts with the challenge's keyPrefix, mirroring the ALTCHA spec
-// and the SearXNG solver. The counter encodes as big-endian uint32
-// appended to the nonce. The bound is the challenge's own maxnumber
-// clamped to altchaMaxCounter: an inflated maxnumber gets the hard
-// cap, and one whose prefix needs more than the cap fails the solve.
-// A maxnumber below one empties the answer space [0, maxnumber) and
-// the grind range with it - prepareMojeek rejects that shape before
-// the solve, and reached directly the result is unsolved.
-func solveAltcha(challenge *altchaChallenge) (derivedKey string, counter int, solved bool) {
-	limit := min(challenge.MaxNumber, altchaMaxCounter)
-	if challenge.Cost > altchaMaxCost || challenge.KeyLength > altchaMaxKeyLength {
+// starts with the challenge's keyPrefix, mirroring the ALTCHA v3
+// solver. The counter encodes as big-endian uint32 appended to the
+// nonce. The search runs from zero to altchaCounterLimit: a prefix
+// whose counter sits past the bound fails the solve. Cancellation
+// stops the grind between counters.
+func solveAltcha(
+	ctx context.Context, challenge *altchaChallenge,
+) (derivedKey string, counter int, solved bool) {
+	if err := ctx.Err(); err != nil {
 		return "", 0, false
 	}
-	nonce, err := hex.DecodeString(challenge.Nonce)
+	parameters := challenge.Parameters
+	if parameters.Cost < 1 || parameters.Cost > altchaMaxCost ||
+		parameters.KeyLength < 1 || parameters.KeyLength > altchaMaxKeyLength {
+		return "", 0, false
+	}
+	nonce, err := hex.DecodeString(parameters.Nonce)
 	if err != nil {
 		return "", 0, false
 	}
-	salt, err := hex.DecodeString(challenge.Salt)
+	salt, err := hex.DecodeString(parameters.Salt)
 	if err != nil {
 		return "", 0, false
 	}
-	keyPrefix, err := hex.DecodeString(challenge.KeyPrefix)
+	keyPrefix, err := hex.DecodeString(parameters.KeyPrefix)
 	if err != nil {
 		return "", 0, false
 	}
 	algorithm := strings.ToLower(strings.TrimPrefix(
-		strings.ToLower(challenge.Algorithm), "pbkdf2/"))
+		strings.ToLower(parameters.Algorithm), "pbkdf2/"))
 	algorithm = strings.ReplaceAll(algorithm, "-", "")
 	if algorithm != "sha256" {
-		// Only the algorithm the SearXNG reference handles is
-		// implemented; anything else fails the solve.
+		// Only PBKDF2/SHA-256 is implemented; anything else fails
+		// the solve.
 		return "", 0, false
 	}
-	for counter := range limit {
+	for counter := range altchaCounterLimit(parameters.Cost) {
+		if err := ctx.Err(); err != nil {
+			return "", 0, false
+		}
 		secret := append(append([]byte{}, nonce...),
 			byte(counter>>24), byte(counter>>16), byte(counter>>8), byte(counter&0xff))
-		key := pbkdf2Sha256(secret, salt, challenge.Cost, challenge.KeyLength)
+		key := pbkdf2Sha256(secret, salt, parameters.Cost, parameters.KeyLength)
 		if bytes.HasPrefix(key, keyPrefix) {
 			return hex.EncodeToString(key), counter, true
 		}
@@ -430,15 +487,33 @@ func pbkdf2Sha256(secret, salt []byte, iterations, keyLength int) []byte {
 	return out[:keyLength]
 }
 
+// altchaWireJSON returns the challenge object for the verify payload:
+// the original response when fetched from the wire, otherwise the
+// struct rendered in the same v3 shape.
+func (c *altchaChallenge) altchaWireJSON() (json.RawMessage, error) {
+	if len(c.raw) > 0 {
+		return c.raw, nil
+	}
+	return json.Marshal(struct {
+		Parameters altchaParameters `json:"parameters"`
+		Signature  string           `json:"signature"`
+	}{Parameters: c.Parameters, Signature: c.Signature})
+}
+
 // verifyAltcha posts the solution to the verify endpoint as the
-// multipart altcha field the widget uses, in the SearXNG shape. The
-// verify response sets the chllg cookie; the cookie jar on the dork
-// client captures it, and the walk's requests carry it.
+// multipart altcha field the widget uses, in the ALTCHA v3 shape:
+// the challenge object unchanged alongside the solution. The verify
+// response sets the chllg cookie; the cookie jar on the dork client
+// captures it, and the walk's requests carry it.
 func verifyAltcha(
 	ctx context.Context, fetch pageFetch, challenge *altchaChallenge, derivedKey string, counter int,
 ) error {
+	challengeJSON, err := challenge.altchaWireJSON()
+	if err != nil {
+		return fmt.Errorf("challenge encode: %w", err)
+	}
 	solution := map[string]any{
-		"challenge": challenge,
+		"challenge": challengeJSON,
 		"solution": map[string]any{
 			"counter":    counter,
 			"derivedKey": derivedKey,

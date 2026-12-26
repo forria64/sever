@@ -1,6 +1,10 @@
 package surface
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/forria64/sever/internal/store"
+)
 
 func TestExtractURLParams(t *testing.T) {
 	hits := ExtractURLParams("https://example.com/search?q=one&page=2&q=dup")
@@ -32,5 +36,35 @@ func TestExtractPathParams(t *testing.T) {
 		if !want[name] {
 			t.Fatalf("unexpected path param %q", name)
 		}
+	}
+}
+
+func TestFillPageParamsSkipsExistingEntries(t *testing.T) {
+	pageURL := "https://example.com/12345/?q=1"
+	page := store.Page{
+		Hostname: "example.com",
+		URL:      pageURL,
+		Params: []store.PageParam{{
+			Name: "q", Location: ParamLocationQuery,
+			Hostname: "example.com", SourceURL: pageURL,
+		}},
+		IDShapes: []store.PageIDShape{{
+			Shape:    IDShapeSequential,
+			Hostname: "example.com", SourceURL: pageURL,
+		}},
+	}
+	crawler := &Crawler{Limits: Limits{MaxParams: 10, MaxIDShapes: 10}}
+	crawler.fillPageParams(&page, pageURL, []string{pageURL})
+	if len(page.Params) != 1 || len(page.IDShapes) != 1 {
+		t.Fatalf("existing entries duplicated: params %+v shapes %+v",
+			page.Params, page.IDShapes)
+	}
+	crawler.fillPageParams(&page, pageURL,
+		[]string{"https://example.com/12345/?x=2"})
+	if len(page.Params) != 2 || page.Params[1].Name != "x" {
+		t.Fatalf("new link param not added: %+v", page.Params)
+	}
+	if len(page.IDShapes) != 1 {
+		t.Fatalf("shape set duplicated: %+v", page.IDShapes)
 	}
 }

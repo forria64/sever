@@ -16,15 +16,15 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/forria/sever/internal/cidrs"
-	"github.com/forria/sever/internal/config"
-	"github.com/forria/sever/internal/cve"
-	"github.com/forria/sever/internal/fetch"
-	"github.com/forria/sever/internal/jobs"
-	"github.com/forria/sever/internal/scout"
-	"github.com/forria/sever/internal/server"
-	"github.com/forria/sever/internal/signatures"
-	"github.com/forria/sever/internal/store"
+	"github.com/forria64/sever/internal/cidrs"
+	"github.com/forria64/sever/internal/config"
+	"github.com/forria64/sever/internal/cve"
+	"github.com/forria64/sever/internal/fetch"
+	"github.com/forria64/sever/internal/jobs"
+	"github.com/forria64/sever/internal/scout"
+	"github.com/forria64/sever/internal/server"
+	"github.com/forria64/sever/internal/signatures"
+	"github.com/forria64/sever/internal/store"
 )
 
 func main() {
@@ -143,6 +143,7 @@ func run() error {
 		Scanner:  scanner,
 		Passer:   passer,
 		CIDRs:    cidrFetcher,
+		Render:   renderFactory(cfg, client, userAgent),
 	}}
 
 	mcpServer := mcp.NewServer(
@@ -168,10 +169,10 @@ func run() error {
 }
 
 // version is the reported server version.
-const version = "7.0.0"
+const version = "8.0.0"
 
 // userAgent composes the version constant so a bump cannot drift.
-const userAgent = "github.com/forria/sever/" + version + " (recon-target-only)"
+const userAgent = "github.com/forria64/sever/" + version + " (recon-target-only)"
 
 // cidrFeedMaxBodyBytes caps one CIDR feed download. AWS's published
 // ip-ranges.json runs a few megabytes; 16MiB leaves headroom without

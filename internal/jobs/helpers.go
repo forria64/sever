@@ -3,11 +3,14 @@ package jobs
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"strings"
 	"time"
 
-	"github.com/forria/sever/internal/scout"
+	"github.com/forria64/sever/internal/scout"
+	"github.com/forria64/sever/internal/signatures"
+	"github.com/forria64/sever/internal/store"
 )
 
 // timeNow is the clock seam for the runner (tests inject a fixed clock
@@ -39,6 +42,65 @@ func isTypedNXDomain(err error) bool {
 func isNXDomainErrorText(errorText string) bool {
 	lower := strings.ToLower(errorText)
 	return strings.Contains(lower, "no such host") || strings.Contains(lower, "nxdomain")
+}
+
+// resolutionStatus classifies one ip-stage lookup outcome for the
+// resolution partition: typed NXDOMAIN (and the stdlib text spelling
+// for non-typed test resolvers) is absence, any other error or an
+// empty address set is an error, and addresses are resolves.
+func resolutionStatus(err error, addrs []net.IPAddr) string {
+	if err == nil && len(addrs) > 0 {
+		return "resolves"
+	}
+	if err != nil && (isTypedNXDomain(err) || isNXDomainErrorText(err.Error())) {
+		return "nxdomain"
+	}
+	return "error"
+}
+
+// mailFindingsClean reports whether a mail collection is complete
+// enough to replace the current-state findings and records sets: no
+// collection error, no partial lookup failure, and a clean MX sweep so
+// MX provider rows in the replacement set are real current evidence.
+func mailFindingsClean(err error, result scout.MailResult, sweepErr error) bool {
+	return mailReplacementSkipReason(err, result, sweepErr) == ""
+}
+
+// mailReplacementSkipReason names why a mail collection did not
+// replace the current-state findings and records sets, for the run-log
+// warn that keeps the skip visible to the operator. Empty means the
+// collection is clean enough to replace.
+func mailReplacementSkipReason(err error, result scout.MailResult, sweepErr error) string {
+	switch {
+	case err != nil:
+		return fmt.Sprintf("collection error: %v", err)
+	case result.Partial:
+		return "partial resolver lookups"
+	case scout.SweepHadMXError(sweepErr):
+		return fmt.Sprintf("MX DNS sweep failed: %v", sweepErr)
+	}
+	return ""
+}
+
+// mailReplacementRecords builds the current-state mail record slice:
+// collector records plus MX provider fingerprints, so one replacement
+// transaction evicts stale MX provider rows and reinserts the current
+// providers alongside the collector evidence.
+func mailReplacementRecords(
+	mailResult scout.MailResult, sweep []scout.SweepRecord, sigs *signatures.Sets,
+) []store.MailRecord {
+	records := make([]store.MailRecord, 0, len(mailResult.Records))
+	for _, record := range mailResult.Records {
+		records = append(records, store.MailRecord{
+			Protocol: record.Protocol, Key: record.Key, Value: record.Value,
+		})
+	}
+	for _, provider := range scout.FingerprintMailProviders(sweep, sigs) {
+		records = append(records, store.MailRecord{
+			Protocol: "mx", Key: "provider", Value: provider,
+		})
+	}
+	return records
 }
 
 // isSchemeFallbackErrorText classifies a host pulse failure as worth

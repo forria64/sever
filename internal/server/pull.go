@@ -15,8 +15,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/forria/sever/internal/jobs"
-	"github.com/forria/sever/internal/store"
+	"github.com/forria64/sever/internal/jobs"
+	"github.com/forria64/sever/internal/store"
 )
 
 const (

@@ -59,6 +59,26 @@ func TestMailVerdictTransportFailureIsNotEvidence(t *testing.T) {
 	}
 }
 
+// TestRunMailMarksPartialOnTransportFailure pins the partial flag: a
+// resolver outage marks the result so the jobs layer keeps the
+// previous findings, while an NXDOMAIN-only collection stays clean.
+func TestRunMailMarksPartialOnTransportFailure(t *testing.T) {
+	result, err := RunMail(context.Background(), &errorTXTResolver{}, "example.com")
+	if err != nil {
+		t.Fatalf("RunMail: %v", err)
+	}
+	if !result.Partial {
+		t.Fatal("resolver outage must mark the mail collection partial")
+	}
+	clean, err := RunMail(context.Background(), mailResolver(map[string][]string{}), "example.com")
+	if err != nil {
+		t.Fatalf("RunMail clean: %v", err)
+	}
+	if clean.Partial {
+		t.Fatal("absence-only collection must not be marked partial")
+	}
+}
+
 // TestRunMailDMARCUppercaseVersion pins the live-target case: the live
 // record reads v=DMARC1 and the matcher must not drop it for case.
 func TestRunMailDMARCUppercaseVersion(t *testing.T) {

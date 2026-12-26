@@ -6,7 +6,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/forria/sever/internal/signatures"
+	"github.com/forria64/sever/internal/signatures"
 )
 
 // EndpointHit is one endpoint extracted from a bundle.

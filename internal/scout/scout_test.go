@@ -2,6 +2,8 @@ package scout
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net"
 	"strings"
 	"testing"
@@ -280,6 +282,33 @@ func TestSweepTargetSurfacesServerFailure(t *testing.T) {
 	_, err := SweepTarget(context.Background(), resolver, apex)
 	if err == nil {
 		t.Fatal("SERVFAIL must surface as an error")
+	}
+}
+
+// TestSweepHadMXErrorClassifiesJoinedSweepErrors pins the structured MX
+// failure check: joined sweep errors report MX failures without error
+// text inspection, while non-MX and unrelated errors stay false.
+func TestSweepHadMXErrorClassifiesJoinedSweepErrors(t *testing.T) {
+	mxErr := &SweepError{Owner: "example.com", RType: "MX", Err: errors.New("mx failed")}
+	nsErr := &SweepError{Owner: "example.com", RType: "NS", Err: errors.New("ns failed")}
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"nil", nil, false},
+		{"unrelated", errors.New("boom"), false},
+		{"mx only", mxErr, true},
+		{"joined mx", joinErrors([]error{nsErr, mxErr}), true},
+		{"wrapped joined mx", fmt.Errorf("outer: %w", joinErrors([]error{nsErr, mxErr})), true},
+		{"joined non-mx", joinErrors([]error{nsErr, &SweepError{
+			Owner: "example.com", RType: "TXT", Err: errors.New("txt failed"),
+		}}), false},
+	}
+	for _, test := range tests {
+		if got := SweepHadMXError(test.err); got != test.want {
+			t.Fatalf("%s: SweepHadMXError = %v, want %v", test.name, got, test.want)
+		}
 	}
 }
 

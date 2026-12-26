@@ -3,10 +3,10 @@ package jobs
 import (
 	"context"
 
-	"github.com/forria/sever/internal/gate"
-	"github.com/forria/sever/internal/scope"
-	"github.com/forria/sever/internal/store"
-	"github.com/forria/sever/internal/surface"
+	"github.com/forria64/sever/internal/gate"
+	"github.com/forria64/sever/internal/scope"
+	"github.com/forria64/sever/internal/store"
+	"github.com/forria64/sever/internal/surface"
 )
 
 // stageEnum runs wordlist path enumeration on crawlable hosts when the

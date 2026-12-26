@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/forria/sever/internal/fetch"
-	"github.com/forria/sever/internal/signatures"
+	"github.com/forria64/sever/internal/fetch"
+	"github.com/forria64/sever/internal/signatures"
 )
 
 // Confirmation constants (hardcoded law).

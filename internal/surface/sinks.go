@@ -8,7 +8,7 @@ import (
 	"github.com/dop251/goja/ast"
 	"github.com/dop251/goja/parser"
 	"github.com/dop251/goja/token"
-	"github.com/forria/sever/internal/signatures"
+	"github.com/forria64/sever/internal/signatures"
 )
 
 // SinkHit is one dangerous receiver matched in a bundle's AST. The
@@ -360,6 +360,9 @@ func (w *sinkWalker) matchCalleePattern(callee ast.Node, args []ast.Expression) 
 			if pattern.ReceiverObject != "" && !objectNameIs(c.Left, pattern.ReceiverObject) {
 				continue
 			}
+			if !patternFirstArgMatches(pattern, args) {
+				continue
+			}
 			w.add(SinkHit{
 				Name: pattern.Name, Receiver: property,
 				Preview: w.previewFirst(args), Offset: int(c.Idx0()) - 1,
@@ -371,11 +374,48 @@ func (w *sinkWalker) matchCalleePattern(callee ast.Node, args []ast.Expression) 
 			if pattern.Kind != signatures.SinkGlobalCall || pattern.Global != name {
 				continue
 			}
+			if !patternFirstArgMatches(pattern, args) {
+				continue
+			}
 			w.add(SinkHit{
 				Name: pattern.Name, Receiver: name,
 				Preview: w.previewFirst(args), Offset: int(c.Idx0()) - 1,
 			})
 		}
+	}
+}
+
+// patternFirstArgMatches applies the optional first_arg gate: when a
+// pattern asks for a string first argument, callback-style calls such
+// as setTimeout(fn, 100) never match.
+func patternFirstArgMatches(pattern signatures.SinkPattern, args []ast.Expression) bool {
+	if pattern.FirstArg == "" {
+		return true
+	}
+	if pattern.FirstArg != signatures.SinkFirstArgString {
+		return false
+	}
+	return firstArgIsString(args)
+}
+
+// firstArgIsString reports whether a call's first argument is a string
+// literal, a template literal, or a concatenation containing one.
+func firstArgIsString(args []ast.Expression) bool {
+	if len(args) == 0 {
+		return false
+	}
+	return isStringExpression(args[0])
+}
+
+func isStringExpression(expr ast.Expression) bool {
+	switch e := expr.(type) {
+	case *ast.StringLiteral, *ast.TemplateLiteral:
+		return true
+	case *ast.BinaryExpression:
+		return e.Operator == token.PLUS &&
+			(isStringExpression(e.Left) || isStringExpression(e.Right))
+	default:
+		return false
 	}
 }
 

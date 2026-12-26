@@ -1,7 +1,7 @@
 package surface
 
 import (
-	"github.com/forria/sever/internal/signatures"
+	"github.com/forria64/sever/internal/signatures"
 )
 
 // CatHit is one cat sighting: the pattern name and the match count in

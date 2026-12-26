@@ -231,6 +231,23 @@ type EnumConfig struct {
 	Jitter               float64 `toml:"jitter"`
 }
 
+// RenderConfig controls the optional headless render lane: crawled
+// pages are re-rendered in a locally installed browser through
+// playwright-go, with browser HTTP traffic gated to the rendered host
+// and serviced by the fetch client. On by default, nmap-style: a
+// missing playwright driver or browser binary makes the lane skip
+// loudly, never fail the run.
+type RenderConfig struct {
+	Enabled              bool    `toml:"enabled"`
+	DriverPath           string  `toml:"driver_path"`
+	BrowserPath          string  `toml:"browser_path"`
+	TimeoutSeconds       float64 `toml:"timeout_seconds"`
+	MaxRendersPerHost    int     `toml:"max_renders_per_host"`
+	MaxConcurrent        int     `toml:"max_concurrent"`
+	MaxRequestsPerRender int     `toml:"max_requests_per_render"`
+	BodyBytesCap         int64   `toml:"body_bytes_cap"`
+}
+
 // HeaderConfig is one identity header: a name and value pair attached
 // to in-scope test traffic.
 type HeaderConfig struct {
@@ -250,6 +267,11 @@ const (
 	// maxConcurrentPerIPCeiling bounds the per-IP crawl concurrency:
 	// higher values defeat the shared-hosting pacing this key exists for.
 	maxConcurrentPerIPCeiling = 8
+
+	maxRenderTimeoutSeconds       = 600.0
+	maxRenderConcurrent           = 16
+	maxRenderRequestsPerRender    = 500
+	maxRenderBodyBytesCap   int64 = 64 << 20
 )
 
 // Config is the full configuration. Treat it as read-only after Load
@@ -269,6 +291,7 @@ type Config struct {
 	Logs       LogsConfig       `toml:"logs"`
 	Storage    StorageConfig    `toml:"storage"`
 	Nmap       NmapConfig       `toml:"nmap"`
+	Render     RenderConfig     `toml:"render"`
 	Identity   IdentityConfig   `toml:"identity"`
 }
 
@@ -577,6 +600,28 @@ func (c *Config) Validate() error {
 		if port <= 0 || port > 65535 {
 			errs = append(errs, fmt.Errorf("nmap.extra_ports entry %d is not a valid TCP port", port))
 		}
+	}
+
+	positiveFloat("render", "timeout_seconds", c.Render.TimeoutSeconds)
+	if c.Render.TimeoutSeconds > maxRenderTimeoutSeconds {
+		errs = append(errs, fmt.Errorf(
+			"render.timeout_seconds exceeds the ceiling of %v", maxRenderTimeoutSeconds))
+	}
+	positiveInt("render", "max_renders_per_host", c.Render.MaxRendersPerHost)
+	positiveInt("render", "max_concurrent", c.Render.MaxConcurrent)
+	if c.Render.MaxConcurrent > maxRenderConcurrent {
+		errs = append(errs, fmt.Errorf(
+			"render.max_concurrent exceeds the ceiling of %d", maxRenderConcurrent))
+	}
+	positiveInt("render", "max_requests_per_render", c.Render.MaxRequestsPerRender)
+	if c.Render.MaxRequestsPerRender > maxRenderRequestsPerRender {
+		errs = append(errs, fmt.Errorf(
+			"render.max_requests_per_render exceeds the ceiling of %d", maxRenderRequestsPerRender))
+	}
+	positiveInt64("render", "body_bytes_cap", c.Render.BodyBytesCap)
+	if c.Render.BodyBytesCap > maxRenderBodyBytesCap {
+		errs = append(errs, fmt.Errorf(
+			"render.body_bytes_cap exceeds the ceiling of %d", maxRenderBodyBytesCap))
 	}
 
 	// dns.upstream: empty means the system resolver; anything set must

@@ -417,18 +417,16 @@ func TestSolveAltchaGrindsProofOfWork(t *testing.T) {
 	saltBytes, _ := hex.DecodeString(salt)
 	key := pbkdf2Sha256(secret, saltBytes, 10, 32)
 	challenge := &altchaChallenge{
-		Algorithm: "PBKDF2/SHA-256",
-		Salt:      salt,
-		Nonce:     nonce,
-		Cost:      10,
-		KeyLength: 32,
-		KeyPrefix: hex.EncodeToString(key[:4]),
-		// The bound must be explicit: a maxnumber below one is a
-		// degenerate challenge with an empty answer space, not a
-		// license to grind the hard cap (live-target case).
-		MaxNumber: 1000,
+		Parameters: altchaParameters{
+			Algorithm: "PBKDF2/SHA-256",
+			Salt:      salt,
+			Nonce:     nonce,
+			Cost:      10,
+			KeyLength: 32,
+			KeyPrefix: hex.EncodeToString(key[:4]),
+		},
 	}
-	derived, gotCounter, solved := solveAltcha(challenge)
+	derived, gotCounter, solved := solveAltcha(t.Context(), challenge)
 	if !solved {
 		t.Fatal("solver failed on a solvable challenge")
 	}
@@ -440,29 +438,114 @@ func TestSolveAltchaGrindsProofOfWork(t *testing.T) {
 
 func TestSolveAltchaRejectsUnknownAlgorithm(t *testing.T) {
 	challenge := &altchaChallenge{
-		Algorithm: "PBKDF2/SHA-512",
-		Salt:      "11223344",
-		Nonce:     "aabbccdd",
-		Cost:      10,
-		KeyLength: 32,
-		KeyPrefix: "0000",
+		Parameters: altchaParameters{
+			Algorithm: "PBKDF2/SHA-512",
+			Salt:      "11223344",
+			Nonce:     "aabbccdd",
+			Cost:      10,
+			KeyLength: 32,
+			KeyPrefix: "0000",
+		},
 	}
-	if _, _, solved := solveAltcha(challenge); solved {
+	if _, _, solved := solveAltcha(t.Context(), challenge); solved {
 		t.Fatal("solver accepted an unimplemented algorithm")
 	}
 }
 
 func TestSolveAltchaGivesUpOnHardPrefix(t *testing.T) {
 	challenge := &altchaChallenge{
-		Algorithm: "PBKDF2/SHA-256",
-		Salt:      "11223344",
-		Nonce:     "aabbccdd",
-		Cost:      10,
-		KeyLength: 32,
-		KeyPrefix: "ffffffffffff",
+		Parameters: altchaParameters{
+			Algorithm: "PBKDF2/SHA-256",
+			Salt:      "11223344",
+			Nonce:     "aabbccdd",
+			Cost:      10,
+			KeyLength: 32,
+			KeyPrefix: "ffffffffffffffff",
+		},
 	}
-	if _, _, solved := solveAltcha(challenge); solved {
+	if _, _, solved := solveAltcha(t.Context(), challenge); solved {
 		t.Fatal("solver claimed to solve an unsolvable prefix")
+	}
+}
+
+func TestSolveAltchaHonorsCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	challenge := &altchaChallenge{
+		Parameters: altchaParameters{
+			Algorithm: "PBKDF2/SHA-256",
+			Salt:      "11223344",
+			Nonce:     "aabbccdd",
+			Cost:      10,
+			KeyLength: 32,
+			KeyPrefix: "0000",
+		},
+	}
+	if _, _, solved := solveAltcha(ctx, challenge); solved {
+		t.Fatal("solver ignored context cancellation")
+	}
+}
+
+// loopCancelContext returns a canceled error after a fixed number of
+// Err checks, so the solver's per-counter check is exercised without
+// timing dependence.
+type loopCancelContext struct {
+	checks int
+	after  int
+}
+
+func (c *loopCancelContext) Deadline() (time.Time, bool) { return time.Time{}, false }
+func (c *loopCancelContext) Done() <-chan struct{}       { return nil }
+func (c *loopCancelContext) Value(any) any               { return nil }
+func (c *loopCancelContext) Err() error {
+	c.checks++
+	if c.checks > c.after {
+		return context.Canceled
+	}
+	return nil
+}
+
+func TestSolveAltchaHonorsCancellationMidGrind(t *testing.T) {
+	ctx := &loopCancelContext{after: 2}
+	challenge := &altchaChallenge{
+		Parameters: altchaParameters{
+			Algorithm: "PBKDF2/SHA-256",
+			Salt:      "11223344",
+			Nonce:     "aabbccdd",
+			Cost:      10,
+			KeyLength: 32,
+			KeyPrefix: "ffffffff",
+		},
+	}
+	if _, _, solved := solveAltcha(ctx, challenge); solved {
+		t.Fatal("solver ignored context cancellation during the grind")
+	}
+	if ctx.checks < 3 {
+		t.Fatalf("solver checked ctx %d times, want the per-counter check", ctx.checks)
+	}
+}
+
+func TestPBKDF2Sha256KnownVector(t *testing.T) {
+	tests := []struct {
+		name       string
+		iterations int
+		want       string
+	}{
+		{
+			name: "one iteration", iterations: 1,
+			want: "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b",
+		},
+		{
+			name: "two iterations", iterations: 2,
+			want: "ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43",
+		},
+	}
+	for _, test := range tests {
+		got := hex.EncodeToString(pbkdf2Sha256(
+			[]byte("password"), []byte("salt"), test.iterations, 32))
+		if got != test.want {
+			t.Fatalf("%s known vector = %q, want %q", test.name, got, test.want)
+		}
 	}
 }
 
@@ -478,9 +561,10 @@ func TestPrepareMojeekSolvesCaptcha(t *testing.T) {
 	saltBytes, _ := hex.DecodeString(salt)
 	key := pbkdf2Sha256(secret, saltBytes, 10, 32)
 	challenge := fmt.Sprintf(
-		`{"algorithm":"PBKDF2/SHA-256","salt":%q,"nonce":%q,"cost":10,`+
-			`"keyLength":32,"keyPrefix":%q,"maxnumber":1000,"signature":"sig",`+
-			`"challenge":"chal"}`, salt, nonce, hex.EncodeToString(key[:4]))
+		`{"parameters":{"algorithm":"PBKDF2/SHA-256","salt":%q,"nonce":%q,`+
+			`"cost":10,"keyLength":32,"keyPrefix":%q,`+
+			`"keySignature":"keysig","expiresAt":1797965687},`+
+			`"signature":"sig"}`, salt, nonce, hex.EncodeToString(key[:4]))
 	stub := newStubFetch(map[string][]stubResponse{
 		"https://www.mojeek.com/captcha/challenge": {{status: 200, body: challenge}},
 		"https://www.mojeek.com/captcha/verify":    {{status: 200, body: `ok`}},
@@ -506,6 +590,10 @@ func TestPrepareMojeekSolvesCaptcha(t *testing.T) {
 		t.Fatalf("solution not base64: %v", err)
 	}
 	var decoded struct {
+		Challenge struct {
+			Parameters altchaParameters `json:"parameters"`
+			Signature  string           `json:"signature"`
+		} `json:"challenge"`
 		Solution struct {
 			Counter    int    `json:"counter"`
 			DerivedKey string `json:"derivedKey"`
@@ -517,82 +605,81 @@ func TestPrepareMojeekSolvesCaptcha(t *testing.T) {
 	if decoded.Solution.Counter != counter {
 		t.Fatalf("solution counter = %d, want %d", decoded.Solution.Counter, counter)
 	}
+	if decoded.Challenge.Parameters.Nonce != nonce || decoded.Challenge.Signature != "sig" {
+		t.Fatalf("challenge not echoed in the v3 payload: %+v", decoded.Challenge)
+	}
+	if decoded.Challenge.Parameters.KeySignature != "keysig" ||
+		decoded.Challenge.Parameters.ExpiresAt != 1797965687 {
+		t.Fatalf("v3 parameter fields lost in the verify payload: %+v", decoded.Challenge.Parameters)
+	}
 }
 
-func TestSolveAltchaHonorsChallengeMaxNumber(t *testing.T) {
-	// A challenge whose maxnumber sits below the hard cap bounds the
-	// grind at maxnumber: the loop runs [0, maxnumber), so the
-	// counter-3 answer needs maxnumber 4 to solve and stays hidden
-	// behind maxnumber 3.
-	const counter = 3
-	nonce := "aabbccdd"
-	salt := "11223344"
-	secret, _ := hex.DecodeString(nonce)
-	secret = append(secret, 0, 0, 0, counter)
-	saltBytes, _ := hex.DecodeString(salt)
-	key := pbkdf2Sha256(secret, saltBytes, 10, 32)
-	challenge := &altchaChallenge{
-		Algorithm: "PBKDF2/SHA-256",
-		Salt:      salt,
-		Nonce:     nonce,
-		Cost:      10,
-		KeyLength: 32,
-		KeyPrefix: hex.EncodeToString(key[:4]),
-		MaxNumber: 4,
+func TestAltchaCounterLimitBoundsWork(t *testing.T) {
+	tests := []struct {
+		name string
+		cost int
+		want int
+	}{
+		{name: "low cost hits the counter cap", cost: 10, want: altchaMaxCounter},
+		{name: "high cost hits the work cap", cost: altchaMaxCost, want: altchaMaxWork / altchaMaxCost},
+		{name: "zero cost disables the grind", cost: 0, want: 0},
 	}
-	if _, got, solved := solveAltcha(challenge); !solved || got != counter {
-		t.Fatalf("solver ignored the challenge maxnumber: solved=%v counter=%d", solved, got)
-	}
-	// The same prefix at maxnumber 3 must not solve: the bound cuts
-	// the grind before the answer.
-	challenge.MaxNumber = 3
-	if _, _, solved := solveAltcha(challenge); solved {
-		t.Fatal("solver ground past the challenge maxnumber")
-	}
-	// A maxnumber above the hard cap clamps to the cap: an
-	// unsolvable-within-the-cap prefix stays unsolved.
-	challenge.MaxNumber = altchaMaxCounter * 2
-	challenge.KeyPrefix = "ffffffffffff"
-	if _, _, solved := solveAltcha(challenge); solved {
-		t.Fatal("solver ground past the hard cap")
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := altchaCounterLimit(test.cost); got != test.want {
+				t.Fatalf("altchaCounterLimit(%d) = %d, want %d", test.cost, got, test.want)
+			}
+		})
 	}
 }
 
 func TestPrepareMojeekRejectsDegenerateChallenge(t *testing.T) {
-	// Live-target case: the challenge endpoint served maxnumber 0.
-	// The ALTCHA answer space is [0, maxnumber), so the challenge
-	// carries no valid answer; prepareMojeek must refuse it as
-	// invalid instead of grinding the hard cap and reporting a
-	// solver-bound failure against a bound of zero.
-	const degenerate = `{"algorithm":"PBKDF2/SHA-256","salt":"11223344",` +
-		`"nonce":"aabbccdd","cost":10,"keyLength":32,"keyPrefix":"aabb",` +
-		`"maxnumber":0,"signature":"sig","challenge":"chal"}`
-	stub := newStubFetch(map[string][]stubResponse{
-		"https://www.mojeek.com/captcha/challenge": {{status: 200, body: degenerate}},
-	})
-	err := prepareMojeek(context.Background(), stub.fetch)
-	if err == nil {
-		t.Fatal("prepare accepted a degenerate challenge")
+	// The v3 wrapper is required: a legacy flat body or a missing
+	// parameter block must be refused as invalid before any grind.
+	cases := []struct {
+		name string
+		body string
+	}{
+		{
+			name: "legacy flat shape",
+			body: `{"algorithm":"PBKDF2/SHA-256","salt":"11223344",` +
+				`"nonce":"aabbccdd","cost":10,"keyLength":32,"keyPrefix":"aabb"}`,
+		},
+		{
+			name: "missing key prefix",
+			body: `{"parameters":{"algorithm":"PBKDF2/SHA-256",` +
+				`"salt":"11223344","nonce":"aabbccdd","cost":10,` +
+				`"keyLength":32},"signature":"sig"}`,
+		},
+		{
+			name: "non-hex nonce",
+			body: `{"parameters":{"algorithm":"PBKDF2/SHA-256",` +
+				`"salt":"11223344","nonce":"zzzz","cost":10,` +
+				`"keyLength":32,"keyPrefix":"aabb"},"signature":"sig"}`,
+		},
+		{
+			name: "zero cost",
+			body: `{"parameters":{"algorithm":"PBKDF2/SHA-256",` +
+				`"salt":"11223344","nonce":"aabbccdd","cost":0,` +
+				`"keyLength":32,"keyPrefix":"aabb"},"signature":"sig"}`,
+		},
 	}
-	if !strings.Contains(err.Error(), "invalid altcha challenge") {
-		t.Fatalf("error mislabels the degenerate challenge: %v", err)
-	}
-	if len(stub.requests) != 1 {
-		t.Fatalf("degenerate challenge must not reach verify: %d requests", len(stub.requests))
-	}
-	// The solver itself leaves the grind range empty on the same
-	// shape, so a direct caller cannot grind it either.
-	solverChallenge := &altchaChallenge{
-		Algorithm: "PBKDF2/SHA-256",
-		Salt:      "11223344",
-		Nonce:     "aabbccdd",
-		Cost:      10,
-		KeyLength: 32,
-		KeyPrefix: "aabb",
-		MaxNumber: 0,
-	}
-	if _, _, solved := solveAltcha(solverChallenge); solved {
-		t.Fatal("solver ground a degenerate maxnumber")
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			stub := newStubFetch(map[string][]stubResponse{
+				"https://www.mojeek.com/captcha/challenge": {{status: 200, body: test.body}},
+			})
+			err := prepareMojeek(context.Background(), stub.fetch)
+			if err == nil {
+				t.Fatal("prepare accepted a degenerate challenge")
+			}
+			if !strings.Contains(err.Error(), "invalid altcha challenge") {
+				t.Fatalf("error mislabels the degenerate challenge: %v", err)
+			}
+			if len(stub.requests) != 1 {
+				t.Fatalf("degenerate challenge must not reach verify: %d requests", len(stub.requests))
+			}
+		})
 	}
 }
 
@@ -605,9 +692,9 @@ func TestWalkDorkMojeekRunsPrepareBeforeWalk(t *testing.T) {
 	saltBytes, _ := hex.DecodeString("11223344")
 	key := pbkdf2Sha256(secret, saltBytes, 10, 32)
 	challenge := fmt.Sprintf(
-		`{"algorithm":"PBKDF2/SHA-256","salt":"11223344","nonce":"aabbccdd",`+
-			`"cost":10,"keyLength":32,"keyPrefix":%q,"maxnumber":1000,`+
-			`"signature":"sig","challenge":"chal"}`, hex.EncodeToString(key[:4]))
+		`{"parameters":{"algorithm":"PBKDF2/SHA-256","salt":"11223344",`+
+			`"nonce":"aabbccdd","cost":10,"keyLength":32,"keyPrefix":%q},`+
+			`"signature":"sig"}`, hex.EncodeToString(key[:4]))
 	stub := newStubFetch(map[string][]stubResponse{
 		"https://www.mojeek.com/captcha/challenge": {{status: 200, body: challenge}},
 		"https://www.mojeek.com/captcha/verify":    {{status: 200, body: `ok`}},
