@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/forria64/sever/internal/extract"
 	"github.com/forria64/sever/internal/fetch"
 	"github.com/forria64/sever/internal/render"
 	"github.com/forria64/sever/internal/signatures"
@@ -27,13 +28,13 @@ import (
 type renderMiner struct {
 	mu       sync.Mutex
 	pages    []store.Page
-	harvests []Harvested
+	harvests []extract.Harvested
 	cats     []store.CatRow
 	bundles  []string
 	docs     []store.Doc
 }
 
-func (m *renderMiner) Page(_ context.Context, page store.Page, harvested Harvested) {
+func (m *renderMiner) Page(_ context.Context, page store.Page, harvested extract.Harvested) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.pages = append(m.pages, page)
@@ -126,7 +127,7 @@ func TestRenderPassFeedsHarvestAndEnqueues(t *testing.T) {
 	}, miner, nil, 0)
 	crawler.Renderer = fake
 
-	host := URLHost(target.URL)
+	host := extract.URLHost(target.URL)
 	if err := crawler.Crawl(context.Background(), host, target.URL+"/"); err != nil {
 		t.Fatalf("Crawl: %v", err)
 	}
@@ -154,7 +155,7 @@ func TestRenderPassFeedsHarvestAndEnqueues(t *testing.T) {
 	if renderedRow.Title != "rendered app" {
 		t.Fatalf("rendered title %q, want the rendered DOM's title", renderedRow.Title)
 	}
-	if want := HashBody([]byte(renderedBody)); renderedRow.BodyHash != want {
+	if want := extract.HashBody([]byte(renderedBody)); renderedRow.BodyHash != want {
 		t.Fatalf("rendered body hash %q, want %q", renderedRow.BodyHash, want)
 	}
 	staticForm := false
@@ -214,7 +215,7 @@ func TestRenderPassRendersIdenticalStaticShells(t *testing.T) {
 	}, miner, nil, 0)
 	crawler.Renderer = fake
 
-	if err := crawler.Crawl(context.Background(), URLHost(target.URL), target.URL+"/"); err != nil {
+	if err := crawler.Crawl(context.Background(), extract.URLHost(target.URL), target.URL+"/"); err != nil {
 		t.Fatalf("Crawl: %v", err)
 	}
 
@@ -227,7 +228,7 @@ func TestRenderPassRendersIdenticalStaticShells(t *testing.T) {
 	if dashboard == nil || !dashboard.Rendered || dashboard.Title != "Dashboard" {
 		t.Fatalf("dashboard row = %+v, want a rendered row with the rendered title", dashboard)
 	}
-	if want := HashBody([]byte(renderedDashboard)); dashboard.BodyHash != want {
+	if want := extract.HashBody([]byte(renderedDashboard)); dashboard.BodyHash != want {
 		t.Fatalf("dashboard hash %q, want %q", dashboard.BodyHash, want)
 	}
 }
@@ -274,7 +275,7 @@ func TestRenderPassRenderedAssetsFeedBundleMiningAndDocProbe(t *testing.T) {
 	}, miner, nil, 0)
 	crawler.Renderer = fake
 
-	if err := crawler.Crawl(context.Background(), URLHost(target.URL), target.URL+"/"); err != nil {
+	if err := crawler.Crawl(context.Background(), extract.URLHost(target.URL), target.URL+"/"); err != nil {
 		t.Fatalf("Crawl: %v", err)
 	}
 
@@ -333,7 +334,7 @@ func TestRenderPassMergesStaticEvidence(t *testing.T) {
 	}, miner, nil, 0)
 	crawler.Renderer = fake
 
-	if err := crawler.Crawl(context.Background(), URLHost(target.URL), target.URL+"/"); err != nil {
+	if err := crawler.Crawl(context.Background(), extract.URLHost(target.URL), target.URL+"/"); err != nil {
 		t.Fatalf("Crawl: %v", err)
 	}
 
@@ -404,7 +405,7 @@ func TestRenderPassClassifiesRenderedResponseMetadata(t *testing.T) {
 			Hostname: "example.com", URL: pageURL,
 			StatusCode: 0, ContentType: "text/plain",
 		},
-		static: Harvested{},
+		static: extract.Harvested{},
 		budget: &budget, truncated: &truncated,
 	})
 	if !page.Rendered || page.StatusCode != http.StatusOK || page.ContentType != "text/html" {
@@ -462,7 +463,7 @@ func TestRenderPassDeliversCatCounts(t *testing.T) {
 	}, miner, nil, 0)
 	crawler.Renderer = fake
 
-	if err := crawler.Crawl(context.Background(), URLHost(target.URL), target.URL+"/"); err != nil {
+	if err := crawler.Crawl(context.Background(), extract.URLHost(target.URL), target.URL+"/"); err != nil {
 		t.Fatalf("Crawl: %v", err)
 	}
 
@@ -522,10 +523,10 @@ func TestRenderPassRecordsCrossHostRedirect(t *testing.T) {
 	truncated := TruncatedCoverage{}
 	page, _, _ := crawler.renderPass(context.Background(), &renderState{
 		page: store.Page{
-			Hostname: URLHost(target.URL), URL: target.URL + "/",
+			Hostname: extract.URLHost(target.URL), URL: target.URL + "/",
 			Title: "static shell",
 		},
-		static: Harvested{Title: "static shell"},
+		static: extract.Harvested{Title: "static shell"},
 		budget: &budget, truncated: &truncated,
 	})
 	if page.Rendered {
@@ -536,14 +537,14 @@ func TestRenderPassRecordsCrossHostRedirect(t *testing.T) {
 		t.Fatalf("redirects %v, want exactly one", redirects)
 	}
 	parts := strings.SplitN(redirects[0], "|", 2)
-	if parts[0] != URLHost(target.URL) || parts[1] != "evil.example.com" {
+	if parts[0] != extract.URLHost(target.URL) || parts[1] != "evil.example.com" {
 		t.Fatalf("redirect payload wrong: %v", redirects)
 	}
 }
 
 // TestRenderPassMinesRoutesFromRenderedBody pins the page-route
 // contract: framework route strings in the rendered DOM land as
-// Harvested.Routes on the rendered page delivery, attributed to the
+// extract.Harvested.Routes on the rendered page delivery, attributed to the
 // page URL by the jobs layer.
 func TestRenderPassMinesRoutesFromRenderedBody(t *testing.T) {
 	staticBody := `<html><head><title>static shell</title></head><body>shell</body></html>`
@@ -571,12 +572,12 @@ func TestRenderPassMinesRoutesFromRenderedBody(t *testing.T) {
 	}, miner, nil, 0)
 	crawler.Renderer = fake
 
-	if err := crawler.Crawl(context.Background(), URLHost(target.URL), target.URL+"/"); err != nil {
+	if err := crawler.Crawl(context.Background(), extract.URLHost(target.URL), target.URL+"/"); err != nil {
 		t.Fatalf("Crawl: %v", err)
 	}
 
 	var renderedRow *store.Page
-	var renderedHarvest Harvested
+	var renderedHarvest extract.Harvested
 	for i := range miner.pages {
 		if miner.pages[i].Rendered {
 			renderedRow = &miner.pages[i]
@@ -601,7 +602,24 @@ func TestRenderPassMinesRoutesFromRenderedBody(t *testing.T) {
 // shared embedded-table helper for tech-literal-sensitive tests.
 func loadTestSets(t *testing.T) *signatures.Sets {
 	t.Helper()
-	return shippedSurfaceSets(t)
+	files, err := signatures.BaseFiles()
+	if err != nil {
+		t.Fatalf("BaseFiles: %v", err)
+	}
+	base := filepath.Join(t.TempDir(), "base")
+	if err := os.MkdirAll(base, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range files {
+		if err := os.WriteFile(filepath.Join(base, file.Name), file.Content, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sets, err := signatures.Load(base, t.TempDir(), io.Discard)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	return sets
 }
 
 // catTestSets builds a signature set with the two named cat patterns
@@ -654,7 +672,7 @@ func TestRenderPassBudgetStopsRenders(t *testing.T) {
 	var stats []CrawlStats
 	crawler.OnStats = func(_ context.Context, got CrawlStats) { stats = append(stats, got) }
 
-	host := URLHost(target.URL)
+	host := extract.URLHost(target.URL)
 	if err := crawler.Crawl(context.Background(), host, target.URL+"/"); err != nil {
 		t.Fatalf("Crawl: %v", err)
 	}
@@ -696,7 +714,7 @@ func TestRenderPassRenderedLinksRespectDepthGuard(t *testing.T) {
 	var stats []CrawlStats
 	crawler.OnStats = func(_ context.Context, got CrawlStats) { stats = append(stats, got) }
 
-	if err := crawler.Crawl(context.Background(), URLHost(target.URL), target.URL+"/"); err != nil {
+	if err := crawler.Crawl(context.Background(), extract.URLHost(target.URL), target.URL+"/"); err != nil {
 		t.Fatalf("Crawl: %v", err)
 	}
 	for _, url := range fake.loads {
@@ -740,7 +758,7 @@ func TestRenderPassNavigationMissLogsFailure(t *testing.T) {
 		events = append(events, event{name: name, detail: detail})
 	}
 
-	if err := crawler.Crawl(context.Background(), URLHost(target.URL), target.URL+"/"); err != nil {
+	if err := crawler.Crawl(context.Background(), extract.URLHost(target.URL), target.URL+"/"); err != nil {
 		t.Fatalf("Crawl: %v", err)
 	}
 	if len(events) != 1 || events[0].name != "render failed" ||
@@ -789,7 +807,7 @@ func TestRenderPassTruncatedRenderSkipsWithEvent(t *testing.T) {
 		truncatedEvents = append(truncatedEvents, truncated)
 	}
 
-	if err := crawler.Crawl(context.Background(), URLHost(target.URL), target.URL+"/"); err != nil {
+	if err := crawler.Crawl(context.Background(), extract.URLHost(target.URL), target.URL+"/"); err != nil {
 		t.Fatalf("Crawl: %v", err)
 	}
 	if len(events) != 1 || events[0] != "render truncated" {
@@ -846,7 +864,7 @@ func TestRenderPassDiscardsWallConsistentRender(t *testing.T) {
 		events = append(events, event{name: name, detail: detail})
 	}
 
-	host := URLHost(target.URL)
+	host := extract.URLHost(target.URL)
 	if err := crawler.Crawl(context.Background(), host, target.URL+"/"); err != nil {
 		t.Fatalf("Crawl: %v", err)
 	}
@@ -889,7 +907,7 @@ func TestRenderPassWallCheckUsesNavigationBody(t *testing.T) {
 		page: store.Page{
 			Hostname: "example.com", URL: pageURL, Title: "static",
 		},
-		static: Harvested{Title: "static"},
+		static: extract.Harvested{Title: "static"},
 		budget: &budget, truncated: &truncated,
 	})
 	if page.Rendered {
@@ -920,7 +938,7 @@ func TestRenderPassSurvivesRendererError(t *testing.T) {
 	}, miner, nil, 0)
 	crawler.Renderer = fake
 
-	host := URLHost(target.URL)
+	host := extract.URLHost(target.URL)
 	if err := crawler.Crawl(context.Background(), host, target.URL+"/"); err != nil {
 		t.Fatalf("Crawl must survive a render error: %v", err)
 	}
@@ -958,7 +976,7 @@ func TestRenderPassSkippedWhenDisabled(t *testing.T) {
 			if test.withRenderer {
 				crawler.Renderer = fake
 			}
-			if err := crawler.Crawl(context.Background(), URLHost(target.URL), target.URL+"/"); err != nil {
+			if err := crawler.Crawl(context.Background(), extract.URLHost(target.URL), target.URL+"/"); err != nil {
 				t.Fatalf("Crawl: %v", err)
 			}
 			if len(fake.loads) != 0 {
@@ -1007,7 +1025,7 @@ func TestRenderPassNonOKRenderKeepsStaticRow(t *testing.T) {
 		page: store.Page{
 			Hostname: "example.com", URL: pageURL, Title: "static title",
 		},
-		static: Harvested{Title: "static title"},
+		static: extract.Harvested{Title: "static title"},
 		budget: &budget, truncated: &truncated,
 	})
 	if page.Rendered || page.Title != "static title" {
@@ -1052,7 +1070,7 @@ func TestRenderPassNonHTMLRenderKeepsStaticRow(t *testing.T) {
 		page: store.Page{
 			Hostname: "example.com", URL: pageURL, Title: "static title",
 		},
-		static: Harvested{Title: "static title"},
+		static: extract.Harvested{Title: "static title"},
 		budget: &budget, truncated: &truncated,
 	})
 	if page.Rendered || page.Title != "static title" {
@@ -1092,7 +1110,7 @@ func TestRenderPassResolvesLinksAgainstFinalURL(t *testing.T) {
 		page: store.Page{
 			Hostname: "example.com", URL: pageURL, Title: "static",
 		},
-		static: Harvested{Title: "static"},
+		static: extract.Harvested{Title: "static"},
 		budget: &budget, truncated: &truncated,
 	})
 	if !page.Rendered {
@@ -1113,11 +1131,11 @@ func TestRenderPassResolvesLinksAgainstFinalURL(t *testing.T) {
 // TestMergeFormsAndLinksDedupe pins the rendered delivery union: a
 // form or URL present in both harvests appears once, static first.
 func TestMergeFormsAndLinksDedupe(t *testing.T) {
-	staticForms := []Form{
+	staticForms := []extract.Form{
 		{Action: "/static", Method: "post"},
 		{Action: "/shared", Method: "get"},
 	}
-	renderedForms := []Form{
+	renderedForms := []extract.Form{
 		{Action: "/shared", Method: "get"},
 		{Action: "/rendered", Method: "get"},
 	}
@@ -1171,7 +1189,7 @@ func TestRenderPassMergedHarvestsRespectPageCaps(t *testing.T) {
 	}, miner, nil, 0)
 	crawler.Renderer = fake
 
-	if err := crawler.Crawl(context.Background(), URLHost(target.URL), target.URL+"/"); err != nil {
+	if err := crawler.Crawl(context.Background(), extract.URLHost(target.URL), target.URL+"/"); err != nil {
 		t.Fatalf("Crawl: %v", err)
 	}
 	if len(miner.harvests) != 1 {
@@ -1218,7 +1236,7 @@ func TestRenderPassDuplicateShellsPastBudgetCounted(t *testing.T) {
 	var stats []CrawlStats
 	crawler.OnStats = func(_ context.Context, got CrawlStats) { stats = append(stats, got) }
 
-	if err := crawler.Crawl(context.Background(), URLHost(target.URL), target.URL+"/"); err != nil {
+	if err := crawler.Crawl(context.Background(), extract.URLHost(target.URL), target.URL+"/"); err != nil {
 		t.Fatalf("Crawl: %v", err)
 	}
 	if len(stats) != 1 || stats[0].Truncated.Renders != 1 {
@@ -1261,7 +1279,7 @@ func TestRenderPassRequestBudgetExhaustedWarns(t *testing.T) {
 	var stats []CrawlStats
 	crawler.OnStats = func(_ context.Context, got CrawlStats) { stats = append(stats, got) }
 
-	if err := crawler.Crawl(context.Background(), URLHost(target.URL), target.URL+"/"); err != nil {
+	if err := crawler.Crawl(context.Background(), extract.URLHost(target.URL), target.URL+"/"); err != nil {
 		t.Fatalf("Crawl: %v", err)
 	}
 	if len(events) != 1 || events[0].name != "render request budget exhausted" ||

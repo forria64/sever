@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/forria64/sever/internal/fetch"
 )
 
 // HTTP constants for the enrichment and advisory reads (hardcoded
@@ -45,24 +47,17 @@ func keywordPhrase(product string) string {
 	return builder.String()
 }
 
-// nvdSearch performs the paced NVD keyword search. 403/429 degrades to
-// a named error result.
+// nvdSearch performs the paced NVD keyword search with bounded
+// pagination. 403/429 degrades to a named error result.
 func (p *Passer) nvdSearch(ctx context.Context, keyword string) ([]advisory, error) {
-	if p.NVDPace > 0 {
-		if err := sleepCtx(ctx, p.NVDPace); err != nil {
-			return nil, err
-		}
-	}
+	const nvdResultsPerPage = 2000
+	const nvdMaxPages = 5
 	base := p.NVDBase
 	if base == "" {
 		base = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 	}
-	endpoint := fmt.Sprintf("%s?keywordSearch=%s&resultsPerPage=50", base, urlQueryEscape(keywordPhrase(keyword)))
-	body, err := p.getJSON(ctx, endpoint, p.NVDTimeout)
-	if err != nil {
-		return nil, fmt.Errorf("nvd: %w", err)
-	}
-	var payload struct {
+	type nvdResponse struct {
+		TotalResults    int `json:"totalResults"`
 		Vulnerabilities []struct {
 			CVE struct {
 				ID           string `json:"id"`
@@ -98,44 +93,70 @@ func (p *Passer) nvdSearch(ctx context.Context, keyword string) ([]advisory, err
 			} `json:"cve"`
 		} `json:"vulnerabilities"`
 	}
-	if err := json.Unmarshal(body, &payload); err != nil {
-		return nil, fmt.Errorf("nvd decode: %w", err)
-	}
-
 	var records []advisory
-	for _, entry := range payload.Vulnerabilities {
-		cveRecord := entry.CVE
-		// Preferred metric order: v3.1, then v3.0, then v2. Records
-		// carrying none score 0.0 and sort last.
-		score := 0.0
-		switch {
-		case len(cveRecord.Metrics.CVSSMetricV31) > 0:
-			score = cveRecord.Metrics.CVSSMetricV31[0].CVSSData.BaseScore
-		case len(cveRecord.Metrics.CVSSMetricV30) > 0:
-			score = cveRecord.Metrics.CVSSMetricV30[0].CVSSData.BaseScore
-		case len(cveRecord.Metrics.CVSSMetricV2) > 0:
-			score = cveRecord.Metrics.CVSSMetricV2[0].CVSSData.BaseScore
-		}
-		description := ""
-		for _, descriptionRecord := range cveRecord.Descriptions {
-			if descriptionRecord.Lang == "en" {
-				description = descriptionRecord.Value
-				break
+	collected := 0
+	for page := 0; page < nvdMaxPages; page++ {
+		if p.NVDPace > 0 {
+			if err := sleepCtx(ctx, p.NVDPace); err != nil {
+				return nil, err
 			}
 		}
-		config := cveRecord.Configurations
-		for _, adpRecord := range cveRecord.Containers.ADP {
-			config = append(config, adpRecord.Configurations...)
+		endpoint := fmt.Sprintf("%s?keywordSearch=%s&resultsPerPage=%d&startIndex=%d",
+			base, urlQueryEscape(keywordPhrase(keyword)), nvdResultsPerPage,
+			page*nvdResultsPerPage)
+		body, err := p.getJSON(ctx, endpoint, p.NVDTimeout)
+		if err != nil {
+			return nil, fmt.Errorf("nvd: %w", err)
 		}
-		records = append(records, advisory{
-			ID:          cveRecord.ID,
-			Sources:     []string{"nvd"},
-			Published:   cveRecord.Published,
-			CVSS:        score,
-			Description: description,
-			config:      config,
-			cna:         cveRecord.Affected,
-		})
+		var payload nvdResponse
+		if err := json.Unmarshal(body, &payload); err != nil {
+			return nil, fmt.Errorf("nvd decode: %w", err)
+		}
+		if page > 0 && len(payload.Vulnerabilities) == 0 {
+			break
+		}
+		for _, entry := range payload.Vulnerabilities {
+			cveRecord := entry.CVE
+			// Preferred metric order: v3.1, then v3.0, then v2. Records
+			// carrying none score 0.0 and sort last.
+			score := 0.0
+			switch {
+			case len(cveRecord.Metrics.CVSSMetricV31) > 0:
+				score = cveRecord.Metrics.CVSSMetricV31[0].CVSSData.BaseScore
+			case len(cveRecord.Metrics.CVSSMetricV30) > 0:
+				score = cveRecord.Metrics.CVSSMetricV30[0].CVSSData.BaseScore
+			case len(cveRecord.Metrics.CVSSMetricV2) > 0:
+				score = cveRecord.Metrics.CVSSMetricV2[0].CVSSData.BaseScore
+			}
+			description := ""
+			for _, descriptionRecord := range cveRecord.Descriptions {
+				if descriptionRecord.Lang == "en" {
+					description = descriptionRecord.Value
+					break
+				}
+			}
+			config := cveRecord.Configurations
+			for _, adpRecord := range cveRecord.Containers.ADP {
+				config = append(config, adpRecord.Configurations...)
+			}
+			records = append(records, advisory{
+				ID:          cveRecord.ID,
+				Sources:     []string{"nvd"},
+				Published:   cveRecord.Published,
+				CVSS:        score,
+				Description: description,
+				config:      config,
+				cna:         cveRecord.Affected,
+			})
+		}
+		collected += len(payload.Vulnerabilities)
+		if len(payload.Vulnerabilities) < nvdResultsPerPage || collected >= payload.TotalResults {
+			return records, nil
+		}
+		if page == nvdMaxPages-1 && p.Logger != nil {
+			p.Logger.Warn("nvd result pages truncated",
+				"total_results", payload.TotalResults, "fetched", collected)
+		}
 	}
 	return records, nil
 }
@@ -191,7 +212,7 @@ func (p *Passer) getJSON(ctx context.Context, endpoint string, timeout time.Dura
 	if p.UserAgent != "" {
 		req.Header.Set("User-Agent", p.UserAgent)
 	}
-	res, err := p.HTTP.Do(req)
+	res, err := fetch.DoRaw(p.HTTP, req, maxAdvisoryBodyBytes)
 	if err != nil {
 		return nil, err
 	}

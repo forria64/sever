@@ -177,6 +177,28 @@ func (s *Store) Delete(domain string) error {
 	return nil
 }
 
+// Exists reports whether the target already has stored state. It does
+// not create directories or a database.
+func (s *Store) Exists(domain string) (bool, error) {
+	cleaned, err := sanitizeDomain(domain)
+	if err != nil {
+		return false, err
+	}
+	targetDB := filepath.Join(s.targetsDir, cleaned, "target.db")
+	if _, err := os.Stat(targetDB); err == nil {
+		return true, nil
+	} else if !os.IsNotExist(err) {
+		return false, err
+	}
+	legacyDB := filepath.Join(s.targetsDir, cleaned+".db")
+	if _, err := os.Stat(legacyDB); err == nil {
+		return true, nil
+	} else if !os.IsNotExist(err) {
+		return false, err
+	}
+	return false, nil
+}
+
 // List enumerates the stored target domains in lexicographic order.
 func (s *Store) List() ([]string, error) {
 	entries, err := os.ReadDir(s.targetsDir)

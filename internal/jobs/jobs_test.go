@@ -13,8 +13,10 @@ import (
 	"github.com/forria64/sever/internal/config"
 	"github.com/forria64/sever/internal/fetch"
 	"github.com/forria64/sever/internal/gate"
+	"github.com/forria64/sever/internal/pulse"
 	"github.com/forria64/sever/internal/scout"
 	"github.com/forria64/sever/internal/signatures"
+	"github.com/forria64/sever/internal/stagekit"
 	"github.com/forria64/sever/internal/store"
 )
 
@@ -58,7 +60,7 @@ func TestSplitGateHosts(t *testing.T) {
 		{Hostname: "internal.example.com", Class: gate.ClassPrivate, Action: gate.ActionRecord},
 		{Hostname: "wild.example.com", Class: gate.ClassCatchAll, Action: gate.ActionRecord},
 	}
-	full := splitGateHosts(decisions)
+	full := stagekit.SplitGateHosts(decisions)
 	if len(full) != 3 {
 		t.Fatalf("split wrong: full %v", full)
 	}
@@ -84,11 +86,11 @@ func TestIsPrivateString(t *testing.T) {
 // case-insensitive, and an empty dormant map keeps the list untouched.
 func TestDropDormant(t *testing.T) {
 	hosts := []string{"shop.example.com", "hu.example.com"}
-	kept := dropDormant(hosts, map[string]bool{"hu.example.com": true})
+	kept := stagekit.DropDormant(hosts, map[string]bool{"hu.example.com": true})
 	if len(kept) != 1 || kept[0] != "shop.example.com" {
 		t.Fatalf("dormant host not dropped: %v", kept)
 	}
-	kept = dropDormant(hosts, nil)
+	kept = stagekit.DropDormant(hosts, nil)
 	if len(kept) != 2 {
 		t.Fatalf("empty dormant map must keep all: %v", kept)
 	}
@@ -102,7 +104,7 @@ func TestIsNXDomainErrorText(t *testing.T) {
 		"fetching https://hu.example.com/: dial tcp: lookup hu.example.com: no such host",
 		"resolve name: kind 1: nxdomain",
 	} {
-		if !isNXDomainErrorText(text) {
+		if !stagekit.IsNXDomainErrorText(text) {
 			t.Fatalf("%q must classify as DNS absence", text)
 		}
 	}
@@ -111,7 +113,7 @@ func TestIsNXDomainErrorText(t *testing.T) {
 		"fetching https://x.example.com/: server misbehaving",
 		"",
 	} {
-		if isNXDomainErrorText(text) {
+		if stagekit.IsNXDomainErrorText(text) {
 			t.Fatalf("%q must not classify as DNS absence", text)
 		}
 	}
@@ -219,11 +221,11 @@ func TestDecisionOfHost(t *testing.T) {
 	decisions := []gate.Decision{
 		{Hostname: "Shop.Example.com", Class: gate.ClassCustomer, Action: gate.ActionFull},
 	}
-	decision, found := decisionOfHost("shop.example.com", decisions)
+	decision, found := stagekit.DecisionOfHost("shop.example.com", decisions)
 	if !found || decision.Class != gate.ClassCustomer || decision.Action != gate.ActionFull {
 		t.Fatal("hostname match must be case-insensitive and carry the action")
 	}
-	if _, found = decisionOfHost("other.example.com", decisions); found {
+	if _, found = stagekit.DecisionOfHost("other.example.com", decisions); found {
 		t.Fatal("unknown host must report not found")
 	}
 }
@@ -251,8 +253,8 @@ func TestPulseEligibleHost(t *testing.T) {
 		{gate.ClassPrivate, true, false},
 	}
 	for _, tc := range cases {
-		if got := pulseEligibleHost(tc.class, tc.crawlFailed); got != tc.want {
-			t.Fatalf("pulseEligibleHost(%s, %v) = %v, want %v",
+		if got := pulse.EligibleHost(tc.class, tc.crawlFailed); got != tc.want {
+			t.Fatalf("pulse.EligibleHost(%s, %v) = %v, want %v",
 				tc.class, tc.crawlFailed, got, tc.want)
 		}
 	}

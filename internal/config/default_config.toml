@@ -49,6 +49,9 @@ archive_url_cap = 1000000
 takeover_max_subdomains = 2000
 takeover_max_candidates = 200
 
+# Pacing for takeover confirmation GETs.
+takeover_requests_per_second = 10.0
+
 # Search-engine dork templates for the search-engine enum sources.
 # The {domain} token is replaced with the target. An empty list
 # disables every dork source entirely.
@@ -185,7 +188,8 @@ crawl_jitter = 0.5
 # Jitter fraction over the pulse limiter wait.
 pulse_jitter = 0.2
 
-# Sanity ceiling over pulse URLs; exceeding it fails loudly.
+# Sanity ceiling over pulse URLs; exceeding it logs a warning and keeps
+# the first rows.
 pulse_urls_cap = 1000000
 
 # Crawl token bucket, ceiling 50 rps.
@@ -232,8 +236,9 @@ force_inactive = []
 attribution_retry_count = 5
 attribution_retry_backoff_seconds = 2.0
 
-# Dynamic provider CIDR feeds (the [[cidr_source]] tables in the
-# signatures default.toml): proxy edge ranges fetched at run start and
+# Dynamic provider CIDR feeds (the [[cidr_source]] tables in
+# signatures/base/cidr-sources.toml, extendable by overlays directly
+# under signatures/): proxy edge ranges fetched at run start and
 # cached under the data dir. Per-source refresh_hours in the signature
 # file governs caching: 0 fetches every run, larger values cache for
 # the interval with last-good degradation when a feed fails. There are
@@ -289,6 +294,7 @@ jitter = 0.5
 [cve]
 
 nvd_pace_seconds = 6.5
+epss_pace_seconds = 1.0
 
 # Harvest-scale inventories reach several hundred distinct products;
 # the cap truncates unpinned products last (pinned-first sort).
@@ -323,6 +329,9 @@ max_section_records = 5000
 # target. Once full, new bodies are skipped while metadata mining
 # continues, and the run log records one warning per run.
 max_blob_bytes_per_target = 4294967296
+
+# Row cap for derived evidence scans (grammar and API-version summaries).
+max_evidence_scan_rows = 100000
 
 [nmap]
 

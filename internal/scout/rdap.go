@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/forria64/sever/internal/fetch"
 )
 
 // RDAPResult is the fail-soft registration lookup outcome.
@@ -29,7 +31,7 @@ func RunRDAP(ctx context.Context, httpClient *http.Client, target string) RDAPRe
 	req.Header.Set("User-Agent", enumUserAgent)
 	req.Header.Set("Accept", "application/rdap+json")
 
-	res, err := httpClient.Do(req)
+	res, err := fetch.DoRaw(httpClient, req, maxScrapeBodyBytes)
 	if err != nil {
 		return RDAPResult{Error: fmt.Sprintf("request: %v", err)}
 	}

@@ -22,6 +22,19 @@ func (noopRunner) Run(
 	return nil
 }
 
+// blockingRunner keeps a spawned run registered until its context is
+// cancelled, so tests that assert an active run do not race the
+// runner's exit.
+type blockingRunner struct{}
+
+func (blockingRunner) Run(
+	ctx context.Context, _ *store.DB, _ jobs.Domain, _ int64,
+	_ []string, _ []string, _ jobs.Progress,
+) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
 // harness wires a full server against a temp store and remembers each
 // op's output for the want-key assertions.
 type harness struct {
@@ -42,6 +55,13 @@ type harness struct {
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
+	return newHarnessWithRunner(t, noopRunner{})
+}
+
+// newHarnessWithRunner wires a full server against a temp store with
+// the given background runner and cancels any live run on cleanup.
+func newHarnessWithRunner(t *testing.T, runner jobs.Runner) *harness {
+	t.Helper()
 	cfg, err := config.LoadDefault()
 	if err != nil {
 		t.Fatalf("default config: %v", err)
@@ -51,6 +71,7 @@ func newHarness(t *testing.T) *harness {
 		t.Fatal(err)
 	}
 	manager := jobs.NewManager(st, cfg, slog.New(slog.NewTextHandler(os.Stderr, nil)))
+	t.Cleanup(manager.CancelAll)
 	return &harness{
 		t:       t,
 		manager: manager,
@@ -61,7 +82,7 @@ func newHarness(t *testing.T) *harness {
 			Store:   st,
 			Config:  cfg,
 			Logger:  slog.Default(),
-			Runner:  noopRunner{},
+			Runner:  runner,
 		},
 	}
 }

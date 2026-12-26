@@ -32,8 +32,8 @@ flowchart TB
 
     cmd["cmd/sever: entrypoint + composition root"]:::existing
     server["internal/server: eight MCP tool handlers"]:::existing
-    jobs["internal/jobs: run lifecycle, spec, enum, pulse"]:::existing
-    stages["pipeline stages: scout, ip, catchall, surface, takeover, nmap, cve"]:::existing
+    jobs["internal/jobs: run lifecycle"]:::existing
+    stages["pipeline stages: scout, ip, gate, catchall, surface, spec, enum, pulse, takeover, nmap, cve"]:::existing
     render["internal/render: optional headless render lane"]:::existing
     foundations["shared foundations: gate, scope, cidrs, signatures, store, fetch, config"]:::existing
 
@@ -47,19 +47,19 @@ flowchart TB
     render -->|"uses config and fetch"| foundations
 ```
 
-`spec`, `enum`, and `pulse` are stage logic owned by `internal/jobs` with helpers in `internal/surface`.
+`spec`, `enum`, and `pulse` are stage packages with their own drivers; `jobs` owns only run lifecycle and orchestration through the shared `internal/stagekit` seam.
 The seam between jobs and stages is the `jobs.Runner` interface; tests substitute no-op runners.
 
 | Scope | Import boundary |
 |-------|-----------------|
 | `internal/jobs` | must NOT import `internal/server` |
-| Stage packages (`scout`, `gate`, `ip`, `catchall`, `surface`, `takeover`, `nmap`, `cve`) | must NOT import `internal/jobs` |
+| Stage and support packages (`scout`, `gate`, `ip`, `catchall`, `surface`, `spec`, `enum`, `pulse`, `takeover`, `nmap`, `cve`, `extract`, `pacing`, `stagekit`) | must NOT import `internal/jobs` |
 | `internal/config` and `internal/signatures` | import NOTHING internal |
 | `internal/render` | may import only `internal/config` and `internal/fetch` internally |
 
 ### Run lifecycle and data flow
 
-A run drives stages in fixed order, each reporting progress through `jobs.Progress` into the same database:
+A run drives stages in fixed order, each reporting progress through `stagekit.Progress` into the same database:
 
 1. `scout` - passive fan-out: subdomain enumeration, search-engine dorks, archive URLs, DNS sweep and wildcard baseline, mail posture, RDAP; sources upsert incrementally.
 2. `ip` - attribution via PTR, Cymru ASN, Cloudflare fronting, Shodan InternetDB, and RIPEstat expansion; typed NXDOMAIN classifies as `nxdomain`, other failures or empty answers as `error`, and only `resolves` addresses proceed.

@@ -507,7 +507,7 @@ func TestMergeEnumResultsScopesToTarget(t *testing.T) {
 		}, IssuanceCount: 2},
 		{Source: "otx", Hostnames: []string{"www.example.com"}},
 	}
-	merged := mergeEnumResults(results, "example.com", 100)
+	merged, _ := mergeEnumResults(results, "example.com", 100)
 	if len(merged) != 2 {
 		t.Fatalf("merge scope wrong: %+v", merged)
 	}
@@ -533,7 +533,7 @@ func TestSourceStatsCountInScopeContributions(t *testing.T) {
 		{Source: "otx", Hostnames: nil},
 		{Source: "anubis", Hostnames: []string{"www.example.com"}, Error: "rate limited"},
 	}
-	merged := mergeEnumResults(results, "example.com", 100)
+	merged, _ := mergeEnumResults(results, "example.com", 100)
 	stats := sourceStats(results, merged)
 	if len(stats) != 3 {
 		t.Fatalf("stats count wrong: %+v", stats)

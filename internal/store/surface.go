@@ -92,6 +92,8 @@ type Page struct {
 	CookieIssues           []string
 	PrivateRange           bool
 	Error                  string
+	NXDomain               bool
+	RedirectTarget         string
 	DenialShape            string
 	Rendered               bool
 	Headers                []PageHeader
@@ -368,8 +370,10 @@ func upsertSourceMap(ctx context.Context, exec sqlExecer, sourceMap SourceMap) e
 		   status_code = excluded.status_code,
 		   source_count = excluded.source_count,
 		   secret_labels = excluded.secret_labels,
-		   blob_hash = excluded.blob_hash,
-		   size_bytes = excluded.size_bytes,
+		   blob_hash = CASE WHEN excluded.error <> '' AND excluded.blob_hash = ''
+		       THEN js_source_maps.blob_hash ELSE excluded.blob_hash END,
+		   size_bytes = CASE WHEN excluded.error <> '' AND excluded.blob_hash = ''
+		       THEN js_source_maps.size_bytes ELSE excluded.size_bytes END,
 		   error = excluded.error`,
 		sourceMap.BundleURL, sourceMap.MapURL, sourceMap.StatusCode,
 		sourceMap.SourceCount, joinPack(sourceMap.SecretLabels),

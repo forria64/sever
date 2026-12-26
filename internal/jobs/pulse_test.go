@@ -14,9 +14,9 @@ import (
 	"github.com/forria64/sever/internal/config"
 	"github.com/forria64/sever/internal/fetch"
 	"github.com/forria64/sever/internal/gate"
+	"github.com/forria64/sever/internal/pulse"
 	"github.com/forria64/sever/internal/signatures"
 	"github.com/forria64/sever/internal/store"
-	"github.com/forria64/sever/internal/surface"
 )
 
 // pulseTestHarness builds a store, a default config, and a StageRunner
@@ -53,6 +53,27 @@ func pulseTestHarness(t *testing.T, handler http.Handler) (*store.DB, *StageRunn
 		Logger: slog.Default(),
 	}}
 	return db, runner, server
+}
+
+func pulseStageInput(
+	runner *StageRunner, db *store.DB, runID int64, progress Progress,
+	decisions []gate.Decision, crawlFailed map[string]bool,
+) pulse.StageInput {
+	cfg := runner.Deps.Config.Surface
+	return pulse.StageInput{
+		DB: db, RunID: runID, Target: "example.com", Progress: progress,
+		Fetch: runner.Deps.Fetch, Sigs: runner.Deps.Sigs, Logger: runner.Deps.Logger,
+		Decisions: decisions, CrawlFailed: crawlFailed,
+		Limits: pulse.StageLimits{
+			URLsCap:           cfg.PulseURLsCap,
+			HostCap:           cfg.PulseHostCap,
+			UnknownHosts:      cfg.PulseUnknownHosts,
+			RequestsPerSecond: cfg.PulseRequestsPerSecond,
+			Burst:             cfg.Burst,
+			Jitter:            cfg.PulseJitter,
+			MaxWorkers:        cfg.PulseMaxWorkers,
+		},
+	}
 }
 
 // TestPulseQueuesConstruction pins the queue composition: archive URLs
@@ -111,8 +132,8 @@ func TestPulseQueuesConstruction(t *testing.T) {
 	}
 
 	progress := Progress{Store: db, RunID: runID}
-	targets, urlCount, hostCount, err := pulseQueues(
-		ctx, runner.Deps, db, progress, decisions, crawlFailed)
+	targets, urlCount, hostCount, err := pulse.Queues(
+		ctx, pulseStageInput(runner, db, runID, progress, decisions, crawlFailed), progress)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,11 +152,11 @@ func TestPulseQueuesConstruction(t *testing.T) {
 			urlCount, targets)
 	}
 	for _, target := range targets {
-		if target.host == "internal.example.com" {
+		if target.Host == "internal.example.com" {
 			t.Fatalf("private host's archived URL must stay out of the pulse queue: %+v", target)
 		}
 	}
-	// unknown: mystery + mystery2 = 2; crawl-failed: shop only
+	// Unknown: mystery + mystery2 = 2; crawl-failed: shop only
 	// (docs is platform, mystery already queued as unknown). The
 	// archived https://oldshop.example.com/ URL is a customer URL -
 	// the synthesized oldshop target dedups by URL string, and the
@@ -147,13 +168,13 @@ func TestPulseQueuesConstruction(t *testing.T) {
 	}
 	gotHosts := map[string]bool{}
 	for _, target := range targets {
-		if !target.hostQueue {
+		if !target.HostQueue {
 			continue
 		}
-		if target.url != "https://"+target.host+"/" {
+		if target.URL != "https://"+target.Host+"/" {
 			t.Fatalf("host target URL malformed: %+v", target)
 		}
-		gotHosts[target.host] = true
+		gotHosts[target.Host] = true
 	}
 	if len(gotHosts) != len(wantHosts) || hostCount != len(wantHosts) {
 		t.Fatalf("host queue = %v (%d), want %v (%d)", gotHosts, hostCount, wantHosts, len(wantHosts))
@@ -165,8 +186,8 @@ func TestPulseQueuesConstruction(t *testing.T) {
 	}
 	// Protected classes never appear as host targets.
 	for _, target := range targets {
-		if target.hostQueue && (strings.Contains(target.host, "docs.") ||
-			strings.Contains(target.host, "internal.")) {
+		if target.HostQueue && (strings.Contains(target.Host, "docs.") ||
+			strings.Contains(target.Host, "internal.")) {
 			t.Fatalf("protected class leaked into host queue: %+v", target)
 		}
 	}
@@ -195,19 +216,19 @@ func TestPulseQueuesHonorsCapsAndSwitch(t *testing.T) {
 		})
 	}
 	progress := Progress{Store: db, RunID: runID}
-	targets, _, hostCount, err := pulseQueues(ctx, runner.Deps, db, progress, decisions, nil)
+	targets, _, hostCount, err := pulse.Queues(ctx, pulseStageInput(runner, db, runID, progress, decisions, nil), progress)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if hostCount != 2 || len(targets) != 2 {
 		t.Fatalf("cap truncation wrong: hosts %d targets %d", hostCount, len(targets))
 	}
-	if targets[0].host != "u0.example.com" || targets[1].host != "u1.example.com" {
+	if targets[0].Host != "u0.example.com" || targets[1].Host != "u1.example.com" {
 		t.Fatalf("truncation not stable-ordered: %+v", targets)
 	}
 
 	runner.Deps.Config.Surface.PulseUnknownHosts = false
-	targets, _, hostCount, err = pulseQueues(ctx, runner.Deps, db, progress, decisions, nil)
+	targets, _, hostCount, err = pulse.Queues(ctx, pulseStageInput(runner, db, runID, progress, decisions, nil), progress)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,40 +256,44 @@ func TestPulseHostWithFallback(t *testing.T) {
 	// own test server, which speaks only http.
 	addr := strings.TrimPrefix(server.URL, "http://")
 
-	target := pulseTarget{url: "https://" + addr + "/", host: addr, hostQueue: true}
+	target := pulse.Target{URL: "https://" + addr + "/", Host: addr, HostQueue: true}
 	progress := Progress{Store: db, RunID: runID}
 	// The https attempt against the plaintext server fails with the
 	// TLS-against-plaintext shape, the classifier's gate for the
 	// scheme fallback.
-	_, probeErr := runner.Deps.Fetch.GetNoFollow(ctx, target.url)
+	_, probeErr := runner.Deps.Fetch.GetNoFollow(ctx, target.URL)
 	if probeErr == nil {
 		t.Fatal("https probe against a plaintext server must fail")
 	}
-	first := surface.PulseResult{
-		URL: target.url, Classification: surface.ClassificationFailed,
+	first := pulse.PulseResult{
+		URL: target.URL, Classification: pulse.ClassificationFailed,
 		ErrorText: probeErr.Error(),
 	}
-	result := pulseHostWithFallback(ctx, runner.Deps, progress, target, first)
-	if result.Classification != surface.ClassificationAlive {
+	result := pulse.HostWithFallback(
+		ctx, pulseStageInput(runner, db, runID, progress, nil, nil),
+		progress, nil, target, first)
+	if result.Classification != pulse.ClassificationAlive {
 		t.Fatalf("fallback must classify alive, got %q (%+v)", result.Classification, result)
 	}
-	if result.URL != "http://"+addr+"/" {
-		t.Fatalf("fallback URL wrong: %q", result.URL)
+	if result.URL != target.URL || result.FinalURL != "http://"+addr+"/" {
+		t.Fatalf("fallback URL wrong: %q final %q", result.URL, result.FinalURL)
 	}
 
 	// A non-failed first attempt is returned untouched.
-	alive := surface.PulseResult{URL: target.url, Classification: surface.ClassificationAlive}
-	same := pulseHostWithFallback(ctx, runner.Deps, progress, target, alive)
-	if same.Classification != surface.ClassificationAlive {
+	alive := pulse.PulseResult{URL: target.URL, Classification: pulse.ClassificationAlive}
+	same := pulse.HostWithFallback(
+		ctx, pulseStageInput(runner, db, runID, progress, nil, nil),
+		progress, nil, target, alive)
+	if same.Classification != pulse.ClassificationAlive {
 		t.Fatalf("non-failed attempt must pass through: %+v", same)
 	}
 }
 
 // TestPulseDormancyFeedback pins the dormancy decision helper against
-// a real store: a host-queue customer failure with typed NXDOMAIN text
+// a real store: a host-queue customer failure with typed DNS absence
 // marks the subdomain dormant, a non-failed classification does not,
 // and unknown-class hosts are exempt. The gate under test is the
-// production pulseMarksDormant helper, the same decision the stage
+// production MarksDormant helper, the same decision the stage
 // applies per target.
 func TestPulseDormancyFeedback(t *testing.T) {
 	db, runner, server := pulseTestHarness(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -291,28 +316,29 @@ func TestPulseDormancyFeedback(t *testing.T) {
 		}
 	}
 
-	targets := []pulseTarget{
-		{url: "https://dead.example.com/", host: "dead.example.com", hostQueue: true},
-		{url: "https://alive.example.com/", host: "alive.example.com", hostQueue: true},
-		{url: "https://mystery.example.com/", host: "mystery.example.com", hostQueue: true, unknown: true},
+	targets := []pulse.Target{
+		{URL: "https://dead.example.com/", Host: "dead.example.com", HostQueue: true},
+		{URL: "https://alive.example.com/", Host: "alive.example.com", HostQueue: true},
+		{URL: "https://mystery.example.com/", Host: "mystery.example.com", HostQueue: true, Unknown: true},
 	}
-	results := map[string]surface.PulseResult{
+	results := map[string]pulse.PulseResult{
 		"https://dead.example.com/": {
-			URL: "https://dead.example.com/", Classification: surface.ClassificationFailed,
+			URL: "https://dead.example.com/", Classification: pulse.ClassificationFailed,
 			ErrorText: "dial tcp: lookup dead.example.com: no such host",
+			DNSAbsent: true,
 		},
 		"https://alive.example.com/": {
-			URL: "https://alive.example.com/", Classification: surface.ClassificationAlive,
+			URL: "https://alive.example.com/", Classification: pulse.ClassificationAlive,
 		},
 		"https://mystery.example.com/": {
-			URL: "https://mystery.example.com/", Classification: surface.ClassificationFailed,
+			URL: "https://mystery.example.com/", Classification: pulse.ClassificationFailed,
 			ErrorText: "dial tcp: lookup mystery.example.com: no such host",
 		},
 	}
 	for _, target := range targets {
-		result := results[target.url]
-		if pulseMarksDormant(target, result) {
-			if err := db.MarkSubdomainDormant(ctx, target.host); err != nil {
+		result := results[target.URL]
+		if pulse.MarksDormant(target, result) {
+			if err := db.MarkSubdomainDormant(ctx, target.Host); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -364,15 +390,15 @@ func TestPulseQueuesExcludeOutOfScope(t *testing.T) {
 	}
 	crawlFailed := map[string]bool{"resurrect.example.com": true}
 	progress := Progress{Store: db, RunID: runID}
-	targets, urlCount, hostCount, err := pulseQueues(
-		ctx, runner.Deps, db, progress, decisions, crawlFailed)
+	targets, urlCount, hostCount, err := pulse.Queues(
+		ctx, pulseStageInput(runner, db, runID, progress, decisions, crawlFailed), progress)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if urlCount != 1 || hostCount != 0 {
 		t.Fatalf("queues = %d urls %d hosts, want 1 and 0: %+v", urlCount, hostCount, targets)
 	}
-	if targets[0].url != "https://shop.example.com/page" {
+	if targets[0].URL != "https://shop.example.com/page" {
 		t.Fatalf("only the in-scope URL qualifies: %+v", targets[0])
 	}
 }

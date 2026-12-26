@@ -6,10 +6,14 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
+	"syscall"
 	"time"
 
 	utls "github.com/refraction-networking/utls"
 	"golang.org/x/net/http2"
+
+	"github.com/forria64/sever/internal/fetch"
 )
 
 // The dork fetcher needs a TLS ClientHello that matches the browser
@@ -66,10 +70,20 @@ type fingerprintTransport struct {
 // has one place to re-pair.
 func newFingerprintTransport(shared *http.Transport) *fingerprintTransport {
 	return &fingerprintTransport{
-		h2:      &http2.Transport{},
+		h2:      &http2.Transport{IdleConnTimeout: 60 * time.Second},
 		inner:   shared,
-		h1:      &http.Transport{},
+		h1:      &http.Transport{IdleConnTimeout: 60 * time.Second},
 		helloID: utls.HelloChrome_Auto,
+	}
+}
+
+// CloseIdleConnections closes every pooled transport this fingerprint
+// transport owns.
+func (t *fingerprintTransport) CloseIdleConnections() {
+	t.h2.CloseIdleConnections()
+	t.h1.CloseIdleConnections()
+	if t.inner != nil {
+		t.inner.CloseIdleConnections()
 	}
 }
 
@@ -105,11 +119,16 @@ func (t *fingerprintTransport) RoundTrip(req *http.Request) (*http.Response, err
 // run's client.
 func (t *fingerprintTransport) roundtripH2(conn *utls.UConn, req *http.Request) (*http.Response, error) {
 	transport := t.h2
+	used := false
 	transport.DialTLSContext = func(_ context.Context, _, _ string, _ *tls.Config) (net.Conn, error) {
+		used = true
 		return conn, nil
 	}
 	defer func() {
 		transport.DialTLSContext = nil
+		if !used {
+			_ = conn.Close()
+		}
 	}()
 	return transport.RoundTrip(req)
 }
@@ -120,11 +139,16 @@ func (t *fingerprintTransport) roundtripH2(conn *utls.UConn, req *http.Request) 
 // follows the same per-engine serial contract as roundtripH2.
 func (t *fingerprintTransport) roundtripH1(conn *utls.UConn, req *http.Request) (*http.Response, error) {
 	transport := t.h1
+	used := false
 	transport.DialTLSContext = func(_ context.Context, _, _ string) (net.Conn, error) {
+		used = true
 		return conn, nil
 	}
 	defer func() {
 		transport.DialTLSContext = nil
+		if !used {
+			_ = conn.Close()
+		}
 	}()
 	return transport.RoundTrip(req)
 }
@@ -148,6 +172,17 @@ func dialContext(ctx context.Context, addr string) (net.Conn, error) {
 	dialer := &net.Dialer{
 		Timeout:   fingerprintDialTimeout,
 		KeepAlive: fingerprintKeepAlive,
+		Control: func(_, address string, _ syscall.RawConn) error {
+			host, _, err := net.SplitHostPort(address)
+			if err != nil {
+				return err
+			}
+			ip, err := netip.ParseAddr(host)
+			if err != nil || fetch.IsBlockedDestination(ip) {
+				return fmt.Errorf("blocked destination %q", host)
+			}
+			return nil
+		},
 	}
 	return dialer.DialContext(ctx, "tcp", addr)
 }

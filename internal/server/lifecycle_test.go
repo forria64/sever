@@ -26,24 +26,48 @@ func normalizeMap(t *testing.T, value map[string]any) map[string]any {
 }
 
 //go:embed ops.json
-var opsTableJSON []byte
+var opsActiveJSON []byte
 
-// TestToolLifecycle runs the JSON op table against the in-process
-// baseline: the same handlers the MCP SDK binds. The ops table is the
-// lifecycle core; shape-identical assertions on every row.
+//go:embed ops_after.json
+var opsAfterJSON []byte
+
+// TestToolLifecycle runs the two JSON op tables against the in-process
+// baseline: the same handlers the MCP SDK binds. The active-run table
+// holds one blocked run so duplicate and status assertions are
+// deterministic; the post-run table settles every spawned run before
+// the next op so scoped starts and refusals do not race the runner.
 func TestToolLifecycle(t *testing.T) {
+	active := newHarnessWithRunner(t, blockingRunner{})
+	runLifecycleOps(t, active, decodeLifecycleOps(t, opsActiveJSON, "ops.json"), nil)
+	active.manager.CancelAll()
+	after := newHarness(t)
+	runLifecycleOps(t, after, decodeLifecycleOps(t, opsAfterJSON, "ops_after.json"),
+		after.manager.CancelAll)
+}
+
+func decodeLifecycleOps(t *testing.T, data []byte, name string) []op {
+	t.Helper()
 	var ops []op
-	if err := json.Unmarshal(opsTableJSON, &ops); err != nil {
-		t.Fatalf("ops.json decode: %v", err)
+	if err := json.Unmarshal(data, &ops); err != nil {
+		t.Fatalf("%s decode: %v", name, err)
 	}
 	if len(ops) == 0 {
-		t.Fatal("op table is empty")
+		t.Fatalf("%s op table is empty", name)
 	}
-	h := newHarness(t)
+	return ops
+}
+
+// runLifecycleOps runs one op table in order; settle, when set, runs
+// after each op so the next op observes a finished run.
+func runLifecycleOps(t *testing.T, h *harness, ops []op, settle func()) {
+	t.Helper()
 	for _, test := range ops {
 		test := test
 		t.Run(test.Name, func(t *testing.T) {
 			err := h.runOp(test)
+			if settle != nil {
+				settle()
+			}
 			checkWant(t, test.Want, h, err)
 		})
 	}
@@ -87,12 +111,12 @@ func (h *harness) runOp(test op) error {
 		h.lastScout = &out
 		return nil
 	case "list_targets":
-		res, rows, err := h.server.listTargets(context.Background(), nil, listTargetsInput{})
+		res, out, err := h.server.listTargets(context.Background(), nil, listTargetsInput{})
 		if err != nil {
 			return err
 		}
 		h.lastOutcome = decodeOutcome(h.t, res)
-		h.lastList = rows
+		h.lastList = out.Targets
 		return nil
 	case "target_status":
 		res, out, err := h.server.targetStatus(context.Background(), nil, targetStatusInput{
@@ -180,6 +204,16 @@ func checkWant(t *testing.T, want map[string]any, h *harness, opErr error) {
 		case float64:
 			if toInt(got) != int(expectedValue) {
 				t.Fatalf("key %q: got %v want %v", key, got, expectedValue)
+			}
+		case []any:
+			gotList, ok := got.([]any)
+			if !ok || len(gotList) != len(expectedValue) {
+				t.Fatalf("key %q: got %v want %v", key, got, expectedValue)
+			}
+			for i := range expectedValue {
+				if toString(gotList[i]) != toString(expectedValue[i]) {
+					t.Fatalf("key %q[%d]: got %v want %v", key, i, gotList[i], expectedValue[i])
+				}
 			}
 		default:
 			t.Fatalf("unsupported want type for key %q: %T", key, expected)

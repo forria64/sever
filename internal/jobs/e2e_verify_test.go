@@ -11,12 +11,13 @@ import (
 
 	"github.com/forria64/sever/internal/config"
 	"github.com/forria64/sever/internal/cve"
+	"github.com/forria64/sever/internal/extract"
 	"github.com/forria64/sever/internal/fetch"
 	"github.com/forria64/sever/internal/gate"
 	"github.com/forria64/sever/internal/scope"
 	"github.com/forria64/sever/internal/signatures"
+	"github.com/forria64/sever/internal/stagekit"
 	"github.com/forria64/sever/internal/store"
-	"github.com/forria64/sever/internal/surface"
 )
 
 // TestRecordingMinerDormantAndRedirect pins the live-target case at the
@@ -48,18 +49,20 @@ func TestRecordingMinerDormantAndRedirect(t *testing.T) {
 
 	r := &StageRunner{Deps: StageDeps{Config: cfg, Sigs: &signatures.Sets{}, Fetch: fetch.New(fetch.Config{})}}
 	m := &recordingMiner{
-		db: db, apex: "example.com", sigs: r.Deps.Sigs, cfg: cfg,
+		db: db, sigs: r.Deps.Sigs, cfg: cfg,
 		runID: runID, progress: Progress{Store: db, RunID: runID},
 	}
 
 	m.Page(ctx, store.Page{
 		Hostname: "dead.example.com", URL: "https://dead.example.com/",
-		Error: "fetching https://dead.example.com/: dial tcp: lookup dead.example.com: no such host",
-	}, surface.Harvested{})
+		Error:    "fetching https://dead.example.com/: dial tcp: lookup dead.example.com: no such host",
+		NXDomain: true,
+	}, extract.Harvested{})
 	m.Page(ctx, store.Page{
 		Hostname: "docs.example.com", URL: "https://docs.example.com/",
-		Error: "fetching https://docs.example.com/: cross-host redirect: docs.example.com -> docs.google.com",
-	}, surface.Harvested{})
+		Error:          "fetching https://docs.example.com/: cross-host redirect: docs.example.com -> docs.google.com",
+		RedirectTarget: "docs.google.com",
+	}, extract.Harvested{})
 
 	dormant, err := db.DormantHostnames(ctx, 10)
 	if err != nil {
@@ -84,8 +87,8 @@ func TestSplitGateHostsSkipsDormant(t *testing.T) {
 		{Hostname: "live.example.com", Class: gate.ClassCustomer, Action: gate.ActionFull},
 		{Hostname: "dead.example.com", Class: gate.ClassCustomer, Action: gate.ActionFull},
 	}
-	full := splitGateHosts(decisions)
-	full = dropDormant(full, map[string]bool{"dead.example.com": true})
+	full := stagekit.SplitGateHosts(decisions)
+	full = stagekit.DropDormant(full, map[string]bool{"dead.example.com": true})
 	if len(full) != 1 || full[0] != "live.example.com" {
 		t.Fatalf("dormant host survived the split: %v", full)
 	}
@@ -118,28 +121,28 @@ func TestRecordingMinerTechVersions(t *testing.T) {
 
 	r := &StageRunner{Deps: StageDeps{Config: cfg, Sigs: &signatures.Sets{}, Fetch: fetch.New(fetch.Config{})}}
 	m := &recordingMiner{
-		db: db, apex: "example.com", sigs: r.Deps.Sigs, cfg: cfg,
+		db: db, sigs: r.Deps.Sigs, cfg: cfg,
 		runID: runID, progress: Progress{Store: db, RunID: runID},
 	}
 
 	m.TechVersion(ctx, store.TechVersion{
 		Product: "next", Version: "13.4.1",
-		Source: surface.TechVersionSourceTechRegex, SourceURL: "https://example.com/",
+		Source: extract.TechVersionSourceTechRegex, SourceURL: "https://example.com/",
 	})
 	m.TechVersion(ctx, store.TechVersion{
 		Product: "php", Version: "8.2.1",
-		Source: surface.TechVersionSourceCustomField, SourceURL: "https://example.com/",
+		Source: extract.TechVersionSourceCustomField, SourceURL: "https://example.com/",
 	})
 	m.TechVersion(ctx, store.TechVersion{
 		Product: "jquery", Version: "3.6.0",
-		Source: surface.TechVersionSourceAssetURL, SourceURL: "https://example.com/app.js",
+		Source: extract.TechVersionSourceAssetURL, SourceURL: "https://example.com/app.js",
 	})
 	// Repeated evidence from a different page keeps its own row: the
 	// primary key carries source_url, so distinct provenance is
 	// distinct evidence and only identical keys collapse.
 	m.TechVersion(ctx, store.TechVersion{
 		Product: "next", Version: "13.4.1",
-		Source: surface.TechVersionSourceTechRegex, SourceURL: "https://example.com/page2",
+		Source: extract.TechVersionSourceTechRegex, SourceURL: "https://example.com/page2",
 	})
 
 	rows, err := db.ListTechVersions(ctx, "", 100)
@@ -286,7 +289,7 @@ func newBlobRecordingMiner(
 		t.Fatal(err)
 	}
 	miner := &recordingMiner{
-		db: db, apex: "example.com", matcher: matcher, sigs: &signatures.Sets{},
+		db: db, matcher: matcher, sigs: &signatures.Sets{},
 		cfg: cfg, runID: runID, progress: Progress{Store: db, RunID: runID},
 	}
 	return db, miner, ctx

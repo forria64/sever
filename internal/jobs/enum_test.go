@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/forria64/sever/internal/config"
+	"github.com/forria64/sever/internal/enum"
 	"github.com/forria64/sever/internal/fetch"
 	"github.com/forria64/sever/internal/gate"
 	"github.com/forria64/sever/internal/scope"
@@ -56,6 +57,27 @@ func enumTestRunner(t *testing.T, server *httptest.Server) (*store.DB, *StageRun
 	return db, runner
 }
 
+func runStageEnum(
+	runner *StageRunner, ctx context.Context, db *store.DB, domain string,
+	runID int64, progress Progress, decisions []gate.Decision, matcher scope.Matcher,
+) error {
+	cfg := runner.Deps.Config.Enum
+	return enum.Run(ctx, enum.StageInput{
+		DB: db, RunID: runID, Target: domain, Progress: progress,
+		Fetch: runner.Deps.Fetch, Sigs: runner.Deps.Sigs, Matcher: matcher, Decisions: decisions,
+		Limits: enum.StageLimits{
+			Enabled:        cfg.Enabled,
+			MaxHosts:       cfg.MaxHosts,
+			MaxRequests:    cfg.MaxRequests,
+			BaselineProbes: cfg.BaselineProbes,
+			MaxBodyBytes:   cfg.MaxBodyBytes,
+			RatePerSecond:  cfg.MaxRequestsPerSecond,
+			Burst:          cfg.Burst,
+			Jitter:         cfg.Jitter,
+		},
+	})
+}
+
 func TestStageEnumRecordsWordlistHits(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/admin" {
@@ -82,8 +104,7 @@ func TestStageEnumRecordsWordlistHits(t *testing.T) {
 	}
 	decisions := []gate.Decision{{Hostname: "api.example.com", Action: gate.ActionFull}}
 	progress := Progress{Store: db, RunID: runID, Logger: slog.Default()}
-	if err := runner.stageEnum(ctx, db, "example.com", runID, progress,
-		decisions, matcher); err != nil {
+	if err := runStageEnum(runner, ctx, db, "example.com", runID, progress, decisions, matcher); err != nil {
 		t.Fatalf("stageEnum: %v", err)
 	}
 	rows, err := db.ListEnumPaths(ctx, "", 10)
@@ -117,8 +138,7 @@ func TestStageEnumSkipsWithoutSignaturePaths(t *testing.T) {
 	}
 	decisions := []gate.Decision{{Hostname: "api.example.com", Action: gate.ActionFull}}
 	progress := Progress{Store: db, RunID: runID, Logger: slog.Default()}
-	if err := runner.stageEnum(ctx, db, "example.com", runID, progress,
-		decisions, matcher); err != nil {
+	if err := runStageEnum(runner, ctx, db, "example.com", runID, progress, decisions, matcher); err != nil {
 		t.Fatalf("stageEnum: %v", err)
 	}
 	rows, err := db.ListEnumPaths(ctx, "", 10)
@@ -171,8 +191,7 @@ func TestStageEnumAppliesHostCap(t *testing.T) {
 		{Hostname: "alpha.example.com", Action: gate.ActionFull},
 	}
 	progress := Progress{Store: db, RunID: runID, Logger: slog.Default()}
-	if err := runner.stageEnum(ctx, db, "example.com", runID, progress,
-		decisions, matcher); err != nil {
+	if err := runStageEnum(runner, ctx, db, "example.com", runID, progress, decisions, matcher); err != nil {
 		t.Fatalf("stageEnum: %v", err)
 	}
 	rows, err := db.ListEnumPaths(ctx, "", 10)
@@ -215,8 +234,7 @@ func TestStageEnumProgressReflectsEarlyStop(t *testing.T) {
 		{Hostname: "beta.example.com", Action: gate.ActionFull},
 	}
 	progress := Progress{Store: db, RunID: runID, Logger: slog.Default()}
-	if err := runner.stageEnum(ctx, db, "example.com", runID, progress,
-		decisions, matcher); err != nil {
+	if err := runStageEnum(runner, ctx, db, "example.com", runID, progress, decisions, matcher); err != nil {
 		t.Fatalf("stageEnum: %v", err)
 	}
 	run, err := db.LatestRun(ctx)

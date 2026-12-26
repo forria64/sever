@@ -219,6 +219,7 @@ func portSpec(ports []int) string {
 // clock budget, floor 1s.
 func hostTimeoutBudget(budget time.Duration) time.Duration {
 	host := time.Duration(float64(budget) * hostTimeoutShare)
+	host -= host % time.Millisecond
 	if host < time.Second {
 		host = time.Second
 	}

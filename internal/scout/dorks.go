@@ -22,6 +22,8 @@ import (
 	"golang.org/x/time/rate"
 
 	"math/rand/v2"
+
+	"github.com/forria64/sever/internal/fetch"
 )
 
 // The dork sources scrape search-engine result pages for hosts inside
@@ -117,7 +119,7 @@ func pageFetcher(httpClient *http.Client) pageFetch {
 		for key, value := range extra {
 			req.Header.Set(key, value)
 		}
-		res, err := httpClient.Do(req)
+		res, err := fetch.DoRaw(httpClient, req, dorkBodyCap)
 		if err != nil {
 			return 0, nil, fmt.Errorf("request: %w", err)
 		}
@@ -581,7 +583,13 @@ func dorkFetchers(httpClient *http.Client, target string, opts DorkOptions) []so
 			continue
 		}
 		fetch := pageFetcher(engineClient)
-		out = append(out, dorkEntry(engine, fetch, target, opts))
+		entry := dorkEntry(engine, fetch, target, opts)
+		run := entry.run
+		entry.run = func(ctx context.Context) ([]string, int, error) {
+			defer engineClient.CloseIdleConnections()
+			return run(ctx)
+		}
+		out = append(out, entry)
 	}
 	return out
 }
@@ -680,8 +688,10 @@ func runDorkSource(
 	var notes []string
 	requests := 0
 	bucket := newPacer(engine.pace)
-	for _, dork := range opts.Dorks {
+	for i, dork := range opts.Dorks {
 		if requests >= opts.MaxRequests {
+			notes = append(notes, fmt.Sprintf(
+				"request cap reached: %d dorks skipped on %s", len(opts.Dorks)-i, engine.name))
 			break
 		}
 		rendered := strings.ReplaceAll(dork, dorkDomainToken, target)
@@ -721,6 +731,8 @@ func walkDork(
 	var prevBody []byte
 	for page := 1; page <= opts.MaxPages; page++ {
 		if spent >= budget {
+			notes = append(notes, fmt.Sprintf(
+				"request cap reached on %s, %d pages kept", engine.name, pages))
 			break
 		}
 		method, rawURL, form, note := engine.build(dork, page, prevBody)
@@ -741,6 +753,8 @@ func walkDork(
 		}
 		if blocked, _ := blockReason(engine, status, body); blocked {
 			if spent+1 >= budget {
+				notes = append(notes, fmt.Sprintf(
+					"request cap blocked retry on %s, %d pages kept", engine.name, pages))
 				// The retry costs a request too; a ceiling hit ends the
 				// walk before the retry, keeping the pages harvested.
 				break
@@ -763,6 +777,11 @@ func walkDork(
 				break
 			}
 		}
+		if status < http.StatusOK || status >= http.StatusMultipleChoices {
+			notes = append(notes, fmt.Sprintf(
+				"unexpected http %d from %s, %d pages kept", status, engine.name, pages))
+			break
+		}
 		found := dorkHostnames(body, target)
 		pages++
 		if len(found) == 0 {
@@ -772,6 +791,10 @@ func walkDork(
 			hostnames[hostname] = struct{}{}
 		}
 		prevBody = body
+		if opts.MaxPages > 1 && page == opts.MaxPages {
+			notes = append(notes, fmt.Sprintf(
+				"page cap reached on %s, %d pages kept", engine.name, pages))
+		}
 	}
 	return hostnames, pages, spent, notes
 }
@@ -804,8 +827,7 @@ func blockReason(engine dorkEngine, status int, body []byte) (bool, string) {
 	switch {
 	case engine.blocksOn202 && status == http.StatusAccepted:
 		return true, "anomaly page"
-	case !engine.blocksOn202 &&
-		(status == http.StatusForbidden || status == http.StatusTooManyRequests):
+	case status == http.StatusForbidden || status == http.StatusTooManyRequests:
 		return true, fmt.Sprintf("http %d", status)
 	case status == http.StatusOK && captchaPattern.Match(body):
 		return true, "captcha page"

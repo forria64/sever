@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/forria64/sever/internal/fetch"
 )
 
 // osvBatch queries OSV.dev with the package names it is given; the
@@ -43,7 +45,7 @@ func (p *Passer) osvBatch(ctx context.Context, packages []string, versions []str
 	if p.UserAgent != "" {
 		req.Header.Set("User-Agent", p.UserAgent)
 	}
-	res, err := p.HTTP.Do(req)
+	res, err := fetch.DoRaw(p.HTTP, req, maxAdvisoryBodyBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -99,34 +101,49 @@ func (p *Passer) enrichKEV(ctx context.Context, findings []Finding) {
 	}
 }
 
-// kevCatalog downloads and memoizes the KEV membership set once per
-// pass. ok is false when the feed failed or decoded wrong: the pass
-// degrades to KEV=false rather than re-downloading per product.
+// kevCatalog downloads and memoizes the KEV membership set after a
+// successful load. Failed attempts retry after a short cooldown so a
+// transient upstream error does not disable KEV for the process.
 func (p *Passer) kevCatalog(ctx context.Context) (map[string]bool, bool) {
-	p.kevOnce.Do(func() {
-		base := p.KEVBase
-		if base == "" {
-			base = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
+	const kevRetryInterval = time.Minute
+	p.kevMu.Lock()
+	defer p.kevMu.Unlock()
+	if p.kevLoaded {
+		return p.kevSet, true
+	}
+	if !p.kevLastTried.IsZero() && time.Since(p.kevLastTried) < kevRetryInterval {
+		return nil, false
+	}
+	p.kevLastTried = time.Now()
+	base := p.KEVBase
+	if base == "" {
+		base = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
+	}
+	body, err := p.getJSON(context.WithoutCancel(ctx), base, circlHTTPTimeout)
+	if err != nil {
+		if p.Logger != nil {
+			p.Logger.Warn("kev catalog unavailable", "error", err)
 		}
-		body, err := p.getJSON(ctx, base, circlHTTPTimeout)
-		if err != nil {
-			return
+		return nil, false
+	}
+	var feed struct {
+		Vulnerabilities []struct {
+			CVEID string `json:"cveID"`
+		} `json:"vulnerabilities"`
+	}
+	if err := json.Unmarshal(body, &feed); err != nil {
+		if p.Logger != nil {
+			p.Logger.Warn("kev catalog decode failed", "error", err)
 		}
-		var feed struct {
-			Vulnerabilities []struct {
-				CVEID string `json:"cveID"`
-			} `json:"vulnerabilities"`
-		}
-		if json.Unmarshal(body, &feed) != nil {
-			return
-		}
-		kev := make(map[string]bool, len(feed.Vulnerabilities))
-		for _, entry := range feed.Vulnerabilities {
-			kev[entry.CVEID] = true
-		}
-		p.kevSet = kev
-	})
-	return p.kevSet, p.kevSet != nil
+		return nil, false
+	}
+	kev := make(map[string]bool, len(feed.Vulnerabilities))
+	for _, entry := range feed.Vulnerabilities {
+		kev[entry.CVEID] = true
+	}
+	p.kevSet = kev
+	p.kevLoaded = true
+	return p.kevSet, true
 }
 
 func (p *Passer) enrichEPSS(ctx context.Context, findings []Finding) {
@@ -135,7 +152,16 @@ func (p *Passer) enrichEPSS(ctx context.Context, findings []Finding) {
 		base = "https://api.first.org/data/v1/epss"
 	}
 	for _, batch := range batchByID(findings, p.epssBatch()) {
-		endpoint := base + "?cve=" + strings.Join(batch, ",")
+		if p.EPSSPace > 0 {
+			if err := sleepCtx(ctx, p.EPSSPace); err != nil {
+				return
+			}
+		}
+		escaped := make([]string, len(batch))
+		for i, id := range batch {
+			escaped[i] = urlQueryEscape(id)
+		}
+		endpoint := base + "?cve=" + strings.Join(escaped, ",")
 		body, err := p.getJSON(ctx, endpoint, defaultHTTPTimeout)
 		if err != nil {
 			continue

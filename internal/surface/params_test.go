@@ -3,17 +3,18 @@ package surface
 import (
 	"testing"
 
+	"github.com/forria64/sever/internal/extract"
 	"github.com/forria64/sever/internal/store"
 )
 
 func TestExtractURLParams(t *testing.T) {
-	hits := ExtractURLParams("https://example.com/search?q=one&page=2&q=dup")
+	hits := extract.ExtractURLParams("https://example.com/search?q=one&page=2&q=dup")
 	if len(hits) != 2 {
 		t.Fatalf("hits = %+v, want two unique query params", hits)
 	}
 	seen := map[string]bool{}
 	for _, hit := range hits {
-		if hit.Location != ParamLocationQuery {
+		if hit.Location != extract.ParamLocationQuery {
 			t.Fatalf("location = %q", hit.Location)
 		}
 		seen[hit.Name] = true
@@ -21,13 +22,13 @@ func TestExtractURLParams(t *testing.T) {
 	if !seen["q"] || !seen["page"] {
 		t.Fatalf("hits = %+v, want q and page", hits)
 	}
-	if hits := ExtractURLParams("https://example.com/"); hits != nil {
+	if hits := extract.ExtractURLParams("https://example.com/"); hits != nil {
 		t.Fatalf("no query params expected, got %+v", hits)
 	}
 }
 
 func TestExtractPathParams(t *testing.T) {
-	names := ExtractPathParams("/users/:id/orders/{order_id}/*rest")
+	names := extract.ExtractPathParams("/users/:id/orders/{order_id}/*rest")
 	want := map[string]bool{"id": true, "order_id": true, "rest": true}
 	if len(names) != len(want) {
 		t.Fatalf("names = %v, want %v", names, want)
@@ -45,11 +46,11 @@ func TestFillPageParamsSkipsExistingEntries(t *testing.T) {
 		Hostname: "example.com",
 		URL:      pageURL,
 		Params: []store.PageParam{{
-			Name: "q", Location: ParamLocationQuery,
+			Name: "q", Location: extract.ParamLocationQuery,
 			Hostname: "example.com", SourceURL: pageURL,
 		}},
 		IDShapes: []store.PageIDShape{{
-			Shape:    IDShapeSequential,
+			Shape:    extract.IDShapeSequential,
 			Hostname: "example.com", SourceURL: pageURL,
 		}},
 	}

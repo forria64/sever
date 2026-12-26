@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/forria64/sever/internal/fetch"
 )
 
 // InternetDBClient walks Shodan InternetDB at the configured pace. The
@@ -60,7 +62,7 @@ func (c *InternetDBClient) fetch(ctx context.Context, addr netip.Addr) (Internet
 	if err != nil {
 		return InternetDBResult{}, false, err
 	}
-	res, err := c.HTTP.Do(req)
+	res, err := fetch.DoRaw(c.HTTP, req, maxAttributionBodyBytes)
 	if err != nil {
 		return InternetDBResult{}, false, err
 	}
@@ -162,7 +164,7 @@ func (a *Attributor) RIPEstatPrefixes(ctx context.Context, asn int) (ExpandResul
 		defer cancel()
 		req = req.WithContext(fetchCtx)
 	}
-	res, err := a.HTTP.Do(req)
+	res, err := fetch.DoRaw(a.HTTP, req, maxAttributionBodyBytes)
 	if err != nil {
 		return ExpandResult{ASN: asn}, err
 	}
@@ -295,24 +297,31 @@ func hostsInPrefix(prefix netip.Prefix) []string {
 		base := prefix.Masked()
 		octets := base.Addr().As4()
 		hostCount := 256
-		if base.Bits() > 24 {
-			hostCount = 1 << (32 - base.Bits())
+		if prefix.Bits() > 24 {
+			hostCount = 1 << (32 - prefix.Bits())
 		}
+		start := octets[3]
+		current := start
 		for i := 0; i < hostCount; i++ {
-			octets[3] = byte(i)
+			octets[3] = current
 			hosts = append(hosts, netip.AddrFrom4(octets).String())
+			current++
 		}
 		return hosts
 	}
-	// IPv6: cap at a /120 slice.
+	// IPv6: cap at a /120 slice; longer prefixes iterate only their own hosts.
 	base := prefix.Masked()
-	if prefix.Bits() > 120 {
-		base = netip.PrefixFrom(base.Addr(), 120)
-	}
 	addr := base.Addr().As16()
-	for i := 0; i < 256; i++ {
-		addr[15] = byte(i)
+	start := addr[15]
+	current := start
+	count := 256
+	if prefix.Bits() > 120 {
+		count = 1 << (128 - prefix.Bits())
+	}
+	for i := 0; i < count; i++ {
+		addr[15] = current
 		hosts = append(hosts, netip.AddrFrom16(addr).String())
+		current++
 	}
 	return hosts
 }

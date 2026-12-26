@@ -1,7 +1,12 @@
+// Package surface runs the active stage: paced crawling, HTML harvest,
+// bundle mining, doc-path probing, and dispatch across hosts. Extraction
+// transforms live in internal/extract, wordlist probing in internal/enum,
+// spec probing in internal/spec, and liveness checks in internal/pulse.
 package surface
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -13,9 +18,12 @@ import (
 	"golang.org/x/net/html"
 
 	"github.com/forria64/sever/internal/catchall"
+	"github.com/forria64/sever/internal/extract"
 	"github.com/forria64/sever/internal/fetch"
+	"github.com/forria64/sever/internal/pacing"
 	"github.com/forria64/sever/internal/render"
 	"github.com/forria64/sever/internal/signatures"
+	"github.com/forria64/sever/internal/stagekit"
 	"github.com/forria64/sever/internal/store"
 )
 
@@ -84,12 +92,28 @@ type TruncatedCoverage struct {
 	// Docs counts unique extension-bearing links unprobed for the doc
 	// budget.
 	Docs int
+	// Maps counts source-map fetches skipped by the run-wide budget.
+	Maps int
+	// Chunks counts chunk bundles seen but left unmined by the budget.
+	Chunks int
+	// Links, Forms, Headers, Cookies, Params, Shapes, and Sitemaps
+	// count page-level harvest entries dropped by their caps.
+	Links    int
+	Forms    int
+	Headers  int
+	Cookies  int
+	Params   int
+	Shapes   int
+	Sitemaps int
 }
 
 // any reports whether any budget truncated this crawl.
 func (t TruncatedCoverage) any() bool {
 	return t.Queued > 0 || t.DepthBlocked > 0 || t.Bundles > 0 ||
-		t.Renders > 0 || t.RenderRequests > 0 || t.RenderTruncated > 0 || t.Docs > 0
+		t.Renders > 0 || t.RenderRequests > 0 || t.RenderTruncated > 0 ||
+		t.Docs > 0 || t.Maps > 0 || t.Chunks > 0 || t.Links > 0 ||
+		t.Forms > 0 || t.Headers > 0 || t.Cookies > 0 || t.Params > 0 ||
+		t.Shapes > 0 || t.Sitemaps > 0
 }
 
 // maxCatMatchesPerPage bounds one pattern's count per body: a page
@@ -99,7 +123,7 @@ const maxCatMatchesPerPage = 100
 // Miner is the callback set the crawl feeds: the jobs layer supplies
 // implementations that write records and run mining passes.
 type Miner interface {
-	Page(ctx context.Context, page store.Page, harvested Harvested)
+	Page(ctx context.Context, page store.Page, harvested extract.Harvested)
 	Bundle(ctx context.Context, bundleURL, bundleHost string, body []byte, status int, truncated bool, fetchErr string)
 	SourceMap(ctx context.Context, record store.SourceMap, body []byte)
 	SourceMapAbsent(ctx context.Context, bundleURL string)
@@ -119,6 +143,9 @@ type Crawler struct {
 	// re-render in a local browser after the static harvest and the
 	// rendered DOM feeds the same sequence. Nil disables the lane.
 	Renderer render.Renderer
+	// HostInScope, when set, gates chunk and source-map mining to hosts
+	// inside the accepted run scope.
+	HostInScope func(host string) bool
 	// SharedThrottle, when set, is the render engine's per-host
 	// throttle: static fetches and render-bridge fetches for the same
 	// host draw from one bucket instead of two. Nil keeps a crawl-local
@@ -211,7 +238,7 @@ func (c *Crawler) Crawl(ctx context.Context, host, seed string) error {
 		}
 		throttle = sharedHostPacer{throttle: c.SharedThrottle, host: key}
 	} else {
-		throttle = NewThrottle(c.Limits.RatePerSecond, c.Limits.Burst, c.Limits.Jitter)
+		throttle = pacing.NewThrottle(c.Limits.RatePerSecond, c.Limits.Burst, c.Limits.Jitter)
 	}
 
 	visited := map[string]bool{}
@@ -225,7 +252,10 @@ func (c *Crawler) Crawl(ctx context.Context, host, seed string) error {
 	queue := []item{{url: seed, depth: 0}}
 	seen[dedupKey(seed, c.Sigs)] = true
 
-	for _, seedURL := range c.robotsSeeds(ctx, throttle, host, seed) {
+	var truncated TruncatedCoverage
+	seedURLs, skippedSitemaps := c.robotsSeeds(ctx, throttle, host, seed)
+	truncated.Sitemaps += skippedSitemaps
+	for _, seedURL := range seedURLs {
 		seen[dedupKey(seedURL, c.Sigs)] = true
 		queue = append(queue, item{url: seedURL, depth: 1})
 	}
@@ -237,7 +267,6 @@ func (c *Crawler) Crawl(ctx context.Context, host, seed string) error {
 	docSeen := map[string]bool{}
 	bundlesBudget := c.Limits.MaxBundles
 	rendersBudget := c.Limits.MaxRendersPerHost
-	var truncated TruncatedCoverage
 	for len(queue) > 0 && fetched < c.Limits.MaxPagesPerHost {
 		current := queue[0]
 		queue = queue[1:]
@@ -257,10 +286,17 @@ func (c *Crawler) Crawl(ctx context.Context, host, seed string) error {
 		result, err := c.Client.Get(ctx, current.url)
 		if err != nil {
 			c.fetchFailed(host, err.Error())
+			redirectTarget := ""
+			var redirectErr *fetch.CrossHostRedirectError
+			if errors.As(err, &redirectErr) {
+				redirectTarget = redirectErr.To
+			}
 			c.Miner.Page(ctx, store.Page{
 				Hostname: host, URL: current.url, Error: err.Error(),
-				DenialShape: ClassifyDenial(0, nil, nil, err.Error(), c.Sigs),
-			}, Harvested{})
+				NXDomain:       stagekit.IsDNSAbsence(err),
+				RedirectTarget: redirectTarget,
+				DenialShape:    extract.ClassifyDenial(0, nil, nil, err.Error(), c.Sigs),
+			}, extract.Harvested{})
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -269,13 +305,15 @@ func (c *Crawler) Crawl(ctx context.Context, host, seed string) error {
 		if result.StatusCode != http.StatusOK {
 			page := store.Page{
 				Hostname: host, URL: current.url, StatusCode: result.StatusCode,
-				DenialShape: ClassifyDenial(result.StatusCode, result.Headers, result.Body, "", c.Sigs),
+				DenialShape: extract.ClassifyDenial(result.StatusCode, result.Headers, result.Body, "", c.Sigs),
 			}
-			c.fillPageHeaders(&page, result.Headers)
-			c.Miner.Page(ctx, page, Harvested{})
+			headersSkipped, cookiesSkipped := c.fillPageHeaders(&page, result.Headers)
+			truncated.Headers += headersSkipped
+			truncated.Cookies += cookiesSkipped
+			c.Miner.Page(ctx, page, extract.Harvested{})
 			continue
 		}
-		bodyHash := HashBody(result.Body)
+		bodyHash := extract.HashBody(result.Body)
 		// Identical static shells across SPA routes must still reach the
 		// renderer, so body-hash dedup applies only when no render will
 		// run. Once the per-host budget is spent, duplicates collapse as
@@ -298,9 +336,11 @@ func (c *Crawler) Crawl(ctx context.Context, host, seed string) error {
 			StatusCode:  result.StatusCode,
 			ContentType: result.ContentType,
 			BodyHash:    bodyHash,
-			DenialShape: ClassifyDenial(result.StatusCode, result.Headers, result.Body, "", c.Sigs),
+			DenialShape: extract.ClassifyDenial(result.StatusCode, result.Headers, result.Body, "", c.Sigs),
 		}
-		c.fillPageHeaders(&page, result.Headers)
+		headersSkipped, cookiesSkipped := c.fillPageHeaders(&page, result.Headers)
+		truncated.Headers += headersSkipped
+		truncated.Cookies += cookiesSkipped
 		// A same-host redirect lands the response on a terminal URL:
 		// resolve relative references against that URL, not the
 		// requested one, so the harvest matches the document base.
@@ -308,18 +348,22 @@ func (c *Crawler) Crawl(ctx context.Context, host, seed string) error {
 		if result.FinalURL != "" {
 			baseURL = result.FinalURL
 		}
-		harvested := Harvested{}
-		var techHits []TechHit
-		var fieldHits []CustomFieldHit
+		harvested := extract.Harvested{}
+		var techHits []extract.TechHit
+		var fieldHits []extract.CustomFieldHit
 		if fetch.IsHTML(result.ContentType) {
 			harvested, techHits, fieldHits = c.harvestHTML(&page, baseURL, result.Body, result.Headers)
+			truncated.Links += harvested.LinksTruncated
+			truncated.Forms += harvested.FormsTruncated
 		}
-		c.fillPageParams(&page, baseURL, harvested.Links)
+		paramsSkipped, shapesSkipped := c.fillPageParams(&page, baseURL, harvested.Links)
+		truncated.Params += paramsSkipped
+		truncated.Shapes += shapesSkipped
 		// Cat sightings ride every fetched body, HTML or not. The row
 		// is delivered once per page after the render attempt, using
 		// the higher count when static and rendered bodies share a
 		// name, so UpsertCat's additive count stays honest.
-		staticCats := DetectCats(result.Body, c.Sigs, maxCatMatchesPerPage)
+		staticCats := extract.DetectCats(result.Body, c.Sigs, maxCatMatchesPerPage)
 		c.harvestVersions(ctx, current.url, result.Body, techHits, fieldHits)
 		pages++
 
@@ -328,8 +372,8 @@ func (c *Crawler) Crawl(ctx context.Context, host, seed string) error {
 		// and the depth guard with coverage accounting. Once seen, a
 		// link is never queued or counted twice.
 		enqueueLink := func(link string) {
-			resolved := NormalizeURL(link, current.url)
-			if resolved == "" || !SameHost(resolved, host) {
+			resolved := extract.NormalizeURL(link, current.url)
+			if resolved == "" || !extract.SameHost(resolved, host) {
 				return
 			}
 			key := dedupKey(resolved, c.Sigs)
@@ -377,7 +421,7 @@ func (c *Crawler) Crawl(ctx context.Context, host, seed string) error {
 			} else {
 				truncated.Bundles++
 			}
-			c.mineBundle(ctx, throttle, host, bundleURL, chunksSeen, &bundlesBudget)
+			c.mineBundleTracked(ctx, throttle, host, bundleURL, chunksSeen, &bundlesBudget, &truncated)
 		}
 
 		// Doc-path probing on extension-bearing links, capped per host.
@@ -423,22 +467,22 @@ func (c *Crawler) reportTruncation(ctx context.Context, host string, truncated T
 // run the identical sequence.
 func (c *Crawler) harvestHTML(
 	page *store.Page, pageURL string, body []byte, headers http.Header,
-) (Harvested, []TechHit, []CustomFieldHit) {
+) (extract.Harvested, []extract.TechHit, []extract.CustomFieldHit) {
 	doc, parseErr := html.Parse(strings.NewReader(string(body)))
 	if parseErr != nil {
 		page.Error = fmt.Sprintf("html parse: %v", parseErr)
-		return Harvested{}, nil, nil
+		return extract.Harvested{}, nil, nil
 	}
-	harvested := Harvest(doc, pageURL, c.Limits.MaxLinksPerPage, c.Limits.MaxFormsPerPage)
+	harvested := extract.Harvest(doc, pageURL, c.Limits.MaxLinksPerPage, c.Limits.MaxFormsPerPage)
 	page.Title = harvested.Title
 	var cookieNames []string
 	for _, cookie := range page.Cookies {
 		cookieNames = append(cookieNames, cookie.Name)
 	}
-	techHits := detectTech(body, HeaderLines(headers, 0),
+	techHits := extract.DetectTech(body, extract.HeaderLines(headers, 0),
 		cookieNames, headers, c.Sigs, c.Limits.MaxTechLabels)
-	page.Tech = techLabels(techHits)
-	fieldHits := FindCustomFields(body, c.Sigs, c.Limits.MaxCustomFields, c.Limits.MaxCustomFields*5)
+	page.Tech = extract.TechLabels(techHits)
+	fieldHits := extract.FindCustomFields(body, c.Sigs, c.Limits.MaxCustomFields, c.Limits.MaxCustomFields*5)
 	page.CustomFields = customFieldLabels(fieldHits)
 	return harvested, techHits, fieldHits
 }
@@ -476,13 +520,13 @@ func mergeLabels(static, rendered []string, max int) []string {
 // mergeForms merges static and rendered forms, static first, without
 // duplicates, capped at max (zero means forms are disabled). The
 // rendered page carries the union of both harvests under the page cap.
-func mergeForms(static, rendered []Form, max int) []Form {
+func mergeForms(static, rendered []extract.Form, max int) []extract.Form {
 	if max <= 0 {
 		return nil
 	}
-	merged := make([]Form, 0, len(static)+len(rendered))
+	merged := make([]extract.Form, 0, len(static)+len(rendered))
 	seen := map[string]bool{}
-	add := func(form Form) {
+	add := func(form extract.Form) {
 		key := form.Action + "\x00" + form.Method + "\x00" +
 			form.Enctype + "\x00" + strings.Join(form.Fields, "\x00")
 		if seen[key] || len(merged) >= max {
@@ -527,7 +571,7 @@ type renderState struct {
 	// static is the static harvest: links, bundles, assets, forms, and
 	// meta-refresh merge into the rendered delivery so static-only
 	// evidence survives.
-	static Harvested
+	static extract.Harvested
 	// budget is the per-host render budget, spent before each render.
 	budget *int
 	// truncated receives the bump when the spent budget leaves a page
@@ -536,7 +580,7 @@ type renderState struct {
 	// staticCats carries the cat sightings of the static body: a miss
 	// delivers them unchanged and a rendered hit merges them by max
 	// count with the rendered body's sightings.
-	staticCats []CatHit
+	staticCats []extract.CatHit
 }
 
 // renderPass renders one page in the headless browser and returns the
@@ -547,7 +591,7 @@ type renderState struct {
 // render runs.
 func (c *Crawler) renderPass(
 	ctx context.Context, state *renderState,
-) (store.Page, Harvested, []CatHit) {
+) (store.Page, extract.Harvested, []extract.CatHit) {
 	if *state.budget <= 0 {
 		state.truncated.Renders++
 		return state.page, state.static, state.staticCats
@@ -635,10 +679,12 @@ func (c *Crawler) renderPass(
 	rendered.StatusCode = result.StatusCode
 	rendered.ContentType = result.ContentType
 	rendered.Error = ""
-	rendered.BodyHash = HashBody(result.Body)
-	rendered.DenialShape = ClassifyDenial(
+	rendered.BodyHash = extract.HashBody(result.Body)
+	rendered.DenialShape = extract.ClassifyDenial(
 		result.StatusCode, navResult.Headers, navResult.Body, "", c.Sigs)
-	c.fillPageHeaders(&rendered, navResult.Headers)
+	headersSkipped, cookiesSkipped := c.fillPageHeaders(&rendered, navResult.Headers)
+	state.truncated.Headers += headersSkipped
+	state.truncated.Cookies += cookiesSkipped
 	// Same-host redirects are followed inside the render bridge, so
 	// the browser may have landed on a terminal URL different from the
 	// crawled one. Resolve rendered links against the terminal URL so
@@ -649,6 +695,8 @@ func (c *Crawler) renderPass(
 	}
 	harvested, techHits, fieldHits := c.harvestHTML(
 		&rendered, baseURL, result.Body, navResult.Headers)
+	state.truncated.Links += harvested.LinksTruncated
+	state.truncated.Forms += harvested.FormsTruncated
 	// The rendered delivery is the union view: static-only tech labels,
 	// custom fields, links, bundles, assets, forms, and meta-refresh
 	// survive, and blank rendered titles fall back to the static one.
@@ -663,7 +711,7 @@ func (c *Crawler) renderPass(
 	}
 	// Client-side route mining: the rendered DOM is where the router's
 	// state surfaces, so the render pass is the page-body route source.
-	harvested.Routes = ExtractRoutes(result.Body, c.Sigs, RouteCapPerSource)
+	harvested.Routes = extract.ExtractRoutes(result.Body, c.Sigs, extract.RouteCapPerSource)
 	harvested.Forms = mergeForms(state.static.Forms, harvested.Forms, c.Limits.MaxFormsPerPage)
 	harvested.Links = mergeURLs(state.static.Links, harvested.Links, c.Limits.MaxLinksPerPage)
 	harvested.Bundles = mergeURLs(state.static.Bundles, harvested.Bundles, 0)
@@ -671,9 +719,11 @@ func (c *Crawler) renderPass(
 	if harvested.MetaRefresh == "" {
 		harvested.MetaRefresh = state.static.MetaRefresh
 	}
-	c.fillPageParams(&rendered, baseURL, harvested.Links)
+	paramsSkipped, shapesSkipped := c.fillPageParams(&rendered, baseURL, harvested.Links)
+	state.truncated.Params += paramsSkipped
+	state.truncated.Shapes += shapesSkipped
 	finalCats := mergeCatCounts(
-		state.staticCats, DetectCats(result.Body, c.Sigs, maxCatMatchesPerPage))
+		state.staticCats, extract.DetectCats(result.Body, c.Sigs, maxCatMatchesPerPage))
 	c.harvestVersions(ctx, pageURL, result.Body, techHits, fieldHits)
 	return rendered, harvested, finalCats
 }
@@ -681,13 +731,13 @@ func (c *Crawler) renderPass(
 // mergeCatCounts merges static and rendered cat sightings by name,
 // keeping the higher count when both bodies carry the same name. One
 // row per name per page keeps UpsertCat's additive count honest.
-func mergeCatCounts(static, rendered []CatHit) []CatHit {
+func mergeCatCounts(static, rendered []extract.CatHit) []extract.CatHit {
 	if len(static) == 0 && len(rendered) == 0 {
 		return nil
 	}
 	order := make([]string, 0, len(static)+len(rendered))
 	counts := make(map[string]int, len(static)+len(rendered))
-	for _, cats := range [][]CatHit{static, rendered} {
+	for _, cats := range [][]extract.CatHit{static, rendered} {
 		for _, cat := range cats {
 			if _, ok := counts[cat.Name]; !ok {
 				order = append(order, cat.Name)
@@ -697,9 +747,9 @@ func mergeCatCounts(static, rendered []CatHit) []CatHit {
 			}
 		}
 	}
-	merged := make([]CatHit, 0, len(order))
+	merged := make([]extract.CatHit, 0, len(order))
 	for _, name := range order {
-		merged = append(merged, CatHit{Name: name, Count: counts[name]})
+		merged = append(merged, extract.CatHit{Name: name, Count: counts[name]})
 	}
 	return merged
 }
@@ -738,19 +788,36 @@ func isDedupParam(name string, sets *signatures.Sets) bool {
 
 // fillPageHeaders populates header, cookie, security-header, and
 // cookie-issue evidence from one response.
-func (c *Crawler) fillPageHeaders(page *store.Page, headers http.Header) {
-	page.Headers = ExtractPageHeaders(page.URL, page.Hostname, headers,
+func (c *Crawler) fillPageHeaders(page *store.Page, headers http.Header) (int, int) {
+	page.Headers = extract.ExtractPageHeaders(page.URL, page.Hostname, headers,
 		c.Limits.MaxHeaders, c.Limits.MaxHeaderValueBytes)
-	page.Cookies = ExtractCookies(page.URL, page.Hostname, headers, c.Limits.MaxCookies)
-	page.MissingSecurityHeaders = SecurityHeaderIssues(headers)
-	page.CookieIssues = CookieIssues(page.Cookies)
+	page.Cookies = extract.ExtractCookies(page.URL, page.Hostname, headers, c.Limits.MaxCookies)
+	page.MissingSecurityHeaders = extract.SecurityHeaderIssues(headers)
+	page.CookieIssues = extract.CookieIssues(page.Cookies)
+	headerNames := 0
+	for name := range headers {
+		if !strings.EqualFold(name, "Set-Cookie") {
+			headerNames++
+		}
+	}
+	headersSkipped := 0
+	if c.Limits.MaxHeaders > 0 && headerNames > c.Limits.MaxHeaders {
+		headersSkipped = headerNames - c.Limits.MaxHeaders
+	}
+	cookieLines := len(headers.Values("Set-Cookie"))
+	cookiesSkipped := 0
+	if c.Limits.MaxCookies > 0 && cookieLines > c.Limits.MaxCookies {
+		cookiesSkipped = cookieLines - c.Limits.MaxCookies
+	}
+	return headersSkipped, cookiesSkipped
 }
 
 // fillPageParams extracts query parameters and ID shapes from the page
 // URL and harvested same-host links. Entries already on the page seed
 // the seen sets, so a rendered copy carrying the static entries never
 // duplicates them or burns the page budget twice.
-func (c *Crawler) fillPageParams(page *store.Page, pageURL string, links []string) {
+func (c *Crawler) fillPageParams(page *store.Page, pageURL string, links []string) (int, int) {
+	paramsSkipped, shapesSkipped := 0, 0
 	seenParams := map[string]bool{}
 	seenShapes := map[string]bool{}
 	for _, param := range page.Params {
@@ -760,9 +827,13 @@ func (c *Crawler) fillPageParams(page *store.Page, pageURL string, links []strin
 		seenShapes[shape.Shape+"\x00"+shape.Prefix] = true
 	}
 	addParams := func(rawURL string) {
-		for _, hit := range ExtractURLParams(rawURL) {
+		for _, hit := range extract.ExtractURLParams(rawURL) {
 			key := hit.Name + "\x00" + hit.Location
-			if seenParams[key] || (c.Limits.MaxParams > 0 && len(page.Params) >= c.Limits.MaxParams) {
+			if seenParams[key] {
+				continue
+			}
+			if c.Limits.MaxParams > 0 && len(page.Params) >= c.Limits.MaxParams {
+				paramsSkipped++
 				continue
 			}
 			seenParams[key] = true
@@ -773,9 +844,13 @@ func (c *Crawler) fillPageParams(page *store.Page, pageURL string, links []strin
 		}
 	}
 	addShapes := func(text string) {
-		for _, hit := range ExtractIDShapes(text) {
+		for _, hit := range extract.ExtractIDShapes(text) {
 			key := hit.Shape + "\x00" + hit.Prefix
-			if seenShapes[key] || (c.Limits.MaxIDShapes > 0 && len(page.IDShapes) >= c.Limits.MaxIDShapes) {
+			if seenShapes[key] {
+				continue
+			}
+			if c.Limits.MaxIDShapes > 0 && len(page.IDShapes) >= c.Limits.MaxIDShapes {
+				shapesSkipped++
 				continue
 			}
 			seenShapes[key] = true
@@ -788,12 +863,13 @@ func (c *Crawler) fillPageParams(page *store.Page, pageURL string, links []strin
 	addParams(pageURL)
 	addShapes(pageURL)
 	for _, link := range links {
-		if !SameHost(link, page.Hostname) {
+		if !extract.SameHost(link, page.Hostname) {
 			continue
 		}
 		addParams(link)
 		addShapes(link)
 	}
+	return paramsSkipped, shapesSkipped
 }
 
 // reportStats hands the host summary to the jobs layer when wired;
@@ -826,7 +902,7 @@ func (c *Crawler) probeDocPaths(
 	}
 	probed, skipped := 0, 0
 	for i, link := range links {
-		docType := DocPathClass(URLPath(link))
+		docType := extract.DocPathClass(extract.URLPath(link))
 		if docType == "" || seen[link] {
 			continue
 		}
@@ -838,7 +914,7 @@ func (c *Crawler) probeDocPaths(
 		if err := throttle.Wait(ctx); err != nil {
 			skipped++
 			for _, remaining := range links[i+1:] {
-				if DocPathClass(URLPath(remaining)) == "" || seen[remaining] {
+				if extract.DocPathClass(extract.URLPath(remaining)) == "" || seen[remaining] {
 					continue
 				}
 				seen[remaining] = true
@@ -847,7 +923,7 @@ func (c *Crawler) probeDocPaths(
 			return probed, skipped
 		}
 		probed++
-		docHost := URLHost(link)
+		docHost := extract.URLHost(link)
 		result, err := c.Client.Get(ctx, link)
 		if err != nil {
 			c.fetchFailed(host, err.Error())
@@ -861,8 +937,8 @@ func (c *Crawler) probeDocPaths(
 			effectiveType = "spa-shell"
 		case contentType == "":
 			// Missing header: keep the path-derived type.
-		case DocTypeFromContentType(contentType) != "":
-			effectiveType = DocTypeFromContentType(contentType)
+		case extract.DocTypeFromContentType(contentType) != "":
+			effectiveType = extract.DocTypeFromContentType(contentType)
 		default:
 			// A present-but-unmapped Content-Type decides: the answer
 			// is not the path's extension, and the path guess would
@@ -898,6 +974,13 @@ func (c *Crawler) mineBundle(
 	ctx context.Context, throttle crawlPacer, host, bundleURL string, chunksSeen map[string]bool,
 	bundlesBudget *int,
 ) {
+	c.mineBundleTracked(ctx, throttle, host, bundleURL, chunksSeen, bundlesBudget, nil)
+}
+
+func (c *Crawler) mineBundleTracked(
+	ctx context.Context, throttle crawlPacer, host, bundleURL string, chunksSeen map[string]bool,
+	bundlesBudget *int, truncated *TruncatedCoverage,
+) {
 	if err := throttle.Wait(ctx); err != nil {
 		return
 	}
@@ -907,7 +990,7 @@ func (c *Crawler) mineBundle(
 	*bundlesBudget--
 	// Attribution follows the bundle's own host: a script harvested
 	// from an in-scope page may live on a third-party CDN.
-	bundleHost := URLHost(bundleURL)
+	bundleHost := extract.URLHost(bundleURL)
 	bundleCap := c.Limits.BundleBodyMaxBytes
 	if bundleCap <= 0 {
 		bundleCap = defaultBundleBodyBytes
@@ -916,12 +999,18 @@ func (c *Crawler) mineBundle(
 	if err != nil {
 		c.fetchFailed(host, err.Error())
 		c.Miner.Bundle(ctx, bundleURL, bundleHost, nil, 0, false, err.Error())
-		c.Miner.SourceMapAbsent(ctx, bundleURL)
+		c.Miner.SourceMap(ctx, store.SourceMap{BundleURL: bundleURL, Error: err.Error()}, nil)
 		return
 	}
 	c.Miner.Bundle(ctx, bundleURL, bundleHost, result.Body, result.StatusCode, result.Truncated, "")
+	if result.StatusCode < 200 || result.StatusCode >= 300 || result.Truncated {
+		return
+	}
+	if c.HostInScope != nil && !c.HostInScope(bundleHost) {
+		return
+	}
 
-	bundler := DetectBundler(result.Body, c.Sigs)
+	bundler := extract.DetectBundler(result.Body, c.Sigs)
 	if bundler == "" && !strings.HasSuffix(bundleURL, ".js") &&
 		!strings.HasSuffix(bundleURL, ".mjs") {
 		c.Miner.SourceMapAbsent(ctx, bundleURL)
@@ -930,16 +1019,22 @@ func (c *Crawler) mineBundle(
 
 	// Chunk graph: enqueue discovered chunk files recursively, bounded
 	// by the per-host bundle budget and the chunk seen set.
-	for _, chunk := range ExtractChunks(result.Body, c.Limits.MaxChunksPerBundle, bundleURL, bundler) {
-		if chunksSeen[chunk.URL] || !SameHost(chunk.URL, host) {
+	for _, chunk := range extract.ExtractChunks(result.Body, c.Limits.MaxChunksPerBundle, bundleURL, bundler) {
+		if chunksSeen[chunk.URL] || !extract.SameHost(chunk.URL, host) {
 			continue
 		}
 		chunksSeen[chunk.URL] = true
-		c.mineBundle(ctx, throttle, host, chunk.URL, chunksSeen, bundlesBudget)
+		if *bundlesBudget <= 0 {
+			if truncated != nil {
+				truncated.Chunks++
+			}
+			continue
+		}
+		c.mineBundleTracked(ctx, throttle, host, chunk.URL, chunksSeen, bundlesBudget, truncated)
 	}
 
 	// Source maps under the run-wide budget.
-	c.mineSourceMap(ctx, throttle, bundleHost, bundleURL, result.Body)
+	c.mineSourceMapTracked(ctx, throttle, bundleHost, bundleURL, result.Body, truncated)
 }
 
 // mapTailBytes is how much of the bundle tail is scanned for the
@@ -953,6 +1048,13 @@ const mapTailBytes = 2048
 func (c *Crawler) mineSourceMap(
 	ctx context.Context, throttle crawlPacer, bundleHost, bundleURL string, body []byte,
 ) {
+	c.mineSourceMapTracked(ctx, throttle, bundleHost, bundleURL, body, nil)
+}
+
+func (c *Crawler) mineSourceMapTracked(
+	ctx context.Context, throttle crawlPacer, bundleHost, bundleURL string, body []byte,
+	truncated *TruncatedCoverage,
+) {
 	if len(body) == 0 {
 		c.Miner.SourceMapAbsent(ctx, bundleURL)
 		return
@@ -961,14 +1063,14 @@ func (c *Crawler) mineSourceMap(
 	if len(tail) > mapTailBytes {
 		tail = tail[len(tail)-mapTailBytes:]
 	}
-	inlinePayload, mapURL, ok := ExtractSourceMapURL(tail)
+	inlinePayload, mapURL, ok := extract.ExtractSourceMapURL(tail)
 	if !ok {
 		c.Miner.SourceMapAbsent(ctx, bundleURL)
 		return
 	}
 
 	if inlinePayload != "" {
-		sourceCount, contents, err := DecodeSourceMap([]byte(inlinePayload))
+		sourceCount, contents, err := extract.DecodeSourceMap([]byte(inlinePayload))
 		if err != nil {
 			c.Miner.SourceMap(ctx, store.SourceMap{
 				BundleURL: bundleURL, Error: err.Error(),
@@ -982,8 +1084,8 @@ func (c *Crawler) mineSourceMap(
 		return
 	}
 
-	resolved := NormalizeURL(mapURL, bundleURL)
-	if resolved == "" || !SameHost(resolved, bundleHost) {
+	resolved := extract.NormalizeURL(mapURL, bundleURL)
+	if resolved == "" || !extract.SameHost(resolved, bundleHost) {
 		// The map reference comes from attacker-controlled bundle
 		// content: it fetches only from the bundle's own host, never
 		// at an arbitrary URL.
@@ -997,7 +1099,10 @@ func (c *Crawler) mineSourceMap(
 		current := c.mapFetchesRemaining.Load()
 		if current <= 0 {
 			// Budget exhausted, not evidence of absence: a prior
-			// run's stored map must survive, so no callback fires.
+			// run's stored map must survive, so no absent callback fires.
+			if truncated != nil {
+				truncated.Maps++
+			}
 			return
 		}
 		if c.mapFetchesRemaining.CompareAndSwap(current, current-1) {
@@ -1022,7 +1127,14 @@ func (c *Crawler) mineSourceMap(
 		}, nil)
 		return
 	}
-	sourceCount, contents, decodeErr := DecodeSourceMap(mapResult.Body)
+	if mapResult.StatusCode < 200 || mapResult.StatusCode >= 300 {
+		c.Miner.SourceMap(ctx, store.SourceMap{
+			BundleURL: bundleURL, MapURL: resolved, StatusCode: mapResult.StatusCode,
+			Error: fmt.Sprintf("source map status %d", mapResult.StatusCode),
+		}, nil)
+		return
+	}
+	sourceCount, contents, decodeErr := extract.DecodeSourceMap(mapResult.Body)
 	if decodeErr != nil {
 		c.Miner.SourceMap(ctx, store.SourceMap{
 			BundleURL: bundleURL, MapURL: resolved, StatusCode: mapResult.StatusCode,
@@ -1043,7 +1155,7 @@ func sourceMapSecretLabels(contents []string, sets *signatures.Sets, maxSecrets 
 	var labels []string
 	seen := map[string]bool{}
 	for _, content := range contents {
-		for _, hit := range FindSecrets([]byte(content), sets, maxSecrets) {
+		for _, hit := range extract.FindSecrets([]byte(content), sets, maxSecrets) {
 			if seen[hit.Label] {
 				continue
 			}
@@ -1056,7 +1168,7 @@ func sourceMapSecretLabels(contents []string, sets *signatures.Sets, maxSecrets 
 
 // customFieldLabels converts custom field hits to name=value pairs
 // for the store.
-func customFieldLabels(hits []CustomFieldHit) []string {
+func customFieldLabels(hits []extract.CustomFieldHit) []string {
 	var pairs []string
 	for _, hit := range hits {
 		pairs = append(pairs, hit.Name+"="+hit.Value)
@@ -1070,32 +1182,32 @@ func customFieldLabels(hits []CustomFieldHit) []string {
 // evidence continues to the CVE inventory.
 func (c *Crawler) harvestVersions(
 	ctx context.Context, pageURL string, body []byte,
-	techHits []TechHit, fieldHits []CustomFieldHit,
+	techHits []extract.TechHit, fieldHits []extract.CustomFieldHit,
 ) {
-	aliases := freeTextAliases(c.Sigs)
+	aliases := extract.FreeTextAliases(c.Sigs)
 	for _, hit := range techHits {
 		if hit.Product == "" || hit.Version == "" {
 			continue
 		}
 		c.Miner.TechVersion(ctx, store.TechVersion{
 			Product: hit.Product, Version: hit.Version,
-			Source: TechVersionSourceTechRegex, SourceURL: pageURL,
+			Source: extract.TechVersionSourceTechRegex, SourceURL: pageURL,
 		})
 	}
 	for _, hit := range fieldHits {
-		record, ok := DecomposeCustomField(hit.Name, hit.Product, hit.Value, aliases)
+		record, ok := extract.DecomposeCustomField(hit.Name, hit.Product, hit.Value, aliases)
 		if !ok {
 			continue
 		}
 		c.Miner.TechVersion(ctx, store.TechVersion{
 			Product: record.Product, Version: record.Version,
-			Source: TechVersionSourceCustomField, SourceURL: pageURL,
+			Source: extract.TechVersionSourceCustomField, SourceURL: pageURL,
 		})
 	}
-	for _, hit := range ExtractAssetVersions(body, c.Sigs, c.Limits.MaxAssetVersions) {
+	for _, hit := range extract.ExtractAssetVersions(body, c.Sigs, c.Limits.MaxAssetVersions) {
 		c.Miner.TechVersion(ctx, store.TechVersion{
 			Product: hit.Product, Version: hit.Version,
-			Source: TechVersionSourceAssetURL, SourceURL: pageURL,
+			Source: extract.TechVersionSourceAssetURL, SourceURL: pageURL,
 		})
 	}
 }
@@ -1103,30 +1215,35 @@ func (c *Crawler) harvestVersions(
 // robotsSeeds reads robots.txt Disallow paths and sitemap declarations,
 // then pulls sitemap <loc> entries. The sitemap count is capped; the
 // loc entries are not, but the per-host fetch cap bounds processing.
-func (c *Crawler) robotsSeeds(ctx context.Context, throttle crawlPacer, host, seed string) []string {
+func (c *Crawler) robotsSeeds(ctx context.Context, throttle crawlPacer, host, seed string) ([]string, int) {
 	if err := throttle.Wait(ctx); err != nil {
-		return nil
+		return nil, 0
 	}
 	result, err := c.Client.Get(ctx, schemeOf(seed)+host+"/robots.txt")
 	if err != nil {
 		// The robots fetch is the crawl's first request; a tarpitting IP
 		// times out here first, so the error feeds the ledger too.
 		c.fetchFailed(host, err.Error())
-		return nil
+		return nil, 0
 	}
 	if result.StatusCode != http.StatusOK {
-		return nil
+		return nil, 0
 	}
 	var seeds []string
 	sitemaps := 0
+	skippedSitemaps := 0
 	for _, line := range strings.Split(string(result.Body), "\n") {
 		line = strings.TrimSpace(line)
 		switch {
-		case strings.HasPrefix(line, "Sitemap:") && sitemaps < c.Limits.MaxSitemaps:
+		case strings.HasPrefix(line, "Sitemap:"):
+			if sitemaps >= c.Limits.MaxSitemaps {
+				skippedSitemaps++
+				continue
+			}
 			sitemaps++
 			target := strings.TrimSpace(strings.TrimPrefix(line, "Sitemap:"))
-			resolved := NormalizeURL(target, seed)
-			if resolved == "" || !SameHost(resolved, host) {
+			resolved := extract.NormalizeURL(target, seed)
+			if resolved == "" || !extract.SameHost(resolved, host) {
 				// The robots.txt content is attacker-controlled: a
 				// sitemap pointer fetches only from the crawled host.
 				continue
@@ -1139,7 +1256,7 @@ func (c *Crawler) robotsSeeds(ctx context.Context, throttle crawlPacer, host, se
 			}
 		}
 	}
-	return seeds
+	return seeds, skippedSitemaps
 }
 
 func (c *Crawler) sitemapLocs(ctx context.Context, throttle crawlPacer, host, sitemapURL string) []string {
@@ -1159,10 +1276,10 @@ func (c *Crawler) sitemapLocs(ctx context.Context, throttle crawlPacer, host, si
 		return nil
 	}
 	var locs []string
-	for node := doc; node != nil; node = nextDocumentOrder(node) {
+	for node := doc; node != nil; node = extract.NextDocumentOrder(node) {
 		if node.Type == html.ElementNode && node.Data == "loc" {
-			loc := strings.TrimSpace(textContent(node))
-			if locURL := NormalizeURL(loc, sitemapURL); locURL != "" && SameHost(locURL, host) {
+			loc := strings.TrimSpace(extract.TextContent(node))
+			if locURL := extract.NormalizeURL(loc, sitemapURL); locURL != "" && extract.SameHost(locURL, host) {
 				locs = append(locs, locURL)
 			}
 		}

@@ -7,7 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/forria64/sever/internal/extract"
 	"github.com/forria64/sever/internal/fetch"
+	"github.com/forria64/sever/internal/pacing"
 	"github.com/forria64/sever/internal/signatures"
 	"github.com/forria64/sever/internal/store"
 )
@@ -18,7 +20,7 @@ type fakeMiner struct {
 	docs []store.Doc
 }
 
-func (m *fakeMiner) Page(_ context.Context, _ store.Page, _ Harvested) {}
+func (m *fakeMiner) Page(_ context.Context, _ store.Page, _ extract.Harvested) {}
 func (m *fakeMiner) Bundle(_ context.Context, _, _ string, _ []byte, _ int, _ bool, _ string) {
 }
 func (m *fakeMiner) SourceMap(_ context.Context, _ store.SourceMap, _ []byte) {}
@@ -59,16 +61,16 @@ func TestProbeDocPathsAttributesOffApexDoc(t *testing.T) {
 		MaxDocPaths: 5, RatePerSecond: 100, Burst: 10,
 	}, miner, nil, 0)
 
-	host := URLHost(target2.URL)
+	host := extract.URLHost(target2.URL)
 	_ = crawler.Crawl(context.Background(), host, target2.URL+"/")
 
 	if len(miner.docs) == 0 {
 		t.Fatal("doc path was not probed")
 	}
 	doc := miner.docs[0]
-	if doc.Hostname != URLHost(docServer.URL) {
+	if doc.Hostname != extract.URLHost(docServer.URL) {
 		t.Fatalf("doc attributed to %q, want the doc's own host %q",
-			doc.Hostname, URLHost(docServer.URL))
+			doc.Hostname, extract.URLHost(docServer.URL))
 	}
 	if doc.DocType != "pdf" {
 		t.Fatalf("doc type: got %q want pdf (from Content-Type)", doc.DocType)
@@ -95,7 +97,7 @@ func TestProbeDocPathsErrorConsumesBudget(t *testing.T) {
 		dropped.URL + "/a.pdf", dropped.URL + "/b.pdf", dropped.URL + "/c.pdf",
 	}
 	probed, skipped := crawler.probeDocPaths(
-		context.Background(), NewThrottle(100, 10, 0), "example.com", links, 1, nil)
+		context.Background(), pacing.NewThrottle(100, 10, 0), "example.com", links, 1, nil)
 	if probed != 1 {
 		t.Fatalf("probed %d, want 1 (failed fetches count against the budget)", probed)
 	}

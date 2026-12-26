@@ -15,7 +15,7 @@ const docResourceURI = "doc://sever/usage"
 //go:embed doc.md
 var usageDoc string
 
-// readDoc serves the embedded usage doctrine. It is pure: no fetches,
+// readDoc serves the embedded usage guide. It is pure: no fetches,
 // no store access, no locks.
 func (s *Server) readDoc(_ context.Context, _ *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
 	return &mcp.ReadResourceResult{

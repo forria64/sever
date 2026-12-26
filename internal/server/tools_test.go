@@ -283,17 +283,22 @@ func TestScoutStoresResearcherHeaders(t *testing.T) {
 	}
 }
 
-func TestLogsNoRunsReturnsEmpty(t *testing.T) {
+func TestLogsMissingTargetRefused(t *testing.T) {
 	h := newHarness(t)
-	res, out, err := h.server.logs(t.Context(), nil, logsInput{Domain: "nosuch.example.org"})
+	res, _, err := h.server.logs(t.Context(), nil, logsInput{Domain: "nosuch.example.org"})
 	if err != nil {
 		t.Fatalf("logs must not fail: %v", err)
 	}
-	if res != nil && res.IsError {
-		t.Fatalf("logs must not refuse: %+v", res)
+	if res == nil || !res.IsError {
+		t.Fatalf("missing target must refuse: %+v", res)
 	}
-	if len(out.Events) != 0 || out.NextCursor != nil {
-		t.Fatalf("events=%d next_cursor=%v, want empty", len(out.Events), out.NextCursor)
+	outcome := decodeOutcome(t, res)
+	if outcome == nil || outcome.Status != StatusRefused || outcome.Reason != ReasonNoRuns {
+		t.Fatalf("outcome = %+v, want refused/no_runs", outcome)
+	}
+	exists, err := h.st.Exists("nosuch.example.org")
+	if err != nil || exists {
+		t.Fatalf("logs created a target database: exists=%v err=%v", exists, err)
 	}
 }
 
@@ -301,7 +306,7 @@ func TestLogsNoRunsReturnsAgentEntries(t *testing.T) {
 	h := newHarness(t)
 	ctx := t.Context()
 	if _, _, err := h.server.logEvent(ctx, nil, logEventInput{
-		Domain: "example.com", Phase: "recon", Target: "api.example.com",
+		Domain: "example.com", Phase: "due-diligence", Target: "api.example.com",
 		Event: "reviewed scope", Observed: "flat wildcard allowed",
 	}); err != nil {
 		t.Fatalf("logEvent: %v", err)
@@ -410,7 +415,7 @@ func TestLogEventScopeUsesStoredAllowlist(t *testing.T) {
 		{"admin.example.com", store.LogScopeOutOfScope},
 	} {
 		_, out, err := h.server.logEvent(ctx, nil, logEventInput{
-			Domain: "example.com", Phase: "recon", Target: tc.target,
+			Domain: "example.com", Phase: "test", Target: tc.target,
 			Event: "probe", Observed: "none",
 		})
 		if err != nil {

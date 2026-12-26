@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -28,7 +29,7 @@ const (
 	ReasonUnknownSection    = "unknown_section"
 	ReasonConfirmRequired   = "confirm_required"
 	ReasonNoRuns            = "no_runs"
-	ReasonTransport         = "transport"
+	ReasonInternal          = "internal"
 )
 
 // ToolOutcome is the uniform shape every refused or failed tool call
@@ -48,10 +49,17 @@ func refusedResult(reason, domain, message string) *mcp.CallToolResult {
 	return outcomeResult(StatusRefused, reason, domain, message)
 }
 
-// failedResult builds the failure result; the underlying error text
-// is the message.
+// failedResult builds the generic failure result: the cause is logged
+// server-side and the client receives a fixed message.
 func failedResult(err error, domain string) *mcp.CallToolResult {
-	return outcomeResult(StatusFailed, ReasonTransport, domain, err.Error())
+	return failedResultWithMessage(err, domain, "internal failure; see server log")
+}
+
+// failedResultWithMessage logs the cause and returns a caller-supplied
+// safe message.
+func failedResultWithMessage(err error, domain, message string) *mcp.CallToolResult {
+	slog.Error("tool call failed", "domain", domain, "error", err)
+	return outcomeResult(StatusFailed, ReasonInternal, domain, message)
 }
 
 // outcomeResult packs the shape into the wire result. The SDK skips
