@@ -180,7 +180,7 @@ func TestSectionEnumeration(t *testing.T) {
 		"catch_all", "delta", "specs", "spec_routes", "api_versions",
 		"params", "id_shapes", "host_tags", "grammar", "resolution",
 		"headers", "cookies", "auth_headers", "sinks", "cats",
-		"enum_paths",
+		"researcher_headers", "enum_paths",
 	}
 	for _, section := range sections {
 		res, _, err := h.server.viewTarget(t.Context(), nil, viewTargetInput{
@@ -217,6 +217,68 @@ func TestUnknownSectionRefused(t *testing.T) {
 	}
 	if outcome.Domain != "example.com" {
 		t.Fatalf("outcome domain %q, want example.com", outcome.Domain)
+	}
+}
+
+func TestScoutStoresResearcherHeaders(t *testing.T) {
+	h := newHarness(t)
+	ctx := t.Context()
+	res, _, err := h.server.scout(ctx, nil, scoutInput{
+		Domain: "example.com",
+		ResearcherHeaders: []researcherHeaderInput{
+			{Name: "X-HackerOne-Research", Value: "h1username"},
+		},
+	})
+	if err != nil || (res != nil && res.IsError) {
+		t.Fatalf("scout with headers: res=%+v err=%v", res, err)
+	}
+	readHeaders := func() []store.ResearcherHeader {
+		t.Helper()
+		_, view, err := h.server.viewTarget(ctx, nil, viewTargetInput{
+			Domain: "example.com", Section: "researcher_headers", Limit: 10,
+		})
+		if err != nil || view == nil {
+			t.Fatalf("view researcher_headers: view=%+v err=%v", view, err)
+		}
+		raw, err := json.Marshal(view)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var decoded struct {
+			Rows []store.ResearcherHeader `json:"rows"`
+		}
+		if err := json.Unmarshal(raw, &decoded); err != nil {
+			t.Fatal(err)
+		}
+		return decoded.Rows
+	}
+	first := readHeaders()
+	if len(first) != 1 || first[0].Name != "X-HackerOne-Research" || first[0].Value != "h1username" {
+		t.Fatalf("stored headers = %+v", first)
+	}
+
+	if res, _, err := h.server.scout(ctx, nil, scoutInput{Domain: "example.com"}); err != nil ||
+		(res != nil && res.IsError) {
+		t.Fatalf("second scout: res=%+v err=%v", res, err)
+	}
+	second := readHeaders()
+	if len(second) != 1 || second[0].Name != first[0].Name || second[0].Value != first[0].Value {
+		t.Fatalf("headers did not survive omission: %+v", second)
+	}
+
+	invalid := newHarness(t)
+	res, _, err = invalid.server.scout(ctx, nil, scoutInput{
+		Domain: "example.com",
+		ResearcherHeaders: []researcherHeaderInput{
+			{Name: "Bad Header", Value: "x"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("invalid header scout: %v", err)
+	}
+	outcome := decodeOutcome(t, res)
+	if outcome == nil || outcome.Status != StatusRefused || outcome.Reason != ReasonInvalidHeaders {
+		t.Fatalf("outcome = %+v, want refused/invalid_headers", outcome)
 	}
 }
 

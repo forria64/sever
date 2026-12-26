@@ -12,7 +12,7 @@ config.
 - `scout` - start a background recon run for one target domain.
   Returns the run id immediately; results accumulate in the target
   database. A duplicate call on an active run returns the existing
-  run id and ignores new scope arguments. An optional `in_scope`
+  run id and ignores new arguments. An optional `in_scope`
   array carries the in-scope allowlist
   (hostnames and `*.wildcard` subdomains must be within the target
   apex; CIDR ranges may name any range), and an optional
@@ -23,7 +23,11 @@ config.
   takeover, scan, and no synthesized catch-all probes under an
   excluded wildcard branch; a force list cannot override scope. Both
   arrays empty reuses the target's last accepted scope, or the apex
-  default when none is stored.
+  default when none is stored. An optional `researcher_headers` array
+  carries `{ name, value }` identification headers stored with the
+  target; a non-empty list replaces the stored set and omitting it
+  reuses the stored set. Headers ride only hosts inside the accepted
+  scope.
 - `list_targets` - list stored target databases with the latest run's
   state (running, interrupted, completed) and freshness. The glance
   that says which targets exist and which are running.
@@ -95,7 +99,7 @@ config.
 `ips`, `pages`, `docs`, `bundles`, `endpoints`, `secrets`, `maps`,
 `routes`, `deps`, `forms`, `fields`, `versions`, `pulse`,
 `takeover`, `ports`, `mail`, `mail_records`, `cves`, `scope`,
-`source_health`, `catch_all`, `crawl_health`,
+`researcher_headers`, `source_health`, `catch_all`, `crawl_health`,
 `delta`, `specs`, `spec_routes`, `api_versions`, `params`,
 `id_shapes`, `host_tags`, `grammar`, `resolution`, `headers`,
 `cookies`, `auth_headers`, `sinks`, `cats`, `enum_paths`. The `query`
@@ -109,7 +113,8 @@ fields, and only newest in-scope bodies per URL are stored; `dns`
 includes rtype `redirect` rows carrying cross-host redirect targets. The
 `scope` section lists the accepted allowlist entries with their
 mode (`include`, `exclude`) and the run that set them; no rows means
-the apex default. New evidence sections: `specs` rows carry kind,
+the apex default. `researcher_headers` lists stored header names,
+values, and set run. New evidence sections: `specs` rows carry kind,
 format, spec_version, api_version, and route_count; `spec_routes`
 rows carry the route x method table with packed params and auth
 scheme names; `params` rows carry name, location (`query`, `path`,
@@ -192,8 +197,9 @@ the cancel survives.
 A refused or failed call returns one shape: `status` (`refused` when
 the server understood the call and declined it, `failed` when it
 tried and something broke), `reason` (`invalid_domain`,
-`invalid_scope`, `invalid_dir`, `invalid_input`, `invalid_vocabulary`,
-`unknown_section`, `confirm_required`, `no_runs`, `transport`), and a human-readable `message`.
+`invalid_scope`, `invalid_headers`, `invalid_dir`, `invalid_input`,
+`invalid_vocabulary`, `unknown_section`, `confirm_required`, `no_runs`,
+`transport`), and a human-readable `message`.
 Branch on the fields; never parse the message.
 
 ## Boundaries
@@ -206,7 +212,8 @@ Branch on the fields; never parse the message.
 - Out-of-scope hosts are recorded, never crawled, probed,
   takeover-tested, or scanned; exclusion also follows the resolved
   addresses, so a host inside an excluded CIDR range stays untouched.
-  Identity headers (operator config) ride in-scope traffic only.
+  Researcher headers are per-target, stored with the target, and ride
+  in-scope traffic only.
 - Port scanning only runs when nmap is present and enabled.
 - Headless rendering runs only when the render lane is enabled in
   config and a playwright driver plus browser binary are present;

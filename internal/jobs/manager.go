@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"golang.org/x/net/publicsuffix"
 
 	"github.com/forria64/sever/internal/config"
+	"github.com/forria64/sever/internal/fetch"
 	"github.com/forria64/sever/internal/scope"
 	"github.com/forria64/sever/internal/store"
 )
@@ -100,9 +102,9 @@ type Manager struct {
 	store  *store.Store
 	cfg    *config.Config
 	logger *slog.Logger
-	// TargetApexes feeds the shared fetch client's header predicate.
+	// TargetHeaders feeds the shared fetch client's header provider.
 	// The composition root wires it; nil disables registration.
-	TargetApexes TargetApexes
+	TargetHeaders TargetHeaders
 
 	mu      sync.Mutex
 	running map[Domain]*runHandle
@@ -138,12 +140,57 @@ type Runner interface {
 	) error
 }
 
-// TargetApexes registers the live target apexes with the shared fetch
-// client's header predicate. Nil (the test harness default) disables
-// the registration and no identity headers fire.
-type TargetApexes interface {
-	Add(apex string)
+// TargetHeaders registers the live per-target researcher headers with
+// the shared fetch client. Nil (the test harness default) disables
+// the registration and no researcher headers fire.
+type TargetHeaders interface {
+	Add(apex string, headers []fetch.Header, allowed func(host string) bool)
 	Remove(apex string)
+}
+
+// storedScopeMatcher rebuilds the accepted scope matcher from the
+// target's stored scope rows. The count is the number of stored
+// entries so callers can distinguish a resumed scope from the apex
+// default.
+func storedScopeMatcher(ctx context.Context, db *store.DB, apex string) (scope.Matcher, int, error) {
+	stored, err := db.ListScope(ctx, "", maxListRows)
+	if err != nil {
+		return scope.Matcher{}, 0, err
+	}
+	if len(stored) == 0 {
+		matcher, err := scope.Parse(nil, nil, apex)
+		return matcher, 0, err
+	}
+	includes := make([]string, 0, len(stored))
+	excludes := make([]string, 0, len(stored))
+	for _, row := range stored {
+		if row.Mode == string(scope.ModeExclude) {
+			excludes = append(excludes, row.Entry)
+			continue
+		}
+		includes = append(includes, row.Entry)
+	}
+	matcher, err := scope.Parse(includes, excludes, apex)
+	if err != nil {
+		return scope.Matcher{}, 0, fmt.Errorf("stored scope: %w", err)
+	}
+	return matcher, len(stored), nil
+}
+
+// acceptedScopeMatcher builds the matcher the run will use: explicit
+// scope input wins, otherwise stored rows, otherwise the apex default.
+func acceptedScopeMatcher(
+	ctx context.Context, db *store.DB, domain Domain, scopeIncludes, scopeExclude []string,
+) (scope.Matcher, error) {
+	apex, err := scope.ApexDomain(string(domain))
+	if err != nil {
+		return scope.Matcher{}, fmt.Errorf("apex for %s: %w", domain, err)
+	}
+	if len(scopeIncludes) > 0 || len(scopeExclude) > 0 {
+		return scope.Parse(scopeIncludes, scopeExclude, apex)
+	}
+	matcher, _, err := storedScopeMatcher(ctx, db, apex)
+	return matcher, err
 }
 
 // failSpawn closes out a run that died between StartRun and the
@@ -162,6 +209,7 @@ func (m *Manager) failSpawn(ctx context.Context, db *store.DB, runID int64) {
 // active run returns the existing run id, never a second run.
 func (m *Manager) Spawn(
 	ctx context.Context, runner Runner, input string, scopeIncludes, scopeExclude []string,
+	researcherHeaders []store.ResearcherHeader,
 ) (Domain, int64, error) {
 	domain, err := NormalizeDomain(input)
 	if err != nil {
@@ -209,6 +257,35 @@ func (m *Manager) Spawn(
 			return domain, 0, err
 		}
 	}
+	if len(researcherHeaders) > 0 {
+		if err := db.SetResearcherHeaders(ctx, researcherHeaders, runID); err != nil {
+			m.failSpawn(ctx, db, runID)
+			m.mu.Unlock()
+			return domain, 0, err
+		}
+	}
+	storedHeaders, err := db.ListAllResearcherHeaders(ctx)
+	if err != nil {
+		m.failSpawn(ctx, db, runID)
+		m.mu.Unlock()
+		return domain, 0, err
+	}
+	fetchHeaders := make([]fetch.Header, 0, len(storedHeaders))
+	for _, header := range storedHeaders {
+		fetchHeaders = append(fetchHeaders, fetch.Header{Name: header.Name, Value: header.Value})
+	}
+	scopeMatcher, err := acceptedScopeMatcher(ctx, db, domain, scopeIncludes, scopeExclude)
+	if err != nil {
+		m.failSpawn(ctx, db, runID)
+		m.mu.Unlock()
+		return domain, 0, err
+	}
+	allowedHeadersHost := func(host string) bool {
+		if addr, parseErr := netip.ParseAddr(host); parseErr == nil {
+			return scopeMatcher.MatchesIP(addr)
+		}
+		return scopeMatcher.MatchesHost(host)
+	}
 
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	done := make(chan struct{})
@@ -239,12 +316,11 @@ func (m *Manager) Spawn(
 
 		m.logger.Info("run started", "domain", string(domain), "run_id", runID)
 		// The apex registers for the run's lifetime so the shared
-		// client's header predicate carries identity headers on this
-		// target's hosts only. NormalizeDomain already promoted the
-		// domain to its apex.
-		if m.TargetApexes != nil {
-			m.TargetApexes.Add(string(domain))
-			defer m.TargetApexes.Remove(string(domain))
+		// client's header provider carries researcher headers only on
+		// hosts inside this target's accepted scope.
+		if m.TargetHeaders != nil && len(fetchHeaders) > 0 {
+			m.TargetHeaders.Add(string(domain), fetchHeaders, allowedHeadersHost)
+			defer m.TargetHeaders.Remove(string(domain))
 		}
 		err := runner.Run(runCtx, db, domain, runID, scopeIncludes, scopeExclude, Progress{
 			Store: db, RunID: runID, Logger: m.logger,

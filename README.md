@@ -52,13 +52,15 @@ The first six tools send the machine out and bring the evidence back; the last t
 
 ### Recon
 
-- `scout(domain, in_scope, out_of_scope)`: starts a background run for the target and returns the run id before the first result exists.
-  A duplicate call on an active run returns the existing run id and ignores new scope arguments; scope is fixed when a run starts.
+- `scout(domain, in_scope, out_of_scope, researcher_headers)`: starts a background run for the target and returns the run id before the first result exists.
+  A duplicate call on an active run returns the existing run id and ignores new arguments; scope and headers are fixed when a run starts.
   Both scope arguments are optional, and both empty reuses the target's last accepted scope or the apex default (the target apex and its subdomains) when no scope is stored.
   `in_scope` accepts exact hostnames, `*.wildcard` patterns under the target apex, and CIDR ranges.
   A non-empty include list replaces the apex default and touches the apex only when an exact entry names it.
   `out_of_scope` carves exclusions out of either scope; exclusion always wins, accepts any shape, and an exclude naming the apex is refused.
   Out-of-scope hosts are recorded and never crawled, pulsed, takeover-tested, or scanned.
+  `researcher_headers` is an optional list of `{ name, value }` identification headers stored with the target; a non-empty list replaces the stored set, while omitting it reuses the last stored set.
+  They ride only requests whose host is inside the target's accepted scope.
 
 - `list_targets()`: lists every stored target with its latest run state (`running`, `interrupted`, `completed`) and freshness.
   The glance that says what the machine remembers and what is still moving.
@@ -67,8 +69,9 @@ The first six tools send the machine out and bring the evidence back; the last t
   One domain per call; this is the polling surface for progress.
 
 - `view_target(domain, section, query, limit)`: returns SQL-backed slices over the target database.
-  Sections: `summary` (default), `subdomains`, `urls`, `dns`, `ips`, `pages`, `docs`, `bundles`, `endpoints`, `secrets`, `maps`, `routes`, `deps`, `forms`, `fields`, `versions`, `pulse`, `takeover`, `ports`, `mail`, `mail_records`, `cves`, `scope`, `source_health`, `catch_all`, `crawl_health`, `delta`, `specs`, `spec_routes`, `api_versions`, `params`, `id_shapes`, `host_tags`, `grammar`, `resolution`, `headers`, `cookies`, `auth_headers`, `sinks`, `cats`, and `enum_paths`.
+  Sections: `summary` (default), `subdomains`, `urls`, `dns`, `ips`, `pages`, `docs`, `bundles`, `endpoints`, `secrets`, `maps`, `routes`, `deps`, `forms`, `fields`, `versions`, `pulse`, `takeover`, `ports`, `mail`, `mail_records`, `cves`, `scope`, `researcher_headers`, `source_health`, `catch_all`, `crawl_health`, `delta`, `specs`, `spec_routes`, `api_versions`, `params`, `id_shapes`, `host_tags`, `grammar`, `resolution`, `headers`, `cookies`, `auth_headers`, `sinks`, `cats`, and `enum_paths`.
   The `scope` section lists accepted allowlist entries with their mode (`include`, `exclude`) and the run that set them; no rows means the apex default was in effect.
+  The `researcher_headers` section lists stored header names, values, and the run that set them.
   `delta` reports what appeared or changed in the latest run, with an optional `kind` narrowing it to one kind.
   Where supported, `query` filters rows by field substring; `limit` caps the row count.
 
@@ -224,10 +227,10 @@ Both follow one ownership contract: the binary owns a base layer and rewrites it
 Every limit is a config key, shipped with its default and a comment in the base `config/default.toml`.
 Non-finite values (`nan`, `inf`) fail startup.
 
-Identity headers are an operator concern.
-Some programs mandate researcher identification (for example HackerOne's `X-HackerOne-Research`), and the config takes an array of `{ name, value }` tables under `[identity] headers` in a separate operator file.
-The headers ride only traffic whose host belongs to a live target apex, never a third-party API read.
-A malformed name or value, control characters in the value, or a non-token name fails startup.
+Researcher headers are per-target data.
+Some programs mandate researcher identification (for example HackerOne's `X-HackerOne-Research`); pass `researcher_headers` as an array of `{ name, value }` objects on `scout`.
+The headers are stored with the target, reused when omitted on later runs, and ride only traffic whose host is inside that target's accepted scope, never a third-party API read.
+A malformed name or value, control characters in the value, or a duplicate name is refused with `invalid_headers`.
 
 Hardcoded laws stay out of config: the RFC 7208 10-lookup cap, the 20 DKIM selector probes, the 12-character secret preview truncation, the wildcard baseline label length, the pinned nmap port set and NSE scripts, the `utm_` dedup prefix, and the RE2-only regex rule.
 Operator patterns cannot introduce catastrophic backtracking.

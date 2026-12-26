@@ -76,27 +76,20 @@ func run() error {
 		return err
 	}
 
-	// Identity headers: the operator-configured researcher
-	// identification rides in-scope traffic only. The predicate is the
-	// register of live target apexes the manager maintains per run;
-	// third-party fetch paths (cve, ip, cidrs, scout sources) either
-	// bypass the client's Get* sites or fail the apex check.
-	targetApexes := fetch.NewTargetSet()
+	// Researcher headers are per-target data: the manager registers each
+	// live target's stored headers and accepted-scope predicate, and the
+	// shared client asks the register for headers by request host.
+	targetHeaders := fetch.NewTargetSet()
 
 	// One stdio fetch client for every stage: same-host redirects
 	// followed, cross-host recorded, self-redirects surface the
 	// sentinel the pulse classification keys on.
-	headers := make([]fetch.Header, 0, len(cfg.Identity.Headers))
-	for _, header := range cfg.Identity.Headers {
-		headers = append(headers, fetch.Header{Name: header.Name, Value: header.Value})
-	}
 	client := fetch.New(fetch.Config{
-		UserAgent:           userAgent,
-		Timeout:             secondsToDuration(cfg.Fetch.TimeoutSeconds),
-		MaxBodyBytes:        cfg.Fetch.MaxBodyBytes,
-		MaxRedirectHops:     cfg.Fetch.MaxRedirectHops,
-		Headers:             headers,
-		HeaderHostPredicate: targetApexes.CoversHost,
+		UserAgent:       userAgent,
+		Timeout:         secondsToDuration(cfg.Fetch.TimeoutSeconds),
+		MaxBodyBytes:    cfg.Fetch.MaxBodyBytes,
+		MaxRedirectHops: cfg.Fetch.MaxRedirectHops,
+		HeaderProvider:  targetHeaders.HeadersForHost,
 	})
 
 	// Dynamic proxy CIDR feeds: an adapter over the shared fetch
@@ -129,7 +122,7 @@ func run() error {
 	}
 
 	manager := jobs.NewManager(targetStore, cfg, logger)
-	manager.TargetApexes = targetApexes
+	manager.TargetHeaders = targetHeaders
 	if err := manager.Recover(); err != nil {
 		return fmt.Errorf("restart recovery: %w", err)
 	}

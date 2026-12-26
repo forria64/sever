@@ -77,6 +77,7 @@ func (h *harness) runOp(test op) error {
 	case "scout":
 		res, out, err := h.server.scout(context.Background(), nil, scoutInput{
 			Domain: test.Domain, InScope: test.InScope, OutOfScope: test.OutScope,
+			ResearcherHeaders: test.ResearcherHeaders,
 		})
 		if err != nil {
 			return err

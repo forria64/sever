@@ -267,28 +267,14 @@ func (r *StageRunner) resolveScope(
 			"%d includes, %d excludes", includes, excludes)
 		return matcher, nil
 	}
-	stored, err := db.ListScope(ctx, "", maxListRows)
+	matcher, storedCount, err := storedScopeMatcher(ctx, db, apex)
 	if err != nil {
 		return scope.Matcher{}, err
 	}
-	if len(stored) == 0 {
-		return scope.Parse(nil, nil, apex)
+	if storedCount > 0 {
+		progress.Logf(ctx, "scout", "info", target, "scope resumed",
+			"%d stored entries", storedCount)
 	}
-	includes := make([]string, 0, len(stored))
-	excludes := make([]string, 0, len(stored))
-	for _, row := range stored {
-		if row.Mode == string(scope.ModeExclude) {
-			excludes = append(excludes, row.Entry)
-			continue
-		}
-		includes = append(includes, row.Entry)
-	}
-	matcher, err := scope.Parse(includes, excludes, apex)
-	if err != nil {
-		return scope.Matcher{}, fmt.Errorf("stored scope: %w", err)
-	}
-	progress.Logf(ctx, "scout", "info", target, "scope resumed",
-		"%d stored entries", len(stored))
 	return matcher, nil
 }
 

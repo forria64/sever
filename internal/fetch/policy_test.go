@@ -185,12 +185,9 @@ func TestRedirectHopsCapped(t *testing.T) {
 }
 
 // TestSetIdentityHeadersAppliesAndGates pins the helper directly: the
-// headers attach when the predicate passes the URL's hostname and are
-// absent otherwise, with a nil predicate or empty header list inert.
+// provider supplies headers only for matching hosts and a nil provider
+// stays inert.
 func TestSetIdentityHeadersAppliesAndGates(t *testing.T) {
-	newClient := func(headers []Header, predicate func(string) bool) *Client {
-		return &Client{headers: headers, hostPredicate: predicate}
-	}
 	build := func(host string) *http.Request {
 		req, err := http.NewRequest(http.MethodGet, "https://"+host+"/", nil)
 		if err != nil {
@@ -198,9 +195,12 @@ func TestSetIdentityHeadersAppliesAndGates(t *testing.T) {
 		}
 		return req
 	}
-
-	client := newClient([]Header{{Name: "X-HackerOne-Research", Value: "h1username"}},
-		func(host string) bool { return host == "target.example.com" })
+	client := &Client{headerProvider: func(host string) []Header {
+		if host == "target.example.com" {
+			return []Header{{Name: "X-HackerOne-Research", Value: "h1username"}}
+		}
+		return nil
+	}}
 	req := build("target.example.com")
 	client.setIdentityHeaders(req)
 	if req.Header.Get("X-HackerOne-Research") != "h1username" {
@@ -213,14 +213,14 @@ func TestSetIdentityHeadersAppliesAndGates(t *testing.T) {
 		t.Fatal("third-party host must not carry the header")
 	}
 
-	inert := newClient([]Header{{Name: "X-HackerOne-Research", Value: "h1username"}}, nil)
+	inert := &Client{}
 	req = build("target.example.com")
 	inert.setIdentityHeaders(req)
 	if req.Header.Get("X-HackerOne-Research") != "" {
-		t.Fatal("nil predicate must stay inert")
+		t.Fatal("nil provider must stay inert")
 	}
 
-	noHeaders := newClient(nil, func(string) bool { return true })
+	noHeaders := &Client{headerProvider: func(string) []Header { return nil }}
 	req = build("target.example.com")
 	noHeaders.setIdentityHeaders(req)
 	if req.Header.Get("X-HackerOne-Research") != "" {
@@ -246,8 +246,9 @@ func TestIdentityHeadersRideThroughNew(t *testing.T) {
 	}
 	ride := New(Config{
 		UserAgent: "sever-test", Timeout: 5 * time.Second, MaxBodyBytes: 4096,
-		Headers:             []Header{{Name: "X-HackerOne-Research", Value: "h1username"}},
-		HeaderHostPredicate: func(string) bool { return true },
+		HeaderProvider: func(string) []Header {
+			return []Header{{Name: "X-HackerOne-Research", Value: "h1username"}}
+		},
 	})
 	if got := echo(ride); got != "h1username" {
 		t.Fatalf("New must wire identity headers onto requests: got %q", got)
@@ -258,39 +259,36 @@ func TestIdentityHeadersRideThroughNew(t *testing.T) {
 	}
 }
 
-// TestTargetSetCoversHost pins the apex membership: a live target's
-// apex and subdomains pass, foreign hosts and unparseable hosts fail,
-// and removal clears membership.
-func TestTargetSetCoversHost(t *testing.T) {
+// TestTargetSetHeadersForHost pins the per-target header lookup: a
+// live target's apex and allowed subdomains get a copy of its headers,
+// blocked or foreign hosts get none, and removal clears the entry.
+func TestTargetSetHeadersForHost(t *testing.T) {
 	targets := NewTargetSet()
-	targets.Add("example.com")
-	for _, host := range []string{"example.com", "shop.example.com"} {
-		if !targets.CoversHost(host) {
-			t.Fatalf("live target must cover %q", host)
+	headers := []Header{{Name: "X-HackerOne-Research", Value: "h1username"}}
+	allowed := func(host string) bool { return host != "blocked.example.com" }
+	targets.Add("example.com", headers, allowed)
+	for _, host := range []string{"example.com", "shop.example.com", "SHOP.example.com", "shop.EXAMPLE.com"} {
+		got := targets.HeadersForHost(host)
+		if len(got) != 1 || got[0] != headers[0] {
+			t.Fatalf("live target must return headers for %q: %+v", host, got)
 		}
 	}
-	for _, host := range []string{"other.org", "notexample.com"} {
-		if targets.CoversHost(host) {
-			t.Fatalf("foreign host %q must not be covered", host)
+	for _, host := range []string{"blocked.example.com", "other.org", "notexample.com", "192.0.2.9"} {
+		if got := targets.HeadersForHost(host); len(got) != 0 {
+			t.Fatalf("host %q must not receive headers: %+v", host, got)
 		}
 	}
-	// An IP literal yields a pseudo-apex ("2.9" under the PSL implicit
-	// star rule) that no target registers, so it never qualifies.
-	if targets.CoversHost("192.0.2.9") {
-		t.Fatal("IP literal must never be covered")
+	headers[0].Value = "mutated"
+	if got := targets.HeadersForHost("example.com"); got[0].Value != "h1username" {
+		t.Fatalf("TargetSet must copy registered headers: %+v", got)
 	}
-	// Case preservation in the derived apex must not break the lookup.
-	if !targets.CoversHost("SHOP.example.com") {
-		t.Fatal("uppercase host must still resolve to the registered apex")
-	}
-	// A mixed-case apex must find the register too: the caller
-	// lowercases the host before deriving the apex.
-	if !targets.CoversHost("shop.EXAMPLE.com") {
-		t.Fatal("mixed-case apex must still resolve to the registered apex")
+	targets.Add("inert.example", headers, nil)
+	if got := targets.HeadersForHost("inert.example"); len(got) != 0 {
+		t.Fatalf("nil predicate must stay inert: %+v", got)
 	}
 	targets.Remove("example.com")
-	if targets.CoversHost("shop.example.com") {
-		t.Fatal("removed apex must no longer be covered")
+	if got := targets.HeadersForHost("shop.example.com"); len(got) != 0 {
+		t.Fatalf("removed apex must return no headers: %+v", got)
 	}
 }
 

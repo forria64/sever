@@ -21,6 +21,7 @@ const (
 const (
 	ReasonInvalidDomain     = "invalid_domain"
 	ReasonInvalidScope      = "invalid_scope"
+	ReasonInvalidHeaders    = "invalid_headers"
 	ReasonInvalidDir        = "invalid_dir"
 	ReasonInvalidInput      = "invalid_input"
 	ReasonInvalidVocabulary = "invalid_vocabulary"

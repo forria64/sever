@@ -8,7 +8,7 @@ import (
 )
 
 // schemaVersion is the current store schema version.
-const schemaVersion = 5
+const schemaVersion = 6
 
 const schemaSQL = `
 CREATE TABLE IF NOT EXISTS schema_version (
@@ -231,6 +231,12 @@ CREATE TABLE IF NOT EXISTS scope (
 	kind        TEXT NOT NULL,
 	mode        TEXT NOT NULL DEFAULT 'include',
 	set_run_id  INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS researcher_headers (
+	name       TEXT NOT NULL COLLATE NOCASE PRIMARY KEY,
+	value      TEXT NOT NULL,
+	set_run_id INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS cves (
