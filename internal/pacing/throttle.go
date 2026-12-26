@@ -43,7 +43,10 @@ func (t *Throttle) Wait(ctx context.Context) error {
 		return context.Canceled
 	}
 	delay := reserve.Delay()
-	if delay > 0 && t.jitter > 0 {
+	if delay <= 0 {
+		return nil
+	}
+	if t.jitter > 0 {
 		// Package-level rand/v2 functions are safe for concurrent use:
 		// one Throttle is shared by all pulse workers.
 		jittered := time.Duration(float64(delay) * (1 + t.jitter*rand.Float64()))
@@ -57,13 +60,16 @@ func (t *Throttle) Wait(ctx context.Context) error {
 				return context.Canceled
 			}
 			delay = reserve.Delay()
+			if delay <= 0 {
+				return nil
+			}
 		}
 	}
-	defer reserve.Cancel()
-	if delay <= 0 {
-		return nil
+	if err := waitThrottle(ctx, delay); err != nil {
+		reserve.Cancel()
+		return err
 	}
-	return waitThrottle(ctx, delay)
+	return nil
 }
 
 func waitThrottle(ctx context.Context, delay time.Duration) error {

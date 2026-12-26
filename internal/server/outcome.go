@@ -29,7 +29,7 @@ const (
 	ReasonUnknownSection    = "unknown_section"
 	ReasonConfirmRequired   = "confirm_required"
 	ReasonNoRuns            = "no_runs"
-	ReasonTransport         = "transport"
+	ReasonInternal          = "internal"
 )
 
 // ToolOutcome is the uniform shape every refused or failed tool call
@@ -59,7 +59,7 @@ func failedResult(err error, domain string) *mcp.CallToolResult {
 // safe message.
 func failedResultWithMessage(err error, domain, message string) *mcp.CallToolResult {
 	slog.Error("tool call failed", "domain", domain, "error", err)
-	return outcomeResult(StatusFailed, ReasonTransport, domain, message)
+	return outcomeResult(StatusFailed, ReasonInternal, domain, message)
 }
 
 // outcomeResult packs the shape into the wire result. The SDK skips

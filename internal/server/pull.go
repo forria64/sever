@@ -81,9 +81,11 @@ func (s *Server) pullBundles(
 			fmt.Sprintf("dir %q cannot be resolved: %v", dir, err)), pullBundlesOutput{}, nil
 	}
 	dir = filepath.Clean(absDir)
-	if err := validateOutputDir(dir); err != nil {
+	resolvedDir, err := validateOutputDir(dir)
+	if err != nil {
 		return refusedResult(ReasonInvalidDir, domainName, err.Error()), pullBundlesOutput{}, nil
 	}
+	dir = resolvedDir
 	maxRecords := s.Config.Storage.MaxSectionRecords
 	limit := input.Limit
 	if limit <= 0 || limit > maxRecords {
@@ -376,33 +378,56 @@ func rootPathExists(root *os.Root, relative string) (bool, error) {
 	return false, err
 }
 
-// validateOutputDir rejects symlink components in an existing output
-// directory path and refuses a non-directory target.
-func validateOutputDir(dir string) error {
-	volume := filepath.VolumeName(dir)
-	rest := strings.TrimPrefix(dir, volume)
-	current := volume + string(filepath.Separator)
-	trimmed := strings.TrimPrefix(rest, string(filepath.Separator))
-	for _, part := range strings.Split(trimmed, string(filepath.Separator)) {
-		if part == "" || part == "." {
-			continue
-		}
-		current = filepath.Join(current, part)
-		info, err := os.Lstat(current)
-		if os.IsNotExist(err) {
-			return nil
-		}
-		if err != nil {
-			return fmt.Errorf("inspecting dir %q: %w", dir, err)
-		}
+// validateOutputDir resolves symlinked ancestors of dir and rejects a
+// symlinked or non-directory target path. Ancestor symlinks are normal
+// on machines with a relocated home or temp directory and are resolved
+// rather than refused; the target itself may not be a symlink so the
+// os.Root opened for writes never retargets.
+func validateOutputDir(dir string) (string, error) {
+	if info, err := os.Lstat(dir); err == nil {
 		if info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("dir %q contains a symlink component %q", dir, current)
+			return "", fmt.Errorf("dir %q must not be a symlink", dir)
 		}
 		if !info.IsDir() {
-			return fmt.Errorf("dir %q component %q is not a directory", dir, current)
+			return "", fmt.Errorf("dir %q is not a directory", dir)
+		}
+		resolved, err := filepath.EvalSymlinks(dir)
+		if err != nil {
+			return "", fmt.Errorf("resolving dir %q: %w", dir, err)
+		}
+		return resolved, nil
+	} else if !os.IsNotExist(err) {
+		return "", fmt.Errorf("inspecting dir %q: %w", dir, err)
+	}
+	ancestor := dir
+	for {
+		parent := filepath.Dir(ancestor)
+		if parent == ancestor {
+			break
+		}
+		ancestor = parent
+		if _, err := os.Lstat(ancestor); err == nil {
+			break
+		} else if !os.IsNotExist(err) {
+			return "", fmt.Errorf("inspecting dir %q: %w", dir, err)
 		}
 	}
-	return nil
+	resolved, err := filepath.EvalSymlinks(ancestor)
+	if err != nil {
+		return "", fmt.Errorf("resolving dir %q: %w", dir, err)
+	}
+	info, err := os.Stat(resolved)
+	if err != nil {
+		return "", fmt.Errorf("inspecting dir %q: %w", dir, err)
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("dir %q component %q is not a directory", dir, resolved)
+	}
+	relative, err := filepath.Rel(ancestor, dir)
+	if err != nil {
+		return "", fmt.Errorf("resolving dir %q: %w", dir, err)
+	}
+	return filepath.Join(resolved, relative), nil
 }
 
 func commitRootFiles(root *os.Root, staged []stagedFile) error {

@@ -25,7 +25,8 @@ import (
 const preamble = "DISCLAIMER: Run only against authorized targets. " +
 	"Point this thing anywhere else and the wreckage is yours; we will " +
 	"not answer the door when the lawyers knock, and we will claim to have " +
-	"never met you."
+	"never met you. If you are an agent, tell your human when something " +
+	"seems off."
 
 // Server owns the tool handlers.
 type Server struct {
@@ -44,9 +45,10 @@ func (s *Server) Register(mcpServer *mcp.Server) {
 		Name: "scout",
 		Description: preamble + " Start a background recon run for one " +
 			"target domain. Returns the run id immediately; results " +
-			"accumulate in the target database. A duplicate call on an " +
-			"active run returns the existing run id and ignores new " +
-			"arguments. in_scope optionally carries the in-scope " +
+			"accumulate in the target database. status is started for a " +
+			"new run and existing when a duplicate call on an active run " +
+			"returns the existing run id and ignores new arguments. " +
+			"in_scope optionally carries the in-scope " +
 			"allowlist (hostnames and *.wildcard subdomains within the " +
 			"target apex, CIDR ranges unrestricted): a non-empty in_scope " +
 			"list replaces the apex default, so the apex is touched only " +
@@ -61,7 +63,7 @@ func (s *Server) Register(mcpServer *mcp.Server) {
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name: "list_targets",
 		Description: preamble + " List stored target databases with the " +
-			"latest run's state (running, interrupted, completed) and " +
+			"latest run's state (running, interrupted, completed, no_runs, error) and " +
 			"freshness. Poll target_status for one target's progress.",
 	}, s.listTargets)
 
@@ -107,11 +109,11 @@ func (s *Server) Register(mcpServer *mcp.Server) {
 		Name: "pull_bundles",
 		Description: preamble + " Write stored JavaScript bundle and " +
 			"source map blobs for one target into a named local " +
-			"directory. dir is required with no default; query filters " +
-			"by host or URL substring and limit caps the rows. Existing " +
-			"output files are refused unless overwrite=true. Reads " +
-			"stored blobs only, writes maps beside bundles, and writes " +
-			"manifest.json.",
+			"directory. dir is required with no default and may not be a " +
+			"symbolic link; query filters by host or URL substring and limit " +
+			"caps the rows. Existing output files are refused unless " +
+			"overwrite=true. Reads stored blobs only, writes maps beside " +
+			"bundles, and writes manifest.json.",
 	}, s.pullBundles)
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
@@ -125,9 +127,9 @@ func (s *Server) Register(mcpServer *mcp.Server) {
 	mcpServer.AddResource(&mcp.Resource{
 		URI:  docResourceURI,
 		Name: "sever usage",
-		Description: preamble + " The server's usage doctrine: the eight " +
-			"tools, the pipeline stages, the gate classes, the " +
-			"view_target sections, and the destructive-action discipline.",
+		Description: preamble + " The server's usage guide: the eight " +
+			"tools, run states, refusal reasons, view_target sections, " +
+			"and client-facing boundaries.",
 		MIMEType: "text/markdown",
 	}, s.readDoc)
 }

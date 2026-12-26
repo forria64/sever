@@ -33,7 +33,7 @@ flowchart TB
     cmd["cmd/sever: entrypoint + composition root"]:::existing
     server["internal/server: eight MCP tool handlers"]:::existing
     jobs["internal/jobs: run lifecycle"]:::existing
-    stages["pipeline stages: scout, ip, catchall, surface, spec, enum, pulse, takeover, nmap, cve"]:::existing
+    stages["pipeline stages: scout, ip, gate, catchall, surface, spec, enum, pulse, takeover, nmap, cve"]:::existing
     render["internal/render: optional headless render lane"]:::existing
     foundations["shared foundations: gate, scope, cidrs, signatures, store, fetch, config"]:::existing
 
@@ -59,7 +59,7 @@ The seam between jobs and stages is the `jobs.Runner` interface; tests substitut
 
 ### Run lifecycle and data flow
 
-A run drives stages in fixed order, each reporting progress through `jobs.Progress` into the same database:
+A run drives stages in fixed order, each reporting progress through `stagekit.Progress` into the same database:
 
 1. `scout` - passive fan-out: subdomain enumeration, search-engine dorks, archive URLs, DNS sweep and wildcard baseline, mail posture, RDAP; sources upsert incrementally.
 2. `ip` - attribution via PTR, Cymru ASN, Cloudflare fronting, Shodan InternetDB, and RIPEstat expansion; typed NXDOMAIN classifies as `nxdomain`, other failures or empty answers as `error`, and only `resolves` addresses proceed.

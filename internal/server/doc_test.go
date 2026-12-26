@@ -56,7 +56,7 @@ func TestDocResourceCarriesUsageContract(t *testing.T) {
 		"confirm=true", "overwrite=true", "no_runs", "invalid_domain",
 		"invalid_scope", "invalid_headers", "invalid_dir", "invalid_input",
 		"invalid_vocabulary", "unknown_section", "confirm_required",
-		"`transport`", "`next_cursor`", "`done/total`", "`researcher_headers`",
+		"`internal`", "`next_cursor`", "`ts`", "`done/total`", "`researcher_headers`",
 		"recorded, never crawled", "never parse the message",
 	} {
 		if !strings.Contains(text, want) {
@@ -66,7 +66,7 @@ func TestDocResourceCarriesUsageContract(t *testing.T) {
 	for _, forbidden := range []string{
 		"The reading loop", "Start there; drill", "Column notes",
 		"`BlobHash`", "`SizeBytes`", "`Rendered` flag", "baseline_status",
-		"tlsrpt", "default.toml", "signatures/",
+		"tlsrpt", "default.toml", "signatures/", "`transport`", "timestamp", "blobs",
 	} {
 		if strings.Contains(text, forbidden) {
 			t.Fatalf("doc carries forbidden non-usage content %q", forbidden)
