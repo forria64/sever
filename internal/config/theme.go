@@ -138,32 +138,59 @@ func LoadTheme(configDir, name string) (ThemeFile, error) {
 	if !themeNamePattern.MatchString(name) {
 		return ThemeFile{}, fmt.Errorf("tui.theme_name %q is not a valid theme name", name)
 	}
+	themesDir := ThemesDir(configDir)
+	root, err := os.OpenRoot(themesDir)
+	if err != nil {
+		return ThemeFile{}, fmt.Errorf("opening %s: %w", themesDir, err)
+	}
+	defer func() { _ = root.Close() }()
+
 	var theme ThemeFile
 	if err := decodeThemeTOML(defaultThemeTOML, &theme, "embedded default theme"); err != nil {
 		return ThemeFile{}, err
 	}
-	basePath := filepath.Join(ThemesDir(configDir), name+".toml")
-	if _, err := os.Stat(basePath); err != nil {
+	baseName := name + ".toml"
+	basePath := filepath.Join(themesDir, baseName)
+	if _, err := root.Stat(baseName); err != nil {
 		return ThemeFile{}, fmt.Errorf("reading %s: %w", basePath, err)
 	}
-	if err := decodeThemeFile(basePath, &theme); err != nil {
+	baseContent, err := root.ReadFile(baseName)
+	if err != nil {
+		return ThemeFile{}, fmt.Errorf("reading %s: %w", basePath, err)
+	}
+	if err := decodeThemeContent(string(baseContent), basePath, &theme); err != nil {
 		return ThemeFile{}, err
 	}
-	overlayDir := filepath.Join(ThemesDir(configDir), name)
-	entries, err := os.ReadDir(overlayDir)
+	overlayDir := filepath.Join(themesDir, name)
+	overlayHandle, err := root.Open(name)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return ThemeFile{}, fmt.Errorf("reading %s: %w", overlayDir, err)
 	}
 	var overlays []string
-	for _, entry := range entries {
-		if entry.IsDir() || filepath.Ext(entry.Name()) != ".toml" {
-			continue
+	if err == nil {
+		entries, readErr := overlayHandle.ReadDir(-1)
+		closeErr := overlayHandle.Close()
+		if readErr != nil {
+			return ThemeFile{}, fmt.Errorf("reading %s: %w", overlayDir, readErr)
 		}
-		overlays = append(overlays, filepath.Join(overlayDir, entry.Name()))
+		if closeErr != nil {
+			return ThemeFile{}, fmt.Errorf("closing %s: %w", overlayDir, closeErr)
+		}
+		for _, entry := range entries {
+			if entry.IsDir() || filepath.Ext(entry.Name()) != ".toml" {
+				continue
+			}
+			overlays = append(overlays, filepath.Join(name, entry.Name()))
+		}
 	}
 	sort.Strings(overlays)
-	for _, path := range overlays {
-		if err := decodeThemeFile(path, &theme); err != nil {
+	for _, rel := range overlays {
+		path := filepath.Join(themesDir, rel)
+		content, err := root.ReadFile(rel)
+		if err != nil {
+			return ThemeFile{}, fmt.Errorf("reading %s: %w", path, err)
+		}
+		if err := decodeThemeContent(string(content), path, &theme); err != nil {
 			return ThemeFile{}, err
 		}
 	}
@@ -175,14 +202,6 @@ func LoadTheme(configDir, name string) (ThemeFile, error) {
 
 func decodeThemeTOML(content string, theme *ThemeFile, label string) error {
 	return decodeThemeContent(content, label, theme)
-}
-
-func decodeThemeFile(path string, theme *ThemeFile) error {
-	content, err := os.ReadFile(path)
-	if err != nil {
-		return fmt.Errorf("reading %s: %w", path, err)
-	}
-	return decodeThemeContent(string(content), path, theme)
 }
 
 func decodeThemeContent(content, label string, theme *ThemeFile) error {

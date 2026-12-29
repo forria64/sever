@@ -398,6 +398,7 @@ func TestRecordingMinerReplacesBundlesAndMapsAndCleansOldBlobs(t *testing.T) {
 	if rows[0].BlobHash == oldHash {
 		t.Fatalf("bundle body was not replaced: %+v", rows[0])
 	}
+	replacedHash := rows[0].BlobHash
 	if err := db.CheckBlob(oldHash); err == nil {
 		t.Fatal("old bundle blob survived replacement")
 	}
@@ -407,8 +408,11 @@ func TestRecordingMinerReplacesBundlesAndMapsAndCleansOldBlobs(t *testing.T) {
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("ListBundles after failure = %+v, %v", rows, err)
 	}
-	if rows[0].BlobHash != "" {
-		t.Fatalf("failed fetch left blob reference: %+v", rows[0])
+	if rows[0].BlobHash != replacedHash || rows[0].Error != "fetch failed" {
+		t.Fatalf("failed fetch must preserve last good blob: %+v", rows[0])
+	}
+	if err := db.CheckBlob(replacedHash); err != nil {
+		t.Fatalf("last good blob missing after failed fetch: %v", err)
 	}
 
 	miner.SourceMap(ctx, store.SourceMap{
@@ -430,11 +434,11 @@ func TestRecordingMinerReplacesBundlesAndMapsAndCleansOldBlobs(t *testing.T) {
 	if err != nil || len(maps) != 1 {
 		t.Fatalf("ListSourceMaps after non-2xx = %+v, %v", maps, err)
 	}
-	if maps[0].BlobHash != "" {
-		t.Fatalf("non-2xx map stored blob: %+v", maps[0])
+	if maps[0].BlobHash != mapHash {
+		t.Fatalf("non-2xx map must preserve last good blob: %+v", maps[0])
 	}
-	if err := db.CheckBlob(mapHash); err == nil {
-		t.Fatal("old map blob survived non-2xx replacement")
+	if err := db.CheckBlob(mapHash); err != nil {
+		t.Fatalf("last good map blob missing after non-2xx: %v", err)
 	}
 	miner.SourceMap(ctx, store.SourceMap{
 		BundleURL: "https://www.example.com/app.js",

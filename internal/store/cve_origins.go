@@ -61,7 +61,7 @@ func (d *DB) UpsertCVEOrigins(ctx context.Context, origins []CVEOrigin, runID in
 			     WHEN cve_origins.evidence_url = '' THEN excluded.evidence_url
 			     WHEN excluded.evidence_url = '' THEN cve_origins.evidence_url
 			     WHEN excluded.evidence_url < cve_origins.evidence_url THEN excluded.evidence_url
-			     ELSE cve_origins.evidence_url END`, 
+			     ELSE cve_origins.evidence_url END`,
 			origin.CVEID, origin.OriginKind, origin.OriginKey, origin.Product,
 			origin.Version, origin.Source, origin.EvidenceURL, runID, runID)
 		if err != nil {

@@ -57,10 +57,12 @@ func renderTableDeltas(
 
 	render := tableRender{}
 	header := "  "
+	previousBare := true
 	for i, column := range columns {
-		if i > 0 && !columns[i-1].Bare && !column.Bare {
+		if i > 0 && !previousBare && !column.Bare {
 			header += " | "
 		}
+		previousBare = column.Bare
 		if column.Bare {
 			header += spaces(column.Width)
 			continue
@@ -93,8 +95,9 @@ func renderTableDeltas(
 			line.WriteString(prefix)
 		}
 		columnStart := 2
+		previousBare = true
 		for i, column := range columns {
-			if i > 0 && !columns[i-1].Bare && !column.Bare {
+			if i > 0 && !previousBare && !column.Bare {
 				color := theme.Muted
 				if rowIndex == cursor {
 					color = theme.Accent
@@ -102,6 +105,7 @@ func renderTableDeltas(
 				line.WriteString(theme.render(color, " | "))
 				columnStart += 3
 			}
+			previousBare = column.Bare
 			raw := sanitizeText(row[column.Key])
 			label := padRight(truncateDisplay(raw, column.Width), column.Width)
 			if safe, ok := safeURL(strings.TrimSpace(raw)); ok {

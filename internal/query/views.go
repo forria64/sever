@@ -145,20 +145,20 @@ type RunView struct {
 
 // SummaryView is the target-level summary payload.
 type SummaryView struct {
-	Domain                string                   `json:"domain"`
-	Apex                  string                   `json:"apex"`
-	ResearcherHeaders     []store.ResearcherHeader `json:"researcher_headers"`
-	Scope                 []store.ScopeEntry       `json:"scope"`
-	ScopeImplicitDefault  bool                     `json:"scope_implicit_default"`
-	Run                   *RunView                 `json:"run,omitempty"`
-	Counts                EvidenceCounts           `json:"counts"`
-	CountsTruncated       bool                     `json:"counts_truncated,omitempty"`
-	DeltaCounts           []store.DeltaKindCount   `json:"delta_counts"`
-	MailFindings          []store.MailFinding      `json:"mail_findings"`
-	MailRecords           []store.MailRecord       `json:"mail_records"`
-	CatchAll              []store.CatchAll         `json:"catch_all"`
-	Cats                  []store.CatRow           `json:"cats"`
-	Truncated             bool                     `json:"truncated,omitempty"`
+	Domain               string                   `json:"domain"`
+	Apex                 string                   `json:"apex"`
+	ResearcherHeaders    []store.ResearcherHeader `json:"researcher_headers"`
+	Scope                []store.ScopeEntry       `json:"scope"`
+	ScopeImplicitDefault bool                     `json:"scope_implicit_default"`
+	Run                  *RunView                 `json:"run,omitempty"`
+	Counts               EvidenceCounts           `json:"counts"`
+	CountsTruncated      bool                     `json:"counts_truncated,omitempty"`
+	DeltaCounts          []store.DeltaKindCount   `json:"delta_counts"`
+	MailFindings         []store.MailFinding      `json:"mail_findings"`
+	MailRecords          []store.MailRecord       `json:"mail_records"`
+	CatchAll             []store.CatchAll         `json:"catch_all"`
+	Cats                 []store.CatRow           `json:"cats"`
+	Truncated            bool                     `json:"truncated,omitempty"`
 }
 
 // EvidenceCounts is the in-scope evidence count set for Summary.

@@ -9,7 +9,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/forria64/sever/internal/query"
-	"github.com/forria64/sever/internal/store"
 )
 
 func TestPlainModeFrameEmitsNoEscapeBytes(t *testing.T) {
@@ -162,7 +161,8 @@ func TestDetailRowsNormalizeTimestampsWithoutDeltaMarker(t *testing.T) {
 	if !strings.HasPrefix(joined, "  Checked=") {
 		t.Fatalf("unselected detail row prefix = %q", joined)
 	}
-	if strings.Contains(joined, "T00:25") || !strings.Contains(joined, formatTimestampString("2026-12-27T00:25:10.3242Z")) {
+	normalizedTimestamp := formatTimestampString("2026-12-27T00:25:10.3242Z")
+	if strings.Contains(joined, "T00:25") || !strings.Contains(joined, normalizedTimestamp) {
 		t.Fatalf("detail row timestamp not normalized: %q", joined)
 	}
 	selected := detailRowLines(theme, &row, true, 80, 0)
@@ -248,7 +248,7 @@ func TestSummaryOmitsRunCountsAndDeltaCountsAndRunPickerLoads(t *testing.T) {
 			StartedAt: "2026-12-27T00:25:10Z",
 		},
 		Counts:      query.EvidenceCounts{Hosts: 3, IPs: 2, URLs: 9},
-		DeltaCounts: []store.DeltaKindCount{{Kind: "host", Count: 4}},
+		DeltaCounts: []query.DeltaKindCount{{Kind: "host", Count: 4}},
 	}, 120)
 	joined := strings.Join(lines, "\n")
 	for _, omitted := range []string{"Latest run", "Evidence counts", "Delta counts"} {

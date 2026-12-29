@@ -96,10 +96,10 @@ type specParameter struct {
 // SpecProbeResult carries the findings and coverage counts from one
 // probe pass.
 type SpecProbeResult struct {
-	Findings        []SpecFinding
-	HostsProbed     int
-	HostsSkipped    int
-	PathsSkipped    int
+	Findings         []SpecFinding
+	HostsProbed      int
+	HostsSkipped     int
+	PathsSkipped     int
 	RoutesSkipped    int
 	ParamsSkipped    int
 	EndpointsSkipped int

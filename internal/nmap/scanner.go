@@ -46,7 +46,7 @@ type BinaryScanner struct {
 	// ScanMode: ScanModeAuto (SYN with connect fallback), ScanModeSyn,
 	// or ScanModeConnect (forced modes never fall back).
 	ScanMode ScanMode
-	mu sync.Mutex
+	mu       sync.Mutex
 	// availOK and availDetail cache a successful binary probe so
 	// repeated Available calls do not re-run nmap --version or the SYN
 	// privilege probe.

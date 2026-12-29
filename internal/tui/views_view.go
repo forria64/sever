@@ -825,17 +825,6 @@ func summaryWrapped(theme Theme, pieces []summaryPiece, width int, prefix, conti
 	return out
 }
 
-// wrapStyledLine wraps one plain line to the display width and styles
-// every wrapped segment, so long evidence lines continue instead of
-// being trimmed with an ellipsis.
-func wrapStyledLine(theme Theme, token ThemeToken, line string, width int) []string {
-	out := make([]string, 0, 1)
-	for _, segment := range wrapDisplay(line, width) {
-		out = append(out, theme.render(token, segment))
-	}
-	return out
-}
-
 func (m *App) renderLogsViewBody(layout frameLayout, lines []string) ([]string, []hitRegion) {
 	lines, hits := m.renderLogsContent(layout, lines)
 	if m.detail.logs.searchEditing {

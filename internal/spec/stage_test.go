@@ -25,7 +25,10 @@ type specTestProgress struct {
 
 func (p *specTestProgress) SetStage(context.Context, string, int, int) {}
 
-func (p *specTestProgress) Logf(_ context.Context, _ string, level string, _ string, event string, format string, args ...any) {
+func (p *specTestProgress) Logf(
+	_ context.Context, _ string, level string, _ string, event string,
+	format string, args ...any,
+) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.events = append(p.events, level+" "+event+" "+fmt.Sprintf(format, args...))

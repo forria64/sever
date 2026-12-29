@@ -127,7 +127,9 @@ func TestCountedExtractorsNonPositiveCapDisables(t *testing.T) {
 		Pattern: regexp.MustCompile(`jquery-([0-9.]+)\.min\.js`),
 	}}
 	for _, cap := range []int{0, -1} {
-		if hits, skipped := ExtractEndpointsCounted(body, sets, cap, func(string) bool { return true }); len(hits) != 0 || skipped != 0 {
+		if hits, skipped := ExtractEndpointsCounted(
+			body, sets, cap, func(string) bool { return true },
+		); len(hits) != 0 || skipped != 0 {
 			t.Fatalf("endpoints cap %d: hits=%d skipped=%d", cap, len(hits), skipped)
 		}
 		if names, skipped := ExtractAuthHeaderHintsCounted(body, sets, cap); len(names) != 0 || skipped != 0 {

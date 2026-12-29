@@ -9,11 +9,12 @@ import (
 // Read-model aliases keep consumers such as the TUI on the query
 // package's shared read contract instead of importing store directly.
 type (
-	LogEvent   = store.LogEvent
-	LogRef     = store.LogRef
-	Run        = store.Run
-	ScopeEntry = store.ScopeEntry
-	MailRecord = store.MailRecord
+	LogEvent       = store.LogEvent
+	LogRef         = store.LogRef
+	Run            = store.Run
+	ScopeEntry     = store.ScopeEntry
+	MailRecord     = store.MailRecord
+	DeltaKindCount = store.DeltaKindCount
 )
 
 // Log source values mirror the store vocabulary for readers.

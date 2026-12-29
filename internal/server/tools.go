@@ -307,7 +307,7 @@ type viewTargetInput struct {
 	IP      string `json:"ip,omitempty" jsonschema:"ip detail selector for ips"`
 	Group   string `json:"group,omitempty" jsonschema:"detail group key for hosts or ips"`
 	Query   string `json:"query,omitempty" jsonschema:"optional substring search"`
-	Cursor  int64  `json:"cursor,omitempty" jsonschema:"last seen event id for logs, or row offset for a selected detail group"`
+	Cursor  int64  `json:"cursor,omitempty" jsonschema:"last seen event id for logs, or row offset for a detail group"`
 	Limit   int    `json:"limit,omitempty" jsonschema:"row cap, up to the high cap"`
 }
 
