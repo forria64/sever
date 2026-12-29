@@ -9,6 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/forria64/sever/internal/query"
+	"github.com/forria64/sever/internal/store"
 )
 
 func TestPlainModeFrameEmitsNoEscapeBytes(t *testing.T) {
@@ -200,7 +201,7 @@ func TestDetailTruncationNoticeIsRendered(t *testing.T) {
 	}
 }
 
-func TestLogsTableShowsObservedRefsAndWarnsOnDroppedColumns(t *testing.T) {
+func TestLogsTableOmitsDetailFieldsAndWarnsOnDroppedColumns(t *testing.T) {
 	app := loadedDetailApp(t)
 	app.detail.section = "logs"
 	app.detail.logs.allGen = 1
@@ -208,16 +209,16 @@ func TestLogsTableShowsObservedRefsAndWarnsOnDroppedColumns(t *testing.T) {
 		domain: "example.com", gen: 1,
 		view: query.LogsView{Events: []query.LogEvent{{
 			ID: 1, TS: "2026-12-27T00:25:10Z", Source: "agent", RunID: 7,
-			Host: "api.example.com", Event: "probe",
-			Detail: "observed detail", Refs: []query.LogRef{{Kind: "url", Value: "https://api.example.com/"}},
+			Host: strings.Repeat("a", 60) + ".example.com", Event: "probe",
+			Scope: "in-scope", Detail: "observed detail", Refs: []query.LogRef{{Kind: "url", Value: "https://api.example.com/"}},
 		}}},
 		at: time.Now(),
 	})
 	app.width = 220
 	wide, _ := app.renderFrame()
 	for _, column := range []string{"Observed", "Refs", "Run"} {
-		if !strings.Contains(sanitizeText(wide), column) {
-			t.Fatalf("wide logs table missing %q:\n%s", column, sanitizeText(wide))
+		if strings.Contains(sanitizeText(wide), column) {
+			t.Fatalf("logs table must not show detail field %q:\n%s", column, sanitizeText(wide))
 		}
 	}
 	app.width = 90
@@ -225,9 +226,20 @@ func TestLogsTableShowsObservedRefsAndWarnsOnDroppedColumns(t *testing.T) {
 	if !strings.Contains(sanitizeText(narrow), "columns hidden") {
 		t.Fatalf("narrow logs table missing hidden-column warning:\n%s", sanitizeText(narrow))
 	}
+	app.width = 220
+	app.Update(specialKey(tea.KeyEnter))
+	if !app.detail.recordOpen {
+		t.Fatal("enter did not open the log record card")
+	}
+	detail, _ := app.renderFrame()
+	for _, field := range []string{"Observed", "Refs", "Run", "observed detail"} {
+		if !strings.Contains(sanitizeText(detail), field) {
+			t.Fatalf("log record detail missing %q:\n%s", field, sanitizeText(detail))
+		}
+	}
 }
 
-func TestSummaryRendersLatestRunAndRunPickerLoads(t *testing.T) {
+func TestSummaryOmitsRunCountsAndDeltaCountsAndRunPickerLoads(t *testing.T) {
 	app := loadedDetailApp(t)
 	lines := app.summaryViewLines(query.SummaryView{
 		Domain: "example.com",
@@ -235,18 +247,21 @@ func TestSummaryRendersLatestRunAndRunPickerLoads(t *testing.T) {
 			ID: 7, State: "completed", Stage: "surface",
 			StartedAt: "2026-12-27T00:25:10Z",
 		},
+		Counts:      query.EvidenceCounts{Hosts: 3, IPs: 2, URLs: 9},
+		DeltaCounts: []store.DeltaKindCount{{Kind: "host", Count: 4}},
 	}, 120)
 	joined := strings.Join(lines, "\n")
-	if !strings.Contains(joined, "Latest run") || !strings.Contains(joined, "run") ||
-		!strings.Contains(joined, "7") || !strings.Contains(joined, "completed") ||
-		!strings.Contains(joined, "stage") || !strings.Contains(joined, "surface") {
-		t.Fatalf("summary missing latest run block: %q", joined)
+	for _, omitted := range []string{"Latest run", "Evidence counts", "Delta counts"} {
+		if strings.Contains(joined, omitted) {
+			t.Fatalf("summary must not render %q: %q", omitted, joined)
+		}
 	}
 	if strings.Contains(joined, "Source health") {
 		t.Fatalf("summary must not render source health: %q", joined)
 	}
 	svc := &fakeService{runs: []query.Run{{ID: 7}, {ID: 6}}}
 	app = newTestApp(t, svc)
+	app.screen = screenDetail
 	app.detail = newDetailState("example.com")
 	app.detail.logs.runsGen = 7
 	msgs := runCmd(loadRunsCmd(context.Background(), svc, "example.com", app.detail.logs.runsGen))

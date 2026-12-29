@@ -16,14 +16,21 @@ type columnSpec struct {
 var preferredColumns = map[string][]string{
 	"targets": {"State", "Domain", "Started"},
 	"hosts":   {"Host", "Class"},
-	"logs":    {"Time", "Source", "Phase", "Scope", "Target", "Run", "Event", "Observed", "Refs"},
+	"logs":    {"Time", "Source", "Phase", "Scope", "Target", "Event"},
 	"ips":     {"IP", "ASN"},
+}
+
+var hiddenColumns = map[string]map[string]bool{
+	"logs": {"Run": true, "Observed": true, "Refs": true},
 }
 
 func columnsForSection(section string, rows []tableRow, width int) ([]columnSpec, int) {
 	keySet := map[string]bool{}
 	for _, row := range rows {
 		for key := range row {
+			if hiddenColumns[section][key] {
+				continue
+			}
 			keySet[key] = true
 		}
 	}
@@ -69,12 +76,6 @@ func columnsForSection(section string, rows []tableRow, width int) ([]columnSpec
 			maxCap = 48
 		case "Event":
 			maxCap = 160
-		case "Observed":
-			maxCap = 80
-		case "Refs":
-			maxCap = 48
-		case "Run":
-			maxCap = 8
 		}
 		if maxWidth > maxCap {
 			maxWidth = maxCap
@@ -88,13 +89,10 @@ func columnsForSection(section string, rows []tableRow, width int) ([]columnSpec
 	available := width - 2
 	if tableWidth(columns) > available {
 		for i := range columns {
-			if columns[i].Key != "Event" && columns[i].Key != "Observed" && columns[i].Key != "Refs" {
+			if columns[i].Key != "Event" {
 				continue
 			}
 			minimum := 12
-			if columns[i].Key != "Event" {
-				minimum = 8
-			}
 			if columns[i].Width <= minimum {
 				continue
 			}

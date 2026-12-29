@@ -631,33 +631,6 @@ func (m *App) summaryViewLines(view query.SummaryView, width int) []string {
 	accentBold := theme.Accent
 	accentBold.Bold = true
 	var lines []string
-	lines = summarySectionHeader(lines, theme, "Latest run", "")
-	if view.Run == nil {
-		lines = append(lines, theme.render(theme.Muted, "  none"))
-	} else {
-		stateText := statusIconGlyph(view.Run.State, "") + " " + sanitizeText(view.Run.State)
-		lines = append(lines, summaryKeyValue(theme, "run", int64Text(view.Run.ID), 9, accentBold, width)...)
-		lines = append(lines, summaryKeyValue(theme, "state", stateText, 9, statusColor(theme, view.Run.State), width)...)
-		lines = append(lines, summaryKeyValue(theme, "stage", sanitizeText(view.Run.Stage), 9, theme.Text, width)...)
-		lines = append(lines, summaryKeyValue(theme, "started", formatTimestampString(view.Run.StartedAt), 9, theme.Text, width)...)
-		if view.Run.FinishedAt != "" {
-			lines = append(lines, summaryKeyValue(theme, "finished", formatTimestampString(view.Run.FinishedAt), 9, theme.Text, width)...)
-		}
-	}
-	lines = summarySectionHeader(lines, theme, "Evidence counts", "")
-	metrics := []summaryMetric{
-		{"hosts", intText(view.Counts.Hosts)},
-		{"ips", intText(view.Counts.IPs)},
-		{"urls", intText(view.Counts.URLs)},
-		{"endpoints", intText(view.Counts.Endpoints)},
-		{"secrets", intText(view.Counts.Secrets)},
-		{"specs", intText(view.Counts.Specs)},
-		{"cves", intText(view.Counts.CVEs)},
-	}
-	lines = append(lines, summaryMetricLines(theme, metrics, accentBold, width)...)
-	if view.CountsTruncated {
-		m.addWarning("evidence counts truncated")
-	}
 	lines = summarySectionHeader(lines, theme, "Headers used", "("+intText(len(view.ResearcherHeaders))+")")
 	if len(view.ResearcherHeaders) == 0 {
 		lines = append(lines, theme.render(theme.Muted, "  none"))
@@ -785,25 +758,12 @@ func (m *App) summaryViewLines(view query.SummaryView, width int) []string {
 	if view.Truncated {
 		m.addWarning("summary truncated by row cap")
 	}
-	if len(view.DeltaCounts) > 0 {
-		lines = summarySectionHeader(lines, theme, "Delta counts", "("+intText(len(view.DeltaCounts))+")")
-		deltaMetrics := make([]summaryMetric, 0, len(view.DeltaCounts))
-		for _, row := range view.DeltaCounts {
-			deltaMetrics = append(deltaMetrics, summaryMetric{sanitizeText(row.Kind), intText(row.Count)})
-		}
-		lines = append(lines, summaryMetricLines(theme, deltaMetrics, accentBold, width)...)
-	}
 	return lines
 }
 
 type summaryPiece struct {
 	text  string
 	token ThemeToken
-}
-
-type summaryMetric struct {
-	label string
-	value string
 }
 
 func summarySectionHeader(lines []string, theme Theme, title, detail string) []string {
@@ -815,62 +775,6 @@ func summarySectionHeader(lines []string, theme Theme, title, detail string) []s
 		head += theme.render(theme.Muted, "  "+detail)
 	}
 	return append(lines, head)
-}
-
-func summaryKeyValue(theme Theme, label, value string, labelWidth int, token ThemeToken, width int) []string {
-	labelText := padRight(label, labelWidth) + "  "
-	continuation := strings.Repeat(" ", 2+labelWidth+2)
-	pieces := []summaryPiece{{labelText, theme.Muted}, {value, token}}
-	return summaryWrapped(theme, pieces, width, "  ", continuation)
-}
-
-func summaryMetricLines(theme Theme, metrics []summaryMetric, valueToken ThemeToken, width int) []string {
-	if len(metrics) == 0 {
-		return nil
-	}
-	const indent = "  "
-	const separator = "  ·  "
-	sepWidth := displayWidth(separator)
-	available := width - displayWidth(indent)
-	if available < 1 {
-		available = 1
-	}
-	metricWidth := func(metric summaryMetric) int {
-		return displayWidth(metric.label) + 1 + displayWidth(metric.value)
-	}
-	var rows [][]summaryMetric
-	var current []summaryMetric
-	currentWidth := 0
-	for _, metric := range metrics {
-		mWidth := metricWidth(metric)
-		if len(current) > 0 && currentWidth+sepWidth+mWidth > available {
-			rows = append(rows, current)
-			current = nil
-			currentWidth = 0
-		}
-		current = append(current, metric)
-		currentWidth += mWidth
-		if len(current) > 1 {
-			currentWidth += sepWidth
-		}
-	}
-	if len(current) > 0 {
-		rows = append(rows, current)
-	}
-	var out []string
-	for _, row := range rows {
-		pieces := make([]summaryPiece, 0, len(row)*3)
-		for i, metric := range row {
-			if i > 0 {
-				pieces = append(pieces, summaryPiece{separator, theme.Muted})
-			}
-			pieces = append(pieces,
-				summaryPiece{metric.label + " ", theme.Muted},
-				summaryPiece{metric.value, valueToken})
-		}
-		out = append(out, summaryWrapped(theme, pieces, width, indent, "    ")...)
-	}
-	return out
 }
 
 func summaryWrapped(theme Theme, pieces []summaryPiece, width int, prefix, continuation string) []string {
