@@ -4,10 +4,11 @@
 GO ?= go
 export GOTOOLCHAIN ?= local
 GOLANGCI ?= golangci-lint
+GOVULNCHECK ?= govulncheck
 
-.PHONY: check check-full import-boundary fmt vet lint tidy-check build test
+.PHONY: check check-full import-boundary fmt vet lint tidy-check build test vulncheck
 
-check: build vet lint tidy-check test
+check: build vet lint tidy-check test vulncheck
 	@echo "check: all gates green"
 
 build:
@@ -25,24 +26,48 @@ tidy-check:
 test:
 	$(GO) test ./...
 
+vulncheck:
+	$(GOVULNCHECK) ./...
+
 fmt:
 	$(GO) fmt ./...
 
 import-boundary:
 	@echo "checking import boundaries"
-	@! $(GO) list -f '{{join .Imports "\n"}}{{"\n"}}{{join .TestImports "\n"}}{{"\n"}}{{join .XTestImports "\n"}}' ./internal/jobs | grep -q 'sever/internal/server' || { \
-		echo "internal/jobs must not import internal/server"; exit 1; \
-	}
-	@for pkg in scout gate catchall ip surface takeover nmap cve extract spec enum pulse pacing stagekit; do \
-		if $(GO) list -f '{{join .Imports "\n"}}{{"\n"}}{{join .TestImports "\n"}}{{"\n"}}{{join .XTestImports "\n"}}' ./internal/$$pkg | grep -q 'sever/internal/jobs'; then \
-			echo "internal/$$pkg must not import internal/jobs"; exit 1; \
+	@set -eu; \
+	go_list() { \
+		if ! out=$$($(GO) list -f '{{join .Imports "\n"}}{{"\n"}}{{join .TestImports "\n"}}{{"\n"}}{{join .XTestImports "\n"}}' "./internal/$$1"); then \
+			echo "import-boundary: go list failed for internal/$$1" >&2; \
+			exit 1; \
 		fi; \
-	done
-	@for pkg in signatures config; do \
-		if $(GO) list -f '{{join .Imports "\n"}}{{"\n"}}{{join .TestImports "\n"}}{{"\n"}}{{join .XTestImports "\n"}}' ./internal/$$pkg | grep -q 'sever/internal/'; then \
-			echo "internal/$$pkg must import nothing internal"; exit 1; \
+		printf '%s\n' "$$out"; \
+	}; \
+	reject() { \
+		files=$$(go_list "$$1") || exit 1; \
+		if printf '%s\n' "$$files" | grep -q "$$2"; then \
+			echo "$$3"; \
+			exit 1; \
 		fi; \
-	done
-	@echo "import boundaries ok"
+	}; \
+	check_allowlist() { \
+		files=$$(go_list "$$1") || exit 1; \
+		if printf '%s\n' "$$files" | grep -E 'sever/internal/' | grep -vE "$$2" | grep -q .; then \
+			echo "$$3"; \
+			exit 1; \
+		fi; \
+	}; \
+	reject jobs 'sever/internal/server' 'internal/jobs must not import internal/server'; \
+	for pkg in discovery gate catchall ip surface takeover nmap cve extract spec enum pulse pacing stagekit query cidrs fetch scope store; do \
+		reject "$$pkg" 'sever/internal/jobs' "internal/$$pkg must not import internal/jobs"; \
+	done; \
+	for pkg in query tui; do \
+		reject "$$pkg" 'sever/internal/server' "internal/$$pkg must not import internal/server"; \
+	done; \
+	for pkg in signatures config; do \
+		reject "$$pkg" 'sever/internal/' "internal/$$pkg must import nothing internal"; \
+	done; \
+	check_allowlist render '^github\.com/forria64/sever/internal/(config|fetch)$$' 'internal/render may import only internal/config and internal/fetch'; \
+	check_allowlist tui '^github\.com/forria64/sever/internal/(jobs|query)$$' 'internal/tui may import only internal/jobs and internal/query'; \
+	echo "import boundaries ok"
 
 check-full: check import-boundary

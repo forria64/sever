@@ -29,7 +29,7 @@
     "domain": "example.com",
     "want": {
       "state": "running",
-      "stage": "scout",
+      "stage": "discovery",
       "total": 0
     }
   },
@@ -51,10 +51,10 @@
     }
   },
   {
-    "name": "view_subdomains_slice",
+    "name": "view_hosts_slice",
     "tool": "view_target",
     "domain": "example.com",
-    "section": "subdomains",
+    "section": "hosts",
     "limit": 10,
     "want": {
       "rows": 0
@@ -93,37 +93,37 @@
     "tool": "logs",
     "domain": "nosuch.example.org",
     "want": {
-      "events": 0
+      "outcome_status": "refused",
+      "outcome_reason": "no_runs"
     }
   },
   {
-    "name": "view_source_health_slice",
+    "name": "view_ips_slice",
     "tool": "view_target",
     "domain": "example.com",
-    "section": "source_health",
+    "section": "ips",
     "limit": 20,
     "want": {
       "rows": 0
     }
   },
   {
-    "name": "view_catch_all_slice",
+    "name": "view_summary_slice",
     "tool": "view_target",
     "domain": "example.com",
-    "section": "catch_all",
-    "limit": 20,
+    "section": "summary",
     "want": {
-      "rows": 0
+      "domain": "example.com"
     }
   },
   {
-    "name": "view_delta_slice",
+    "name": "view_logs_slice",
     "tool": "view_target",
     "domain": "example.com",
-    "section": "delta",
+    "section": "logs",
     "limit": 20,
     "want": {
-      "rows": 0
+      "view_events": 0
     }
   }
 ]

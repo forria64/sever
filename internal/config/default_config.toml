@@ -14,12 +14,47 @@
 # not - no API keys, no exploits, no dark patterns. It just decides how
 # hard and how fast the machinery breathes.
 
+[mcp]
+
+# Serve the MCP stdio transport when sever starts with no subcommand.
+enabled = true
+
+[tui]
+
+# Serve the terminal evidence browser over loopback SSH when sever
+# starts with no subcommand. An explicit `sever tui` runs regardless.
+enabled = true
+
+# auto | light | dark; auto asks the terminal for its background color.
+theme = "auto"
+
+# Theme file selected from <config dir>/themes/<theme_name>.toml; the
+# base file must declare name = "<theme_name>". Operator overlays live
+# under <config dir>/themes/<theme_name>/*.toml and decode
+# lexicographically on top: scalars replace, arrays replace, categories
+# merge per key. Color syntax is validated; contrast is not.
+theme_name = "default"
+
+# Loopback SSH listener for the TUI; auth is absent, so non-loopback
+# hosts are refused at config validation. Enabled by default; loopback
+# blocks remote hosts only, and any local user or process can read
+# stored targets through the listener.
+ssh_enabled = true
+ssh_listen = "127.0.0.1:23234"
+
+# Absolute path to the SSH host key; empty uses <data dir>/ssh_host_ed25519.
+# The parent directory must already exist as a real directory owned by
+# the current user with no group or world write permission; the key is
+# created owner-only (0600) and must stay a regular owner-only file.
+# Surrounding whitespace, '..', NUL, and '$' are rejected.
+ssh_host_key_path = ""
+
 [jobs]
 
 # One background run at a time; raise to run several targets in parallel.
 max_concurrent_jobs = 1
 
-[scout]
+[discovery]
 
 # DNS budget for permutation resolution, one unit per candidate name.
 max_resolution_queries = 10000
@@ -130,8 +165,14 @@ max_bundles_per_host = 100
 max_chunks_per_bundle = 200
 max_endpoints_per_source = 2000
 max_secrets_per_source = 100
+
+# Per-source bundle dependency and route caps.
+max_deps_per_source = 200
+max_routes_per_source = 100
 max_sitemaps_per_host = 100
 max_forms_per_page = 100
+# Cap on unique field names reconstructed per client-rendered form lead.
+max_form_fields_per_form = 100
 max_custom_fields = 100
 max_custom_field_matches = 1000
 
@@ -221,8 +262,11 @@ bundle_body_max_bytes = 67108864
 # larger than page bodies, so they get their own cap.
 source_map_body_max_bytes = 67108864
 
-# Default row cap and log tail when the tool caller omits them.
+# Default row caps and log tail when the tool caller omits them.
+# default_detail_group_limit caps each host and IP detail group in
+# the overview; a selected group uses default_view_limit and can page.
 default_view_limit = 50
+default_detail_group_limit = 20
 default_log_tail = 50
 
 [gate]
@@ -315,6 +359,11 @@ keep_runs = 5
 # text. Entries over the cap are refused, never truncated.
 max_entry_bytes = 8192
 
+# Maximum characters for one agent entry's event line. The event states
+# what was done in one short sentence; findings and returned data belong
+# in observed. Entries over the cap are refused, never truncated.
+max_event_chars = 75
+
 # Maximum typed evidence references per agent entry.
 max_refs = 50
 
@@ -329,9 +378,6 @@ max_section_records = 5000
 # target. Once full, new bodies are skipped while metadata mining
 # continues, and the run log records one warning per run.
 max_blob_bytes_per_target = 4294967296
-
-# Row cap for derived evidence scans (grammar and API-version summaries).
-max_evidence_scan_rows = 100000
 
 [nmap]
 

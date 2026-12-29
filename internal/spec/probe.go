@@ -96,13 +96,14 @@ type specParameter struct {
 // SpecProbeResult carries the findings and coverage counts from one
 // probe pass.
 type SpecProbeResult struct {
-	Findings        []SpecFinding
-	HostsProbed     int
-	HostsSkipped    int
-	PathsSkipped    int
-	RoutesSkipped   int
-	ParamsSkipped   int
-	BodiesTruncated int
+	Findings         []SpecFinding
+	HostsProbed      int
+	HostsSkipped     int
+	PathsSkipped     int
+	RoutesSkipped    int
+	ParamsSkipped    int
+	EndpointsSkipped int
+	BodiesTruncated  int
 }
 
 // ProbeSpecs probes the signature-listed spec paths on the supplied
@@ -201,7 +202,7 @@ func ProbeSpecs(
 			// is relative to the spec's host, which already passed
 			// the scope predicate above. Mining happens either way.
 			specHost := host
-			finding.Endpoints = extract.ExtractEndpoints(
+			findings, endpointsSkipped := extract.ExtractEndpointsCounted(
 				fetched.Body, sigs, limits.MaxRoutes, func(endpoint string) bool {
 					if inScope == nil {
 						return true
@@ -211,6 +212,8 @@ func ProbeSpecs(
 					}
 					return inScope(specHost)
 				})
+			finding.Endpoints = findings
+			result.EndpointsSkipped += endpointsSkipped
 			result.Findings = append(result.Findings, finding)
 		}
 		result.HostsProbed++

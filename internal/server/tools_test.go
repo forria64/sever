@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -9,6 +10,15 @@ import (
 
 	"github.com/forria64/sever/internal/store"
 )
+
+func boolPtr(v bool) *bool { return &v }
+
+func optionalBool(v bool) *bool {
+	if !v {
+		return nil
+	}
+	return &v
+}
 
 func newWireSession(t *testing.T) *mcp.ClientSession {
 	t.Helper()
@@ -65,7 +75,6 @@ func TestRefusalShapeOnWire(t *testing.T) {
 		Arguments: map[string]any{
 			"domain":  "example.com",
 			"section": "wallet",
-			"kind":    "",
 			"query":   "",
 			"limit":   5,
 		},
@@ -113,31 +122,52 @@ func TestPullBundlesMissingDirRejectedOnWire(t *testing.T) {
 func TestViewTargetBundlesAndMapsExposeBlobFields(t *testing.T) {
 	h := newHarness(t)
 	seedPullAssets(t, h.st)
-	for _, section := range []string{"bundles", "maps"} {
-		_, view, err := h.server.viewTarget(t.Context(), nil, viewTargetInput{
-			Domain: "example.com", Section: section,
-		})
-		if err != nil || view == nil {
-			t.Fatalf("view %s = %v, %v", section, view, err)
+	_, view, err := h.server.viewTarget(t.Context(), nil, viewTargetInput{
+		Domain: "example.com", Section: "hosts", Host: "www.example.com",
+	})
+	if err != nil {
+		t.Fatalf("view host detail = %v, %v", view, err)
+	}
+	raw, err := json.Marshal(view)
+	if err != nil {
+		t.Fatalf("marshal host detail: %v", err)
+	}
+	var decoded struct {
+		Host struct {
+			Groups []struct {
+				Name string `json:"name"`
+				Rows []struct {
+					Values map[string]string `json:"values"`
+				} `json:"rows"`
+			} `json:"groups"`
+		} `json:"host"`
+	}
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("decode host detail: %v", err)
+	}
+	want := map[string][]string{
+		"Bundles":     {"BlobHash", "Size"},
+		"Source maps": {"BundleURL", "MapURL"},
+	}
+	found := map[string]bool{}
+	for _, group := range decoded.Host.Groups {
+		fields, ok := want[group.Name]
+		if !ok {
+			continue
 		}
-		raw, err := json.Marshal(view)
-		if err != nil {
-			t.Fatalf("marshal %s: %v", section, err)
+		found[group.Name] = true
+		if len(group.Rows) != 1 {
+			t.Fatalf("%s rows = %+v", group.Name, group.Rows)
 		}
-		var decoded struct {
-			Rows []map[string]any `json:"rows"`
-		}
-		if err := json.Unmarshal(raw, &decoded); err != nil {
-			t.Fatalf("decode %s: %v", section, err)
-		}
-		if len(decoded.Rows) != 1 {
-			t.Fatalf("%s rows = %+v", section, decoded.Rows)
-		}
-		for _, field := range []string{"BlobHash", "SizeBytes"} {
-			value, present := decoded.Rows[0][field]
-			if !present || value == nil || value == "" {
-				t.Fatalf("%s row missing %s: %+v", section, field, decoded.Rows[0])
+		for _, field := range fields {
+			if value := group.Rows[0].Values[field]; value == "" {
+				t.Fatalf("%s row missing %s: %+v", group.Name, field, group.Rows[0].Values)
 			}
+		}
+	}
+	for name := range want {
+		if !found[name] {
+			t.Fatalf("host detail missing group %q", name)
 		}
 	}
 }
@@ -154,13 +184,84 @@ func TestRenderSummaryShape(t *testing.T) {
 	if err != nil {
 		t.Fatalf("view summary: %v", err)
 	}
-	for key := range map[string]bool{
-		"domain": true, "subdomains": true, "urls": true,
-		"pages": true, "ips": true, "run_id": true, "state": true,
+	normalized := normalizeMap(t, out)
+	summary, ok := normalized["summary"].(map[string]any)
+	if !ok {
+		t.Fatalf("summary payload missing: %v", normalized)
+	}
+	for _, key := range []string{
+		"domain", "apex", "researcher_headers", "scope", "scope_implicit_default",
+		"run", "mail_findings", "mail_records", "catch_all", "cats",
 	} {
-		if _, present := out[key]; !present {
-			t.Fatalf("summary key %q missing: %v", key, out)
+		if _, present := summary[key]; !present {
+			t.Fatalf("summary key %q missing: %v", key, summary)
 		}
+	}
+	for _, key := range []string{"source_health", "source_health_truncated"} {
+		if _, present := summary[key]; present {
+			t.Fatalf("summary key %q must not be present: %v", key, summary)
+		}
+	}
+}
+
+func TestViewTargetHostIPAndLogCursorPaths(t *testing.T) {
+	h := newHarness(t)
+	ctx := t.Context()
+	db, err := h.st.Open(ctx, "example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if err := db.UpsertSubdomain(ctx, "api.example.com", []string{"test"}, now, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpsertDNS(ctx, "api.example.com", "A", "203.0.113.7", 0, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		res, out, err := h.server.logEvent(ctx, nil, logEventInput{
+			Domain: "example.com", Phase: "test", Target: "api.example.com",
+			Event: "probe", Observed: "ok",
+		})
+		if err != nil || (res != nil && res.IsError) || out.ID == 0 {
+			t.Fatalf("seed log %d: res=%+v out=%+v err=%v", i, res, out, err)
+		}
+	}
+	res, hostOut, err := h.server.viewTarget(ctx, nil, viewTargetInput{
+		Domain: "example.com", Section: "hosts", Host: "api.example.com",
+	})
+	if err != nil || (res != nil && res.IsError) || hostOut.Host == nil {
+		t.Fatalf("host detail: res=%+v out=%+v err=%v", res, hostOut, err)
+	}
+	if len(hostOut.Host.Groups) == 0 {
+		t.Fatalf("host detail groups empty: %+v", hostOut.Host)
+	}
+	res, ipOut, err := h.server.viewTarget(ctx, nil, viewTargetInput{
+		Domain: "example.com", Section: "ips", IP: "203.0.113.7",
+	})
+	if err != nil || (res != nil && res.IsError) || ipOut.IP == nil || len(ipOut.IP.Groups) == 0 {
+		t.Fatalf("ip detail: res=%+v out=%+v err=%v", res, ipOut, err)
+	}
+	res, firstLogs, err := h.server.viewTarget(ctx, nil, viewTargetInput{
+		Domain: "example.com", Section: "logs", Limit: 1,
+	})
+	if err != nil || (res != nil && res.IsError) || firstLogs.Logs == nil || len(firstLogs.Logs.Events) != 1 {
+		t.Fatalf("first logs page: res=%+v out=%+v err=%v", res, firstLogs, err)
+	}
+	if firstLogs.Logs.NextCursor == nil {
+		t.Fatal("logs page missing next cursor")
+	}
+	res, secondLogs, err := h.server.viewTarget(ctx, nil, viewTargetInput{
+		Domain: "example.com", Section: "logs", Cursor: *firstLogs.Logs.NextCursor, Limit: 1,
+	})
+	if err != nil || (res != nil && res.IsError) || secondLogs.Logs == nil || len(secondLogs.Logs.Events) != 1 {
+		t.Fatalf("second logs page: res=%+v out=%+v err=%v", res, secondLogs, err)
+	}
+	if firstLogs.Logs.Events[0].ID <= secondLogs.Logs.Events[0].ID {
+		t.Fatalf("cursor did not page older: %+v %+v", firstLogs.Logs.Events, secondLogs.Logs.Events)
 	}
 }
 
@@ -172,20 +273,13 @@ func TestSectionEnumeration(t *testing.T) {
 	}
 	// Every section the handler accepts; the list must track the
 	// viewTarget switch.
-	sections := []string{
-		"summary", "subdomains", "urls", "dns", "ips", "pages", "docs",
-		"bundles", "endpoints", "secrets", "maps", "routes", "deps",
-		"forms", "fields", "versions", "pulse", "takeover", "ports",
-		"mail", "mail_records", "cves", "source_health", "crawl_health",
-		"catch_all", "delta", "specs", "spec_routes", "api_versions",
-		"params", "id_shapes", "host_tags", "grammar", "resolution",
-		"headers", "cookies", "auth_headers", "sinks", "cats",
-		"researcher_headers", "enum_paths",
-	}
+	sections := []string{"hosts", "ips", "summary", "logs"}
 	for _, section := range sections {
-		res, _, err := h.server.viewTarget(t.Context(), nil, viewTargetInput{
-			Domain: "example.com", Section: section, Limit: 5,
-		})
+		input := viewTargetInput{Domain: "example.com", Section: section}
+		if section != "summary" {
+			input.Limit = 5
+		}
+		res, _, err := h.server.viewTarget(t.Context(), nil, input)
 		if err != nil {
 			t.Fatalf("section %s: %v", section, err)
 		}
@@ -196,6 +290,21 @@ func TestSectionEnumeration(t *testing.T) {
 			outcome := decodeOutcome(t, res)
 			t.Fatalf("section %s returned an error result: %s/%s",
 				section, outcome.Status, outcome.Reason)
+		}
+	}
+	for _, old := range []string{"bundles", "maps", "researcher_headers"} {
+		res, _, err := h.server.viewTarget(t.Context(), nil, viewTargetInput{
+			Domain: "example.com", Section: old,
+		})
+		if err != nil {
+			t.Fatalf("old section %s: %v", old, err)
+		}
+		if res == nil || !res.IsError {
+			t.Fatalf("old section %s must refuse: %+v", old, res)
+		}
+		outcome := decodeOutcome(t, res)
+		if outcome == nil || outcome.Status != StatusRefused || outcome.Reason != ReasonUnknownSection {
+			t.Fatalf("old section %s outcome = %+v, want refused/unknown_section", old, outcome)
 		}
 	}
 }
@@ -236,22 +345,24 @@ func TestScoutStoresResearcherHeaders(t *testing.T) {
 	readHeaders := func() []store.ResearcherHeader {
 		t.Helper()
 		_, view, err := h.server.viewTarget(ctx, nil, viewTargetInput{
-			Domain: "example.com", Section: "researcher_headers", Limit: 10,
+			Domain: "example.com", Section: "summary",
 		})
-		if err != nil || view == nil {
-			t.Fatalf("view researcher_headers: view=%+v err=%v", view, err)
+		if err != nil {
+			t.Fatalf("view summary: view=%+v err=%v", view, err)
 		}
 		raw, err := json.Marshal(view)
 		if err != nil {
 			t.Fatal(err)
 		}
 		var decoded struct {
-			Rows []store.ResearcherHeader `json:"rows"`
+			Summary struct {
+				ResearcherHeaders []store.ResearcherHeader `json:"researcher_headers"`
+			} `json:"summary"`
 		}
 		if err := json.Unmarshal(raw, &decoded); err != nil {
 			t.Fatal(err)
 		}
-		return decoded.Rows
+		return decoded.Summary.ResearcherHeaders
 	}
 	first := readHeaders()
 	if len(first) != 1 || first[0].Name != "X-HackerOne-Research" || first[0].Value != "h1username" {
@@ -530,8 +641,8 @@ func TestLogsFiltersAndPaging(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AddLogEvent(ctx, run1, base, "scout", "info",
-		"old.example.com", "old event", "old detail"); err != nil {
+	if err := db.AddLogEvent(ctx, run1, base, "discovery", "info",
+		"old.example.org", "old event", "old detail"); err != nil {
 		t.Fatal(err)
 	}
 	run2, err := db.StartRun(ctx, base.Add(time.Hour))
@@ -563,21 +674,25 @@ func TestLogsFiltersAndPaging(t *testing.T) {
 	}
 
 	defaults := read(logsInput{})
-	if len(defaults.Events) != 2 {
-		t.Fatalf("default events = %+v, want run2 plus agent", defaults.Events)
+	if len(defaults.Events) != 3 {
+		t.Fatalf("default events = %+v, want both server runs plus agent", defaults.Events)
 	}
 	if defaults.Events[0].Source != store.LogSourceAgent ||
-		defaults.Events[1].Event != "crawl failed" {
+		!strings.HasSuffix(defaults.Events[1].Event, "crawl failed") ||
+		!strings.HasSuffix(defaults.Events[2].Event, "old event") {
 		t.Fatalf("default order = %+v", defaults.Events)
 	}
 
-	if got := read(logsInput{Source: "server"}); len(got.Events) != 1 || got.Events[0].Event != "crawl failed" {
+	if got := read(logsInput{Source: "server"}); len(got.Events) != 2 ||
+		!strings.HasSuffix(got.Events[0].Event, "crawl failed") ||
+		!strings.HasSuffix(got.Events[1].Event, "old event") {
 		t.Fatalf("source server = %+v", got.Events)
 	}
-	if got := read(logsInput{Source: "server", AllRuns: true}); len(got.Events) != 2 {
+	if got := read(logsInput{Source: "server", AllRuns: boolPtr(true)}); len(got.Events) != 2 {
 		t.Fatalf("all_runs source server = %+v", got.Events)
 	}
-	if got := read(logsInput{Run: run1}); len(got.Events) != 2 || got.Events[1].Event != "old event" {
+	if got := read(logsInput{Run: run1}); len(got.Events) != 2 ||
+		!strings.HasSuffix(got.Events[1].Event, "old event") {
 		t.Fatalf("run filter = %+v", got.Events)
 	}
 
@@ -587,12 +702,12 @@ func TestLogsFiltersAndPaging(t *testing.T) {
 		want  int
 	}{
 		{"phase", logsInput{Phase: "test"}, 1},
-		{"stage", logsInput{Stage: "surface"}, 1},
-		{"level", logsInput{Level: "warn"}, 1},
-		{"scope", logsInput{Scope: "in-scope"}, 1},
+		{"query marker", logsInput{Query: "[surface] [warn]"}, 1},
+		{"scope in scope", logsInput{Scope: "in-scope"}, 2},
+		{"scope out of scope", logsInput{Scope: "out-of-scope"}, 1},
 		{"target", logsInput{Target: "shop.example.com"}, 1},
 		{"query escapes", logsInput{Query: "%"}, 1},
-		{"since until", logsInput{AllRuns: true, Since: base.Add(time.Minute).Format(time.RFC3339),
+		{"since until", logsInput{AllRuns: boolPtr(true), Since: base.Add(time.Minute).Format(time.RFC3339),
 			Until: base.Add(3 * time.Minute).Format(time.RFC3339)}, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -610,8 +725,12 @@ func TestLogsFiltersAndPaging(t *testing.T) {
 	if len(next.Events) != 1 || next.Events[0].ID >= page.Events[0].ID {
 		t.Fatalf("second page = %+v", next.Events)
 	}
-	if next.NextCursor != nil {
-		t.Fatalf("final page next_cursor = %v, want nil", *next.NextCursor)
+	if next.NextCursor == nil {
+		t.Fatal("second page missing cursor")
+	}
+	last := read(logsInput{Cursor: *next.NextCursor, Limit: 1})
+	if len(last.Events) != 1 || last.NextCursor != nil {
+		t.Fatalf("final page = %+v cursor=%v", last.Events, last.NextCursor)
 	}
 
 	for _, tc := range []struct {
@@ -619,13 +738,12 @@ func TestLogsFiltersAndPaging(t *testing.T) {
 		input  logsInput
 		reason string
 	}{
-		{"run and all_runs", logsInput{Run: 1, AllRuns: true}, ReasonInvalidInput},
+		{"run and all_runs", logsInput{Run: 1, AllRuns: boolPtr(true)}, ReasonInvalidInput},
 		{"negative run", logsInput{Run: -1}, ReasonInvalidInput},
-		{"negative run with all_runs", logsInput{Run: -1, AllRuns: true}, ReasonInvalidInput},
+		{"negative run with all_runs", logsInput{Run: -1, AllRuns: boolPtr(true)}, ReasonInvalidInput},
 		{"bad source", logsInput{Source: "bogus"}, ReasonInvalidVocabulary},
 		{"bad phase", logsInput{Phase: "bogus"}, ReasonInvalidVocabulary},
 		{"bad scope", logsInput{Scope: "bogus"}, ReasonInvalidVocabulary},
-		{"bad level", logsInput{Level: "bogus"}, ReasonInvalidVocabulary},
 		{"bad since", logsInput{Since: "yesterday"}, ReasonInvalidInput},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -645,17 +763,38 @@ func TestLogsFiltersAndPaging(t *testing.T) {
 
 func TestLimitCapEnforced(t *testing.T) {
 	h := newHarness(t)
-	if h.cfg.Storage.MaxSectionRecords <= 0 {
-		t.Fatal("config cap must be positive")
+	h.cfg.Storage.MaxSectionRecords = 2
+	ctx := t.Context()
+	db, err := h.st.Open(ctx, "example.com")
+	if err != nil {
+		t.Fatal(err)
 	}
-	// The view handler clamps limit to the storage cap; verify through
-	// a crafted input beyond it.
-	_, _, err := h.server.viewTarget(t.Context(), nil, viewTargetInput{
-		Domain: "example.com", Section: "subdomains",
+	for _, host := range []string{"a.example.com", "b.example.com", "c.example.com"} {
+		if err := db.UpsertSubdomain(ctx, host, []string{"test"}, time.Now(), 1); err != nil {
+			_ = db.Close()
+			t.Fatal(err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	res, out, err := h.server.viewTarget(ctx, nil, viewTargetInput{
+		Domain: "example.com", Section: "hosts", Limit: 1,
+	})
+	if err != nil || (res != nil && res.IsError) {
+		t.Fatalf("limit 1 hosts: res=%+v err=%v", res, err)
+	}
+	if out.Hosts == nil || len(out.Hosts.Rows) != 1 || !out.Hosts.Truncated || out.Hosts.Total != 3 {
+		t.Fatalf("limit 1 hosts = %+v", out.Hosts)
+	}
+	res, out, err = h.server.viewTarget(ctx, nil, viewTargetInput{
+		Domain: "example.com", Section: "hosts",
 		Limit: h.cfg.Storage.MaxSectionRecords * 10,
 	})
-	if err != nil {
-		t.Fatalf("oversized limit must clamp, not fail: %v", err)
+	if err != nil || (res != nil && res.IsError) || out.Hosts == nil ||
+		len(out.Hosts.Rows) != h.cfg.Storage.MaxSectionRecords ||
+		!out.Hosts.Truncated || out.Hosts.Total != 3 {
+		t.Fatalf("oversized limit hosts = %+v, err=%v res=%+v", out.Hosts, err, res)
 	}
 }
 
@@ -673,14 +812,7 @@ func TestClearAllSemantics(t *testing.T) {
 	if err != nil {
 		t.Fatalf("clear all: %v", err)
 	}
-	deleted, ok := out["deleted"]
-	if !ok {
-		t.Fatalf("deleted key missing: %v", out)
-	}
-	deletedList, ok := deleted.([]string)
-	if !ok {
-		t.Fatalf("deleted type wrong: %T", deleted)
-	}
+	deletedList := out.Deleted
 	// Both probe inputs promote to the same apex via PSL, so exactly
 	// one database exists.
 	if len(deletedList) != 1 || deletedList[0] != "example.com" {

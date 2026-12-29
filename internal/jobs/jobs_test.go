@@ -11,10 +11,10 @@ import (
 	"time"
 
 	"github.com/forria64/sever/internal/config"
+	"github.com/forria64/sever/internal/discovery"
 	"github.com/forria64/sever/internal/fetch"
 	"github.com/forria64/sever/internal/gate"
 	"github.com/forria64/sever/internal/pulse"
-	"github.com/forria64/sever/internal/scout"
 	"github.com/forria64/sever/internal/signatures"
 	"github.com/forria64/sever/internal/stagekit"
 	"github.com/forria64/sever/internal/store"
@@ -125,8 +125,8 @@ func TestIsNXDomainErrorText(t *testing.T) {
 // stay errors and addresses resolve.
 func TestResolutionStatusTypedNXDomain(t *testing.T) {
 	addrs := []net.IPAddr{{IP: net.ParseIP("192.0.2.10")}}
-	typedNX := &scout.ResolveError{Kind: scout.ErrorNXDomain, Name: "dead.example.com"}
-	timeout := &scout.ResolveError{Kind: scout.ErrorTimeout, Name: "slow.example.com"}
+	typedNX := &discovery.ResolveError{Kind: discovery.ErrorNXDomain, Name: "dead.example.com"}
+	timeout := &discovery.ResolveError{Kind: discovery.ErrorTimeout, Name: "slow.example.com"}
 	tests := []struct {
 		name  string
 		err   error
@@ -151,25 +151,25 @@ func TestResolutionStatusTypedNXDomain(t *testing.T) {
 // previous findings and records, and only a clean collection replaces
 // them.
 func TestMailFindingsCleanGate(t *testing.T) {
-	partial := scout.MailResult{Partial: true}
-	mxSweepErr := &scout.SweepError{
+	partial := discovery.MailResult{Partial: true}
+	mxSweepErr := &discovery.SweepError{
 		Owner: "example.com", RType: "MX", Err: errors.New("mx lookup failed"),
 	}
-	nsSweepErr := &scout.SweepError{
+	nsSweepErr := &discovery.SweepError{
 		Owner: "example.com", RType: "NS", Err: errors.New("ns lookup failed"),
 	}
 	tests := []struct {
 		name     string
 		err      error
-		result   scout.MailResult
+		result   discovery.MailResult
 		sweepErr error
 		want     bool
 	}{
-		{"clean", nil, scout.MailResult{}, nil, true},
-		{"collection error", errors.New("mta-sts failed"), scout.MailResult{}, nil, false},
+		{"clean", nil, discovery.MailResult{}, nil, true},
+		{"collection error", errors.New("mta-sts failed"), discovery.MailResult{}, nil, false},
 		{"partial lookup", nil, partial, nil, false},
-		{"mx sweep error", nil, scout.MailResult{}, mxSweepErr, false},
-		{"non-mx sweep error", nil, scout.MailResult{}, nsSweepErr, true},
+		{"mx sweep error", nil, discovery.MailResult{}, mxSweepErr, false},
+		{"non-mx sweep error", nil, discovery.MailResult{}, nsSweepErr, true},
 	}
 	for _, test := range tests {
 		if got := mailFindingsClean(test.err, test.result, test.sweepErr); got != test.want {
@@ -179,11 +179,11 @@ func TestMailFindingsCleanGate(t *testing.T) {
 	if got := mailReplacementSkipReason(nil, partial, nil); got != "partial resolver lookups" {
 		t.Fatalf("partial skip reason = %q", got)
 	}
-	got := mailReplacementSkipReason(nil, scout.MailResult{}, mxSweepErr)
+	got := mailReplacementSkipReason(nil, discovery.MailResult{}, mxSweepErr)
 	if !strings.Contains(got, "MX DNS sweep failed") {
 		t.Fatalf("MX skip reason = %q", got)
 	}
-	if got := mailReplacementSkipReason(nil, scout.MailResult{}, nil); got != "" {
+	if got := mailReplacementSkipReason(nil, discovery.MailResult{}, nil); got != "" {
 		t.Fatalf("clean collection skip reason = %q, want empty", got)
 	}
 }
@@ -197,10 +197,10 @@ func TestMailReplacementRecordsCarryMXProviders(t *testing.T) {
 		Name:    "example-mail",
 		Pattern: regexp.MustCompile(`(?i)mail\.example\.net$`),
 	}}}
-	result := scout.MailResult{Records: []scout.MailRecord{{
+	result := discovery.MailResult{Records: []discovery.MailRecord{{
 		Protocol: "tlsrpt", Key: "present", Value: "true",
 	}}}
-	sweep := []scout.SweepRecord{{RType: "MX", Value: "mx1.mail.example.net"}}
+	sweep := []discovery.SweepRecord{{RType: "MX", Value: "mx1.mail.example.net"}}
 	records := mailReplacementRecords(result, sweep, sets)
 	if len(records) != 2 {
 		t.Fatalf("records = %+v, want collector record plus MX provider", records)
@@ -268,7 +268,7 @@ type nxdomainResolver struct {
 }
 
 func (nxdomainResolver) LookupHost(_ context.Context, name string) ([]net.IPAddr, error) {
-	return nil, &scout.ResolveError{Kind: scout.ErrorNXDomain, Name: name}
+	return nil, &discovery.ResolveError{Kind: discovery.ErrorNXDomain, Name: name}
 }
 
 // TestTakeoverSkipsOutOfScope pins the candidate filter: a host whose
@@ -283,6 +283,7 @@ func TestTakeoverSkipsOutOfScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	configureTestLogLimits(t, st)
 	db, err := st.Open(context.Background(), "example.com")
 	if err != nil {
 		t.Fatal(err)
@@ -298,7 +299,7 @@ func TestTakeoverSkipsOutOfScope(t *testing.T) {
 		if err := db.UpsertSubdomain(ctx, host, []string{"test"}, now, runID); err != nil {
 			t.Fatal(err)
 		}
-		if err := db.UpsertDNS(ctx, host, "CNAME", "dangling.azurewebsites.net", 0); err != nil {
+		if err := db.UpsertDNS(ctx, host, "CNAME", "dangling.azurewebsites.net", 0, runID); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -329,7 +330,7 @@ func TestTakeoverSkipsOutOfScope(t *testing.T) {
 	}
 	found := false
 	for _, event := range events {
-		if event.Event != "takeover done" {
+		if !strings.HasSuffix(event.Event, "takeover done") {
 			continue
 		}
 		found = true

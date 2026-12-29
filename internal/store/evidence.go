@@ -3,14 +3,8 @@ package store
 import (
 	"context"
 	"net/url"
-	"sort"
 	"strings"
 )
-
-// maxEvidenceScanRows bounds the scan-list reads behind the derived
-// queries (Grammar, APIVersions): aggregation over the full evidence
-// set is bounded by the same cap every list view applies.
-const maxEvidenceScanRows = 100000
 
 // Spec is one API specification or documentation surface row.
 type Spec struct {
@@ -30,17 +24,28 @@ type Spec struct {
 func (d *DB) UpsertSpec(ctx context.Context, spec Spec, runID int64) error {
 	_, err := d.db.ExecContext(ctx,
 		`INSERT INTO specs (hostname, url, kind, format, spec_version, api_version,
-		                    status_code, title, route_count, server_count, first_run_id)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		                    status_code, title, route_count, server_count,
+		                    first_run_id, last_changed_run_id)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT (url) DO UPDATE SET
 		   hostname = excluded.hostname, kind = excluded.kind,
 		   format = excluded.format, spec_version = excluded.spec_version,
 		   api_version = excluded.api_version, status_code = excluded.status_code,
 		   title = excluded.title, route_count = excluded.route_count,
-		   server_count = excluded.server_count`,
+		   server_count = excluded.server_count,
+		   last_changed_run_id = CASE WHEN specs.hostname IS NOT excluded.hostname
+		     OR specs.kind IS NOT excluded.kind
+		     OR specs.format IS NOT excluded.format
+		     OR specs.spec_version IS NOT excluded.spec_version
+		     OR specs.api_version IS NOT excluded.api_version
+		     OR specs.status_code IS NOT excluded.status_code
+		     OR specs.title IS NOT excluded.title
+		     OR specs.route_count IS NOT excluded.route_count
+		     OR specs.server_count IS NOT excluded.server_count
+		     THEN excluded.last_changed_run_id ELSE specs.last_changed_run_id END`,
 		spec.Hostname, spec.URL, spec.Kind, spec.Format, spec.SpecVersion,
 		spec.APIVersion, spec.StatusCode, spec.Title, spec.RouteCount,
-		spec.ServerCount, runID)
+		spec.ServerCount, runID, runID)
 	return wrap("upsert spec", err)
 }
 
@@ -84,12 +89,19 @@ type SpecRoute struct {
 
 // UpsertSpecRoute writes one spec route row.
 func (d *DB) UpsertSpecRoute(ctx context.Context, route SpecRoute, runID int64) error {
+	host := urlHost(route.SpecURL)
 	_, err := d.db.ExecContext(ctx,
-		`INSERT INTO spec_routes (spec_url, route, method, params, auth, first_run_id)
-		 VALUES (?, ?, ?, ?, ?, ?)
+		`INSERT INTO spec_routes (spec_url, hostname, route, method, params, auth,
+		                          first_run_id, last_changed_run_id)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT (spec_url, route, method) DO UPDATE SET
-		   params = excluded.params, auth = excluded.auth`,
-		route.SpecURL, route.Route, route.Method, route.Params, route.Auth, runID)
+		   hostname = excluded.hostname,
+		   params = excluded.params, auth = excluded.auth,
+		   last_changed_run_id = CASE WHEN spec_routes.hostname IS NOT excluded.hostname
+		     OR spec_routes.params IS NOT excluded.params
+		     OR spec_routes.auth IS NOT excluded.auth
+		     THEN excluded.last_changed_run_id ELSE spec_routes.last_changed_run_id END`,
+		route.SpecURL, host, route.Route, route.Method, route.Params, route.Auth, runID, runID)
 	return wrap("upsert spec route", err)
 }
 
@@ -129,12 +141,22 @@ type PageHeader struct {
 
 // UpsertPageHeader writes one response header row.
 func (d *DB) UpsertPageHeader(ctx context.Context, header PageHeader, runID int64) error {
-	_, err := d.db.ExecContext(ctx,
-		`INSERT INTO page_headers (url, hostname, name, value, first_run_id)
-		 VALUES (?, ?, ?, ?, ?)
+	return upsertPageHeader(ctx, d.db, header, runID)
+}
+
+func upsertPageHeader(ctx context.Context, exec sqlExecer, header PageHeader, runID int64) error {
+	if header.Hostname == "" {
+		header.Hostname = urlHost(header.URL)
+	}
+	_, err := exec.ExecContext(ctx,
+		`INSERT INTO page_headers (url, hostname, name, value, first_run_id, last_changed_run_id)
+		 VALUES (?, ?, ?, ?, ?, ?)
 		 ON CONFLICT (url, name) DO UPDATE SET
-		   hostname = excluded.hostname, value = excluded.value`,
-		header.URL, header.Hostname, header.Name, header.Value, runID)
+		   hostname = excluded.hostname, value = excluded.value,
+		   last_changed_run_id = CASE WHEN page_headers.hostname IS NOT excluded.hostname
+		     OR page_headers.value IS NOT excluded.value
+		     THEN excluded.last_changed_run_id ELSE page_headers.last_changed_run_id END`,
+		header.URL, header.Hostname, header.Name, header.Value, runID, runID)
 	return wrap("upsert page header", err)
 }
 
@@ -179,17 +201,30 @@ type PageCookie struct {
 
 // UpsertPageCookie writes one cookie attribute row.
 func (d *DB) UpsertPageCookie(ctx context.Context, cookie PageCookie, runID int64) error {
-	_, err := d.db.ExecContext(ctx,
+	return upsertPageCookie(ctx, d.db, cookie, runID)
+}
+
+func upsertPageCookie(ctx context.Context, exec sqlExecer, cookie PageCookie, runID int64) error {
+	if cookie.Hostname == "" {
+		cookie.Hostname = urlHost(cookie.URL)
+	}
+	_, err := exec.ExecContext(ctx,
 		`INSERT INTO page_cookies (url, hostname, name, http_only, secure, same_site,
-		                           path, domain, max_age, first_run_id)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		                           path, domain, max_age, first_run_id, last_changed_run_id)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT (url, name, path, domain) DO UPDATE SET
 		   hostname = excluded.hostname, http_only = excluded.http_only,
 		   secure = excluded.secure, same_site = excluded.same_site,
-		   max_age = excluded.max_age`,
+		   max_age = excluded.max_age,
+		   last_changed_run_id = CASE WHEN page_cookies.hostname IS NOT excluded.hostname
+		     OR page_cookies.http_only IS NOT excluded.http_only
+		     OR page_cookies.secure IS NOT excluded.secure
+		     OR page_cookies.same_site IS NOT excluded.same_site
+		     OR page_cookies.max_age IS NOT excluded.max_age
+		     THEN excluded.last_changed_run_id ELSE page_cookies.last_changed_run_id END`,
 		cookie.URL, cookie.Hostname, cookie.Name, boolToInt(cookie.HTTPOnly),
 		boolToInt(cookie.Secure), cookie.SameSite, cookie.Path, cookie.Domain,
-		cookie.MaxAge, runID)
+		cookie.MaxAge, runID, runID)
 	return wrap("upsert page cookie", err)
 }
 
@@ -234,11 +269,21 @@ type PageParam struct {
 
 // UpsertParam writes one parameter observation.
 func (d *DB) UpsertParam(ctx context.Context, param PageParam, runID int64) error {
-	_, err := d.db.ExecContext(ctx,
-		`INSERT INTO params (name, location, hostname, source_url, first_run_id)
-		 VALUES (?, ?, ?, ?, ?)
-		 ON CONFLICT (name, location, source_url) DO UPDATE SET hostname = excluded.hostname`,
-		param.Name, param.Location, param.Hostname, param.SourceURL, runID)
+	return upsertParam(ctx, d.db, param, runID)
+}
+
+func upsertParam(ctx context.Context, exec sqlExecer, param PageParam, runID int64) error {
+	if param.Hostname == "" {
+		param.Hostname = urlHost(param.SourceURL)
+	}
+	_, err := exec.ExecContext(ctx,
+		`INSERT INTO params (name, location, hostname, source_url, first_run_id, last_changed_run_id)
+		 VALUES (?, ?, ?, ?, ?, ?)
+		 ON CONFLICT (name, location, source_url) DO UPDATE SET
+		   hostname = excluded.hostname,
+		   last_changed_run_id = CASE WHEN params.hostname IS NOT excluded.hostname
+		     THEN excluded.last_changed_run_id ELSE params.last_changed_run_id END`,
+		param.Name, param.Location, param.Hostname, param.SourceURL, runID, runID)
 	return wrap("upsert param", err)
 }
 
@@ -278,11 +323,21 @@ type PageIDShape struct {
 
 // UpsertIDShape writes one ID shape observation.
 func (d *DB) UpsertIDShape(ctx context.Context, shape PageIDShape, runID int64) error {
-	_, err := d.db.ExecContext(ctx,
-		`INSERT INTO id_shapes (shape, prefix, hostname, source_url, first_run_id)
-		 VALUES (?, ?, ?, ?, ?)
-		 ON CONFLICT (shape, prefix, source_url) DO UPDATE SET hostname = excluded.hostname`,
-		shape.Shape, shape.Prefix, shape.Hostname, shape.SourceURL, runID)
+	return upsertIDShape(ctx, d.db, shape, runID)
+}
+
+func upsertIDShape(ctx context.Context, exec sqlExecer, shape PageIDShape, runID int64) error {
+	if shape.Hostname == "" {
+		shape.Hostname = urlHost(shape.SourceURL)
+	}
+	_, err := exec.ExecContext(ctx,
+		`INSERT INTO id_shapes (shape, prefix, hostname, source_url, first_run_id, last_changed_run_id)
+		 VALUES (?, ?, ?, ?, ?, ?)
+		 ON CONFLICT (shape, prefix, source_url) DO UPDATE SET
+		   hostname = excluded.hostname,
+		   last_changed_run_id = CASE WHEN id_shapes.hostname IS NOT excluded.hostname
+		     THEN excluded.last_changed_run_id ELSE id_shapes.last_changed_run_id END`,
+		shape.Shape, shape.Prefix, shape.Hostname, shape.SourceURL, runID, runID)
 	return wrap("upsert id shape", err)
 }
 
@@ -322,10 +377,10 @@ type HostTagRow struct {
 // UpsertHostTag writes one host tag row.
 func (d *DB) UpsertHostTag(ctx context.Context, row HostTagRow, runID int64) error {
 	_, err := d.db.ExecContext(ctx,
-		`INSERT INTO host_tags (hostname, tag, source, first_run_id)
-		 VALUES (?, ?, ?, ?)
+		`INSERT INTO host_tags (hostname, tag, source, first_run_id, last_changed_run_id)
+		 VALUES (?, ?, ?, ?, ?)
 		 ON CONFLICT (hostname, tag, source) DO NOTHING`,
-		row.Hostname, row.Tag, row.Source, runID)
+		row.Hostname, row.Tag, row.Source, runID, runID)
 	return wrap("upsert host tag", err)
 }
 
@@ -339,20 +394,21 @@ func (d *DB) ReplaceHostTags(ctx context.Context, rows []HostTagRow, runID int64
 		return wrap("begin host tags", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	firstRuns := map[HostTagRow]int64{}
+	type tagStamp struct{ first, last int64 }
+	stamps := map[HostTagRow]tagStamp{}
 	existing, err := tx.QueryContext(ctx,
-		`SELECT hostname, tag, source, first_run_id FROM host_tags`)
+		`SELECT hostname, tag, source, first_run_id, last_changed_run_id FROM host_tags`)
 	if err != nil {
 		return wrap("read host tags", err)
 	}
 	for existing.Next() {
 		var row HostTagRow
-		var first int64
-		if err := existing.Scan(&row.Hostname, &row.Tag, &row.Source, &first); err != nil {
+		var stamp tagStamp
+		if err := existing.Scan(&row.Hostname, &row.Tag, &row.Source, &stamp.first, &stamp.last); err != nil {
 			_ = existing.Close()
 			return wrap("scan host tag", err)
 		}
-		firstRuns[row] = first
+		stamps[row] = stamp
 	}
 	if err := existing.Err(); err != nil {
 		_ = existing.Close()
@@ -371,13 +427,18 @@ func (d *DB) ReplaceHostTags(ctx context.Context, rows []HostTagRow, runID int64
 		}
 		seen[row] = true
 		first := runID
-		if prior, ok := firstRuns[row]; ok {
-			first = prior
+		last := runID
+		if prior, ok := stamps[row]; ok {
+			first = prior.first
+			last = prior.last
+			if last == 0 {
+				last = first
+			}
 		}
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO host_tags (hostname, tag, source, first_run_id)
-			 VALUES (?, ?, ?, ?)`,
-			row.Hostname, row.Tag, row.Source, first); err != nil {
+			`INSERT INTO host_tags (hostname, tag, source, first_run_id, last_changed_run_id)
+			 VALUES (?, ?, ?, ?, ?)`,
+			row.Hostname, row.Tag, row.Source, first, last); err != nil {
 			return wrap("insert host tag", err)
 		}
 	}
@@ -422,11 +483,17 @@ type AuthHeaderRow struct {
 
 // UpsertAuthHeader writes one auth header row.
 func (d *DB) UpsertAuthHeader(ctx context.Context, row AuthHeaderRow, runID int64) error {
+	if row.Hostname == "" {
+		row.Hostname = urlHost(row.BundleURL)
+	}
 	_, err := d.db.ExecContext(ctx,
-		`INSERT INTO auth_headers (name, bundle_url, hostname, first_run_id)
-		 VALUES (?, ?, ?, ?)
-		 ON CONFLICT (name, bundle_url) DO UPDATE SET hostname = excluded.hostname`,
-		row.Name, row.BundleURL, row.Hostname, runID)
+		`INSERT INTO auth_headers (name, bundle_url, hostname, first_run_id, last_changed_run_id)
+		 VALUES (?, ?, ?, ?, ?)
+		 ON CONFLICT (name, bundle_url) DO UPDATE SET
+		   hostname = excluded.hostname,
+		   last_changed_run_id = CASE WHEN auth_headers.hostname IS NOT excluded.hostname
+		     THEN excluded.last_changed_run_id ELSE auth_headers.last_changed_run_id END`,
+		row.Name, row.BundleURL, row.Hostname, runID, runID)
 	return wrap("upsert auth header", err)
 }
 
@@ -468,14 +535,21 @@ type SinkRow struct {
 
 // UpsertSink writes one sink row. first_run_id is set on insert only.
 func (d *DB) UpsertSink(ctx context.Context, row SinkRow, runID int64) error {
+	if row.Hostname == "" {
+		row.Hostname = urlHost(row.BundleURL)
+	}
 	_, err := d.db.ExecContext(ctx,
-		`INSERT INTO sinks (bundle_url, name, receiver, preview, offset, hostname, first_run_id)
-		 VALUES (?, ?, ?, ?, ?, ?, ?)
+		`INSERT INTO sinks (bundle_url, name, receiver, preview, offset, hostname, first_run_id, last_changed_run_id)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT (bundle_url, name, offset) DO UPDATE SET
 		   receiver = excluded.receiver, preview = excluded.preview,
-		   hostname = excluded.hostname`,
+		   hostname = excluded.hostname,
+		   last_changed_run_id = CASE WHEN sinks.receiver IS NOT excluded.receiver
+		     OR sinks.preview IS NOT excluded.preview
+		     OR sinks.hostname IS NOT excluded.hostname
+		     THEN excluded.last_changed_run_id ELSE sinks.last_changed_run_id END`,
 		row.BundleURL, row.Name, row.Receiver, row.Preview, row.Offset,
-		row.Hostname, runID)
+		row.Hostname, runID, runID)
 	return wrap("upsert sink", err)
 }
 
@@ -518,12 +592,17 @@ type CatRow struct {
 // UpsertCat records one cat sighting, accumulating the match count.
 // first_run_id is set on insert only.
 func (d *DB) UpsertCat(ctx context.Context, row CatRow, runID int64) error {
+	if row.Hostname == "" {
+		row.Hostname = urlHost(row.URL)
+	}
 	_, err := d.db.ExecContext(ctx,
-		`INSERT INTO cats (url, name, count, hostname, first_run_id)
-		 VALUES (?, ?, ?, ?, ?)
+		`INSERT INTO cats (url, name, count, hostname, first_run_id, last_changed_run_id)
+		 VALUES (?, ?, ?, ?, ?, ?)
 		 ON CONFLICT (url, name) DO UPDATE SET
-		   count = cats.count + excluded.count, hostname = excluded.hostname`,
-		row.URL, row.Name, row.Count, row.Hostname, runID)
+		   count = cats.count + excluded.count, hostname = excluded.hostname,
+		   last_changed_run_id = CASE WHEN excluded.count <> 0 OR cats.hostname IS NOT excluded.hostname
+		     THEN excluded.last_changed_run_id ELSE cats.last_changed_run_id END`,
+		row.URL, row.Name, row.Count, row.Hostname, runID, runID)
 	return wrap("upsert cat", err)
 }
 
@@ -588,262 +667,14 @@ func (d *DB) ListResolution(ctx context.Context, query string, limit int) ([]Res
 	return out, wrap("iterate resolution", rows.Err())
 }
 
-// APIVersionRow is one host/version-prefix observation derived from endpoints and routes.
-type APIVersionRow struct {
-	Hostname string
-	Version  string
-	Count    int
-}
-
-// segmentVersion returns the version-shaped path segment of /vN or
-// /api/(vN|beta|alpha|internal), empty when none is present.
-func segmentVersion(path string) string {
-	segments := strings.Split(strings.Trim(path, "/"), "/")
-	for i, seg := range segments {
-		lower := strings.ToLower(seg)
-		if strings.HasPrefix(lower, "v") && len(lower) > 1 && isDigits(lower[1:]) {
-			return lower
-		}
-		if lower == "api" && i+1 < len(segments) {
-			next := strings.ToLower(segments[i+1])
-			if strings.HasPrefix(next, "v") && len(next) > 1 && isDigits(next[1:]) {
-				return next
-			}
-			switch next {
-			case "beta", "alpha", "internal":
-				return next
-			}
-		}
-	}
-	return ""
-}
-
-func isDigits(value string) bool {
-	for _, r := range value {
-		if r < '0' || r > '9' {
-			return false
-		}
-	}
-	return len(value) > 0
-}
-
-// APIVersions aggregates version-prefixed path segments per host.
-func (d *DB) APIVersions(ctx context.Context, scanLimit int) ([]APIVersionRow, bool, error) {
-	if scanLimit <= 0 {
-		scanLimit = maxEvidenceScanRows
-	}
-	truncated := false
-	counts := map[string]map[string]int{}
-	add := func(host, path string) {
-		host = strings.ToLower(strings.TrimSpace(host))
-		if host == "" {
-			return
-		}
-		version := segmentVersion(path)
-		if version == "" {
-			return
-		}
-		if counts[host] == nil {
-			counts[host] = map[string]int{}
-		}
-		counts[host][version]++
-	}
-	endpoints, err := d.ListEndpoints(ctx, "", scanLimit)
-	if err != nil {
-		return nil, false, err
-	}
-	if len(endpoints) >= scanLimit {
-		truncated = true
-	}
-	for _, endpoint := range endpoints {
-		host := ""
-		path := endpoint.Endpoint
-		if parsed, parseErr := url.Parse(endpoint.Endpoint); parseErr == nil && parsed.Host != "" {
-			host = parsed.Hostname()
-			path = parsed.Path
-		} else {
-			host = urlHost(endpoint.BundleURL)
-		}
-		add(host, path)
-	}
-	routes, err := d.ListRoutes(ctx, scanLimit)
-	if err != nil {
-		return nil, false, err
-	}
-	if len(routes) >= scanLimit {
-		truncated = true
-	}
-	for _, route := range routes {
-		add(urlHost(route.BundleURL), route.Route)
-	}
-	var out []APIVersionRow
-	for host, versions := range counts {
-		for version, count := range versions {
-			out = append(out, APIVersionRow{Hostname: host, Version: version, Count: count})
-		}
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Hostname != out[j].Hostname {
-			return out[i].Hostname < out[j].Hostname
-		}
-		return out[i].Version < out[j].Version
-	})
-	return out, truncated, nil
-}
-
 func urlHost(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
 	parsed, err := url.Parse(raw)
 	if err != nil {
 		return ""
 	}
-	return parsed.Hostname()
-}
-
-// CountRow is one grammar aggregation row.
-type CountRow struct {
-	Key   string
-	Count int
-}
-
-// GrammarID is one observed ID shape aggregation row.
-type GrammarID struct {
-	Shape  string
-	Prefix string
-	Count  int
-}
-
-// Grammar is the derived naming and parameter grammar summary.
-type Grammar struct {
-	HostTokens   []CountRow
-	PathPrefixes []CountRow
-	Params       []CountRow
-	IDShapes     []GrammarID
-}
-
-// Grammar aggregates local host tokens, path prefixes, parameter names, and ID shapes.
-func (d *DB) Grammar(ctx context.Context, domain string, scanLimit int) (Grammar, bool, error) {
-	if scanLimit <= 0 {
-		scanLimit = maxEvidenceScanRows
-	}
-	truncated := false
-	grammar := Grammar{}
-	subdomains, err := d.ListSubdomains(ctx, "", scanLimit)
-	if err != nil {
-		return grammar, false, err
-	}
-	if len(subdomains) >= scanLimit {
-		truncated = true
-	}
-	suffix := "." + strings.ToLower(strings.TrimSpace(domain))
-	hostTokens := map[string]int{}
-	for _, row := range subdomains {
-		host := strings.ToLower(row.Hostname)
-		if domain != "" {
-			host = strings.TrimSuffix(host, suffix)
-			if host == strings.ToLower(strings.TrimSpace(domain)) {
-				continue
-			}
-		}
-		for _, label := range strings.Split(host, ".") {
-			for _, token := range strings.Split(label, "-") {
-				if token != "" {
-					hostTokens[token]++
-				}
-			}
-		}
-	}
-	grammar.HostTokens = sortedCounts(hostTokens)
-
-	pathPrefixes := map[string]int{}
-	endpoints, err := d.ListEndpoints(ctx, "", scanLimit)
-	if err != nil {
-		return grammar, false, err
-	}
-	if len(endpoints) >= scanLimit {
-		truncated = true
-	}
-	collectPrefix := func(path string) {
-		segments := strings.Split(strings.Trim(path, "/"), "/")
-		if len(segments) == 0 || segments[0] == "" {
-			return
-		}
-		prefix := "/" + segments[0]
-		if len(segments) > 1 && segments[1] != "" {
-			prefix += "/" + segments[1]
-		}
-		pathPrefixes[prefix]++
-	}
-	for _, endpoint := range endpoints {
-		path := endpoint.Endpoint
-		if parsed, parseErr := url.Parse(endpoint.Endpoint); parseErr == nil && parsed.Host != "" {
-			path = parsed.Path
-		}
-		collectPrefix(path)
-	}
-	routes, err := d.ListRoutes(ctx, scanLimit)
-	if err != nil {
-		return grammar, false, err
-	}
-	if len(routes) >= scanLimit {
-		truncated = true
-	}
-	for _, route := range routes {
-		collectPrefix(route.Route)
-	}
-	grammar.PathPrefixes = sortedCounts(pathPrefixes)
-
-	params, err := d.ListParams(ctx, "", scanLimit)
-	if err != nil {
-		return grammar, false, err
-	}
-	if len(params) >= scanLimit {
-		truncated = true
-	}
-	paramCounts := map[string]int{}
-	for _, param := range params {
-		paramCounts[param.Name]++
-	}
-	grammar.Params = sortedCounts(paramCounts)
-
-	shapes, err := d.ListIDShapes(ctx, "", scanLimit)
-	if err != nil {
-		return grammar, false, err
-	}
-	if len(shapes) >= scanLimit {
-		truncated = true
-	}
-	shapeCounts := map[string]int{}
-	shapePrefix := map[string]string{}
-	for _, shape := range shapes {
-		key := shape.Shape + "\x00" + shape.Prefix
-		shapeCounts[key]++
-		shapePrefix[key] = shape.Prefix
-	}
-	for key, count := range shapeCounts {
-		parts := strings.SplitN(key, "\x00", 2)
-		grammar.IDShapes = append(grammar.IDShapes, GrammarID{
-			Shape: parts[0], Prefix: shapePrefix[key], Count: count,
-		})
-	}
-	sort.Slice(grammar.IDShapes, func(i, j int) bool {
-		if grammar.IDShapes[i].Shape != grammar.IDShapes[j].Shape {
-			return grammar.IDShapes[i].Shape < grammar.IDShapes[j].Shape
-		}
-		return grammar.IDShapes[i].Prefix < grammar.IDShapes[j].Prefix
-	})
-	return grammar, truncated, nil
-}
-
-func sortedCounts(counts map[string]int) []CountRow {
-	rows := make([]CountRow, 0, len(counts))
-	for key, count := range counts {
-		rows = append(rows, CountRow{Key: key, Count: count})
-	}
-	sort.Slice(rows, func(i, j int) bool {
-		if rows[i].Count != rows[j].Count {
-			return rows[i].Count > rows[j].Count
-		}
-		return rows[i].Key < rows[j].Key
-	})
-	return rows
+	return strings.ToLower(parsed.Hostname())
 }

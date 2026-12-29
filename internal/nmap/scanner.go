@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	nmaplib "github.com/Ullaakut/nmap/v4"
@@ -45,6 +46,12 @@ type BinaryScanner struct {
 	// ScanMode: ScanModeAuto (SYN with connect fallback), ScanModeSyn,
 	// or ScanModeConnect (forced modes never fall back).
 	ScanMode ScanMode
+	mu       sync.Mutex
+	// availOK and availDetail cache a successful binary probe so
+	// repeated Available calls do not re-run nmap --version or the SYN
+	// privilege probe.
+	availOK     bool
+	availDetail string
 	// synCapable caches the privilege probe result: true means SYN
 	// scans work in this environment. Zero value means unprobed.
 	synCapable bool
@@ -76,6 +83,24 @@ func NewScanner(binaryPath string, timeout time.Duration, scanMode string) *Bina
 // mode resolves the scan mode up front by probing SYN privilege
 // against loopback. The probe result is cached on the scanner.
 func (s *BinaryScanner) Available(ctx context.Context) (bool, string) {
+	s.mu.Lock()
+	if s.availOK {
+		detail := s.availDetail
+		s.mu.Unlock()
+		return true, detail
+	}
+	s.mu.Unlock()
+	ok, detail := s.probeAvailable(ctx)
+	if ok {
+		s.mu.Lock()
+		s.availOK = true
+		s.availDetail = detail
+		s.mu.Unlock()
+	}
+	return ok, detail
+}
+
+func (s *BinaryScanner) probeAvailable(ctx context.Context) (bool, string) {
 	path := s.BinaryPath
 	if path == "" {
 		path = "nmap"
@@ -94,8 +119,11 @@ func (s *BinaryScanner) Available(ctx context.Context) (bool, string) {
 		return false, "binary does not report nmap"
 	}
 	if s.ScanMode == ScanModeAuto {
-		s.synCapable = probeSYN(ctx, lookup)
+		capable := probeSYN(ctx, lookup)
+		s.mu.Lock()
+		s.synCapable = capable
 		s.synProbed = true
+		s.mu.Unlock()
 	}
 	return true, lookup
 }
@@ -151,7 +179,10 @@ func (s *BinaryScanner) Scan(ctx context.Context, ip string, ports []int) ([]Por
 		return s.runMode(scanCtx, ip, ports, false)
 	default: // auto: use the probed privilege capability, with the
 		// string-matched fallback as belt and braces.
-		if s.synProbed && !s.synCapable {
+		s.mu.Lock()
+		probed, capable := s.synProbed, s.synCapable
+		s.mu.Unlock()
+		if probed && !capable {
 			return s.runMode(scanCtx, ip, ports, false)
 		}
 		records, err := s.runMode(scanCtx, ip, ports, true)

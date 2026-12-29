@@ -2,62 +2,39 @@ package server
 
 import (
 	"context"
-	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
-	"net/netip"
-	"net/url"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/forria64/sever/internal/jobs"
-	"github.com/forria64/sever/internal/scope"
+	"github.com/forria64/sever/internal/query"
 	"github.com/forria64/sever/internal/store"
 )
 
 func validLogPhase(value string) bool {
-	switch value {
-	case store.LogPhaseDueDiligence, store.LogPhaseCapture, store.LogPhaseTest,
-		store.LogPhaseReport:
-		return true
-	}
-	return false
+	return query.IsValidLogPhase(value)
 }
 
 func validLogScope(value string) bool {
-	switch value {
-	case store.LogScopeInScope, store.LogScopeOutOfScope, store.LogScopePassive:
-		return true
-	}
-	return false
+	return query.IsValidLogScope(value)
 }
 
 func validLogSource(value string) bool {
-	switch value {
-	case store.LogSourceAll, store.LogSourceServer, store.LogSourceAgent:
-		return true
-	}
-	return false
-}
-
-func validLogLevel(value string) bool {
-	switch value {
-	case "debug", "info", "warn", "error":
-		return true
-	}
-	return false
+	return query.IsValidLogSource(value)
 }
 
 // logEventInput is one agent-authored target log entry. Scope is
 // derived by the server from the accepted target scope.
 type logEventInput struct {
 	Domain   string         `json:"domain" jsonschema:"the target domain"`
-	Phase    string         `json:"phase" jsonschema:"due-diligence | capture | test | report"`
+	Phase    string         `json:"phase" jsonschema:"scout | due-diligence | capture | test | report"`
 	Target   string         `json:"target" jsonschema:"the exact asset touched: host, URL, or IP"`
-	Event    string         `json:"event" jsonschema:"what was done, one sentence"`
+	Event    string         `json:"event" jsonschema:"what was done within the configured cap; detail goes in observed"`
 	Observed string         `json:"observed" jsonschema:"what came back, facts only"`
 	Refs     []store.LogRef `json:"refs,omitempty" jsonschema:"optional typed evidence references"`
 }
@@ -67,12 +44,13 @@ type logEventOutput struct {
 	ID       int64          `json:"id"`
 	TS       string         `json:"ts"`
 	Source   string         `json:"source"`
+	RunID    int64          `json:"run_id"`
 	Phase    string         `json:"phase"`
 	Target   string         `json:"target"`
 	Event    string         `json:"event"`
 	Observed string         `json:"observed"`
 	Scope    string         `json:"scope"`
-	Refs     []store.LogRef `json:"refs,omitempty"`
+	Refs     []store.LogRef `json:"refs"`
 }
 
 func (s *Server) logEvent(
@@ -84,8 +62,8 @@ func (s *Server) logEvent(
 	}
 	if !validLogPhase(input.Phase) {
 		return refusedResult(ReasonInvalidVocabulary, string(domain),
-			fmt.Sprintf("invalid phase %q; valid values: due-diligence, capture, "+
-				"test, report", input.Phase)), logEventOutput{}, nil
+			fmt.Sprintf("invalid phase %q; valid values: scout, due-diligence, "+
+				"capture, test, report", input.Phase)), logEventOutput{}, nil
 	}
 	target := strings.TrimSpace(input.Target)
 	event := strings.TrimSpace(input.Event)
@@ -94,9 +72,10 @@ func (s *Server) logEvent(
 		return refusedResult(ReasonInvalidInput, string(domain),
 			"target, event, and observed are required"), logEventOutput{}, nil
 	}
-	if len(target)+len(event)+len(observed) > s.Config.Logs.MaxEntryBytes {
+	if utf8.RuneCountInString(event) > s.Config.Logs.MaxEventChars {
 		return refusedResult(ReasonInvalidInput, string(domain),
-				fmt.Sprintf("entry exceeds %d bytes", s.Config.Logs.MaxEntryBytes)),
+				fmt.Sprintf("event exceeds %d characters; state what was done in one "+
+					"short sentence and put detail in observed", s.Config.Logs.MaxEventChars)),
 			logEventOutput{}, nil
 	}
 	if len(input.Refs) > s.Config.Logs.MaxRefs {
@@ -126,9 +105,23 @@ func (s *Server) logEvent(
 	}
 	defer func() { _ = db.Close() }()
 
-	scopeVerdict, err := deriveLogScope(ctx, db, string(domain), target)
+	scopeVerdict, err := db.LogScopeForTarget(ctx, string(domain), target)
 	if err != nil {
 		return failedResult(err, string(domain)), logEventOutput{}, nil
+	}
+	entryBytes := len(target) + len(event) + len(observed) + len(input.Phase) +
+		len(scopeVerdict) + len(store.LogSourceAgent)
+	if len(refs) > 0 {
+		encoded, marshalErr := json.Marshal(refs)
+		if marshalErr != nil {
+			return failedResult(marshalErr, string(domain)), logEventOutput{}, nil
+		}
+		entryBytes += len(encoded)
+	}
+	if entryBytes > s.Config.Logs.MaxEntryBytes {
+		return refusedResult(ReasonInvalidInput, string(domain),
+				fmt.Sprintf("entry exceeds %d bytes", s.Config.Logs.MaxEntryBytes)),
+			logEventOutput{}, nil
 	}
 
 	now := time.Now()
@@ -156,12 +149,10 @@ func (s *Server) logEvent(
 // cursor is the last seen event id and limit is the page size.
 type logsInput struct {
 	Domain  string `json:"domain" jsonschema:"the target domain"`
-	Run     int64  `json:"run,omitempty" jsonschema:"run id; default latest run for server rows"`
-	AllRuns bool   `json:"all_runs,omitempty" jsonschema:"include server rows from every run"`
+	Run     int64  `json:"run,omitempty" jsonschema:"run id; narrows server rows to one run"`
+	AllRuns *bool  `json:"all_runs,omitempty" jsonschema:"include every run (default); false means latest"`
 	Source  string `json:"source,omitempty" jsonschema:"all | server | agent"`
-	Phase   string `json:"phase,omitempty" jsonschema:"optional agent phase filter"`
-	Stage   string `json:"stage,omitempty" jsonschema:"optional pipeline stage filter"`
-	Level   string `json:"level,omitempty" jsonschema:"optional server level filter"`
+	Phase   string `json:"phase,omitempty" jsonschema:"optional phase filter"`
 	Scope   string `json:"scope,omitempty" jsonschema:"optional derived scope filter"`
 	Target  string `json:"target,omitempty" jsonschema:"optional exact target filter"`
 	Query   string `json:"query,omitempty" jsonschema:"optional substring over target, event, and observed"`
@@ -171,11 +162,9 @@ type logsInput struct {
 	Limit   int    `json:"limit,omitempty" jsonschema:"page size, defaults to fetch.default_log_tail"`
 }
 
-// logsOutput is one recent-first page of the target log.
-type logsOutput struct {
-	Events     []store.LogEvent `json:"events"`
-	NextCursor *int64           `json:"next_cursor"`
-}
+// logsOutput is the shared recent-first log page type used by both the
+// logs tool and the view_target logs view.
+type logsOutput = query.LogsView
 
 func (s *Server) logs(
 	ctx context.Context, _ *mcp.CallToolRequest, input logsInput,
@@ -188,9 +177,16 @@ func (s *Server) logs(
 		return refusedResult(ReasonInvalidInput, string(domain),
 			"run must not be negative"), logsOutput{}, nil
 	}
-	if input.AllRuns && input.Run != 0 {
+	allRuns := true
+	if input.AllRuns != nil {
+		allRuns = *input.AllRuns
+	}
+	if allRuns && input.AllRuns != nil && input.Run != 0 {
 		return refusedResult(ReasonInvalidInput, string(domain),
 			"run and all_runs cannot both be set"), logsOutput{}, nil
+	}
+	if input.Run != 0 {
+		allRuns = false
 	}
 	if input.Cursor < 0 || input.Limit < 0 {
 		return refusedResult(ReasonInvalidInput, string(domain),
@@ -213,12 +209,6 @@ func (s *Server) logs(
 		return refusedResult(ReasonInvalidVocabulary, string(domain),
 			fmt.Sprintf("invalid scope %q", input.Scope)), logsOutput{}, nil
 	}
-	level := strings.ToLower(strings.TrimSpace(input.Level))
-	if level != "" && !validLogLevel(level) {
-		return refusedResult(ReasonInvalidVocabulary, string(domain),
-				fmt.Sprintf("invalid level %q; valid values: debug, info, warn, error", input.Level)),
-			logsOutput{}, nil
-	}
 	var since, until time.Time
 	if input.Since != "" {
 		since, err = time.Parse(time.RFC3339, input.Since)
@@ -235,167 +225,36 @@ func (s *Server) logs(
 		}
 	}
 
-	limit := input.Limit
-	if limit == 0 {
-		limit = s.Config.Fetch.DefaultLogTail
-	}
-	if limit > s.Config.Storage.MaxSectionRecords {
-		limit = s.Config.Storage.MaxSectionRecords
-	}
-
-	exists, err := s.Store.Exists(string(domain))
+	reader := query.New(s.Store, query.OptionsFromConfig(s.Config))
+	target, err := reader.OpenReadOnly(ctx, string(domain))
 	if err != nil {
-		return failedResult(err, string(domain)), logsOutput{}, nil
-	}
-	if !exists {
-		return refusedResult(ReasonNoRuns, string(domain),
-			fmt.Sprintf("no stored target for %s", domain)), logsOutput{}, nil
-	}
-	db, err := s.Store.Open(ctx, string(domain))
-	if err != nil {
-		return failedResult(err, string(domain)), logsOutput{}, nil
-	}
-	defer func() { _ = db.Close() }()
-
-	var serverRunID *int64
-	if !input.AllRuns {
-		runID := input.Run
-		if runID == 0 {
-			latest, latestErr := db.LatestRun(ctx)
-			switch {
-			case latestErr == nil:
-				runID = latest.ID
-			case errors.Is(latestErr, sql.ErrNoRows):
-				runID = 0
-			default:
-				return failedResult(latestErr, string(domain)), logsOutput{}, nil
-			}
+		if errors.Is(err, query.ErrNoStoredTarget) {
+			return refusedResult(ReasonNoRuns, string(domain),
+				fmt.Sprintf("no stored target for %s", domain)), logsOutput{}, nil
 		}
-		serverRunID = &runID
+		return failedResult(err, string(domain)), logsOutput{}, nil
 	}
+	defer func() { _ = target.Close() }()
 
-	events, hasMore, err := db.ListLogEvents(ctx, store.LogFilter{
-		Source:      source,
-		ServerRunID: serverRunID,
-		Phase:       input.Phase,
-		Stage:       input.Stage,
-		Level:       level,
-		Scope:       input.Scope,
-		Target:      input.Target,
-		Query:       input.Query,
-		Since:       since,
-		Until:       until,
-		Cursor:      input.Cursor,
-		Limit:       limit,
+	view, err := target.LogsQuery(ctx, query.LogQuery{
+		Run:        input.Run,
+		AllRuns:    allRuns,
+		LatestOnly: !allRuns && input.Run == 0,
+		Source:     source,
+		Phase:      input.Phase,
+		Scope:      input.Scope,
+		Target:     input.Target,
+		Query:      input.Query,
+		Since:      since,
+		Until:      until,
+		Cursor:     input.Cursor,
+		Limit:      input.Limit,
 	})
 	if err != nil {
 		return failedResult(err, string(domain)), logsOutput{}, nil
 	}
-	out := logsOutput{Events: events}
-	if hasMore && len(events) > 0 {
-		cursor := events[len(events)-1].ID
-		out.NextCursor = &cursor
+	if view.Events == nil {
+		view.Events = make([]store.LogEvent, 0)
 	}
-	return nil, out, nil
-}
-
-func deriveLogScope(ctx context.Context, db *store.DB, domain, target string) (string, error) {
-	entries, err := db.ListAllScope(ctx)
-	if err != nil {
-		return "", err
-	}
-	apex, err := scope.ApexDomain(domain)
-	if err != nil {
-		return "", fmt.Errorf("scope apex: %w", err)
-	}
-	includes := make([]string, 0, len(entries))
-	excludes := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		if entry.Mode == string(scope.ModeExclude) {
-			excludes = append(excludes, entry.Entry)
-			continue
-		}
-		includes = append(includes, entry.Entry)
-	}
-	matcher, err := scope.Parse(includes, excludes, apex)
-	if err != nil {
-		return "", fmt.Errorf("stored scope: %w", err)
-	}
-	host, ok := targetHost(target)
-	if !ok {
-		return store.LogScopePassive, nil
-	}
-	if addr, addrErr := netip.ParseAddr(host); addrErr == nil {
-		if matcher.MatchesIP(addr) {
-			return store.LogScopeInScope, nil
-		}
-		return store.LogScopeOutOfScope, nil
-	}
-	if matcher.MatchesHost(host) {
-		return store.LogScopeInScope, nil
-	}
-	return store.LogScopeOutOfScope, nil
-}
-
-func targetHost(target string) (string, bool) {
-	target = strings.TrimSpace(target)
-	if target == "" {
-		return "", false
-	}
-	if strings.HasPrefix(target, "[") && strings.HasSuffix(target, "]") {
-		target = target[1 : len(target)-1]
-	}
-	if addr, err := netip.ParseAddr(target); err == nil {
-		return addr.String(), true
-	}
-	if strings.Contains(target, "://") {
-		parsed, err := url.Parse(target)
-		if err != nil {
-			return "", false
-		}
-		return normalizeTargetHost(parsed.Hostname())
-	}
-	if index := strings.IndexAny(target, "/?#"); index >= 0 {
-		target = target[:index]
-	}
-	if host, _, err := net.SplitHostPort(target); err == nil {
-		target = host
-	}
-	return normalizeTargetHost(target)
-}
-
-func normalizeTargetHost(host string) (string, bool) {
-	host = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
-	if host == "" {
-		return "", false
-	}
-	if addr, err := netip.ParseAddr(host); err == nil {
-		return addr.String(), true
-	}
-	if !strings.Contains(host, ".") {
-		return "", false
-	}
-	for _, r := range host {
-		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' && r != '.' {
-			return "", false
-		}
-	}
-	if !validTargetHostname(host) {
-		return "", false
-	}
-	return host, true
-}
-
-func validTargetHostname(host string) bool {
-	if len(host) > 253 || strings.HasPrefix(host, ".") ||
-		strings.HasSuffix(host, ".") || strings.Contains(host, "..") {
-		return false
-	}
-	for _, label := range strings.Split(host, ".") {
-		if label == "" || len(label) > 63 ||
-			strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") {
-			return false
-		}
-	}
-	return true
+	return nil, view, nil
 }

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/forria64/sever/internal/scout"
+	"github.com/forria64/sever/internal/discovery"
 	"github.com/forria64/sever/internal/signatures"
 	"github.com/forria64/sever/internal/stagekit"
 	"github.com/forria64/sever/internal/store"
@@ -39,7 +39,7 @@ func resolutionStatus(err error, addrs []net.IPAddr) string {
 // enough to replace the current-state findings and records sets: no
 // collection error, no partial lookup failure, and a clean MX sweep so
 // MX provider rows in the replacement set are real current evidence.
-func mailFindingsClean(err error, result scout.MailResult, sweepErr error) bool {
+func mailFindingsClean(err error, result discovery.MailResult, sweepErr error) bool {
 	return mailReplacementSkipReason(err, result, sweepErr) == ""
 }
 
@@ -47,13 +47,13 @@ func mailFindingsClean(err error, result scout.MailResult, sweepErr error) bool 
 // replace the current-state findings and records sets, for the run-log
 // warn that keeps the skip visible to the operator. Empty means the
 // collection is clean enough to replace.
-func mailReplacementSkipReason(err error, result scout.MailResult, sweepErr error) string {
+func mailReplacementSkipReason(err error, result discovery.MailResult, sweepErr error) string {
 	switch {
 	case err != nil:
 		return fmt.Sprintf("collection error: %v", err)
 	case result.Partial:
 		return "partial resolver lookups"
-	case scout.SweepHadMXError(sweepErr):
+	case discovery.SweepHadMXError(sweepErr):
 		return fmt.Sprintf("MX DNS sweep failed: %v", sweepErr)
 	}
 	return ""
@@ -64,7 +64,7 @@ func mailReplacementSkipReason(err error, result scout.MailResult, sweepErr erro
 // transaction evicts stale MX provider rows and reinserts the current
 // providers alongside the collector evidence.
 func mailReplacementRecords(
-	mailResult scout.MailResult, sweep []scout.SweepRecord, sigs *signatures.Sets,
+	mailResult discovery.MailResult, sweep []discovery.SweepRecord, sigs *signatures.Sets,
 ) []store.MailRecord {
 	records := make([]store.MailRecord, 0, len(mailResult.Records))
 	for _, record := range mailResult.Records {
@@ -72,7 +72,7 @@ func mailReplacementRecords(
 			Protocol: record.Protocol, Key: record.Key, Value: record.Value,
 		})
 	}
-	for _, provider := range scout.FingerprintMailProviders(sweep, sigs) {
+	for _, provider := range discovery.FingerprintMailProviders(sweep, sigs) {
 		records = append(records, store.MailRecord{
 			Protocol: "mx", Key: "provider", Value: provider,
 		})
@@ -118,7 +118,7 @@ func paceCtx(ctx context.Context, d time.Duration) error {
 // number of times with the configured backoff, then returns the last
 // result: absence-equals-customer per the gate decision record.
 func resolveWithRetry(
-	ctx context.Context, resolver scout.Resolver, hostname string, retries int, backoff time.Duration,
+	ctx context.Context, resolver discovery.Resolver, hostname string, retries int, backoff time.Duration,
 ) ([]net.IPAddr, error) {
 	addrs, err := resolver.LookupHost(ctx, hostname)
 	for attempt := 0; attempt < retries && (err != nil || len(addrs) == 0); attempt++ {

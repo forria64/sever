@@ -17,7 +17,7 @@ const (
 func (d *DB) StartRun(ctx context.Context, startedAt time.Time) (int64, error) {
 	result, err := d.db.ExecContext(ctx,
 		`INSERT INTO runs (started_at, state, stage, done, total)
-		 VALUES (?, 'running', 'scout', 0, 0)`,
+		 VALUES (?, 'running', 'discovery', 0, 0)`,
 		startedAt.UTC().Format(time.RFC3339))
 	if err != nil {
 		return 0, wrap("start run", err)
@@ -50,7 +50,7 @@ func (d *DB) CompleteRun(ctx context.Context, runID int64, finishedAt time.Time)
 
 // SetRunStage records the current stage and its progress counter. The
 // counter is one reusable done/total pair whose meaning follows the
-// stage name: scout reports subdomains, ip reports hostnames, gate
+// stage name: discovery reports subdomains, ip reports hostnames, gate
 // reports classifications, surface reports crawl hosts then pulse
 // urls, takeover reports fingerprint candidates, cve reports products.
 // Zero means not reported, never verified absence.

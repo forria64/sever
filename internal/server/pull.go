@@ -33,12 +33,13 @@ type pullBundlesInput struct {
 }
 
 type pullBundlesOutput struct {
-	Domain   string `json:"domain"`
-	Dir      string `json:"dir"`
-	Bundles  int    `json:"bundles"`
-	Maps     int    `json:"maps"`
-	Bytes    int64  `json:"bytes"`
-	Manifest string `json:"manifest"`
+	Domain    string `json:"domain"`
+	Dir       string `json:"dir"`
+	Bundles   int    `json:"bundles"`
+	Maps      int    `json:"maps"`
+	Bytes     int64  `json:"bytes"`
+	Manifest  string `json:"manifest"`
+	Truncated bool   `json:"truncated,omitempty"`
 }
 
 type pullManifest struct {
@@ -106,13 +107,18 @@ func (s *Server) pullBundles(
 	}
 	defer func() { _ = db.Close() }()
 
-	assets, err := db.ListStoredAssets(ctx, input.Query, limit)
+	assets, err := db.ListStoredAssets(ctx, input.Query, limit+1)
 	if err != nil {
 		return failedResult(err, domainName), pullBundlesOutput{}, nil
 	}
+	truncated := false
+	if len(assets) > limit {
+		assets = assets[:limit]
+		truncated = true
+	}
 	for _, asset := range assets {
 		if err := db.CheckBlob(asset.BlobHash); err != nil {
-			message := fmt.Sprintf("stored blob for %s unavailable: %v", asset.BundleURL, err)
+			message := fmt.Sprintf("stored blob for %s unavailable (%s)", asset.BundleURL, asset.BlobHash)
 			return failedResultWithMessage(err, domainName, message), pullBundlesOutput{}, nil
 		}
 	}
@@ -141,7 +147,7 @@ func (s *Server) pullBundles(
 			_ = root.Remove(filepath.FromSlash(file.temp))
 		}
 	}
-	output := pullBundlesOutput{Domain: domainName, Dir: dir}
+	output := pullBundlesOutput{Domain: domainName, Dir: dir, Truncated: truncated}
 	for _, asset := range assets {
 		planned, ownerKey, err := assetRelativePath(asset)
 		if err != nil {
@@ -178,13 +184,12 @@ func (s *Server) pullBundles(
 		body, err := db.ReadBlob(asset.BlobHash)
 		if err != nil {
 			cleanup()
-			message := fmt.Sprintf("stored blob for %s unavailable: %v", asset.BundleURL, err)
+			message := fmt.Sprintf("stored blob for %s unavailable (%s)", asset.BundleURL, asset.BlobHash)
 			return failedResultWithMessage(err, domainName, message), pullBundlesOutput{}, nil
 		}
 		if digest := store.HashBlob(body); digest != asset.BlobHash {
 			cleanup()
-			message := fmt.Sprintf("stored blob for %s failed hash check: got %s, want %s",
-				asset.BundleURL, digest, asset.BlobHash)
+			message := fmt.Sprintf("stored blob for %s (%s) failed hash check", asset.BundleURL, asset.BlobHash)
 			return failedResultWithMessage(
 				fmt.Errorf("%s", message), domainName, message), pullBundlesOutput{}, nil
 		}

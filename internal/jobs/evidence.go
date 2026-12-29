@@ -6,9 +6,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/forria64/sever/internal/discovery"
 	"github.com/forria64/sever/internal/extract"
 	"github.com/forria64/sever/internal/scope"
-	"github.com/forria64/sever/internal/scout"
 	"github.com/forria64/sever/internal/stagekit"
 	"github.com/forria64/sever/internal/store"
 )
@@ -20,7 +20,7 @@ func (r *StageRunner) seedScopeHosts(
 	ctx context.Context, db *store.DB, matcher scope.Matcher, domain Domain,
 	runID int64, progress Progress,
 ) error {
-	if !r.Deps.Config.Scout.ScopeSeedResolution {
+	if !r.Deps.Config.Discovery.ScopeSeedResolution {
 		return nil
 	}
 	apex, err := scope.ApexDomain(string(domain))
@@ -37,7 +37,7 @@ func (r *StageRunner) seedScopeHosts(
 		}
 		exact = append(exact, entry.Text)
 	}
-	seeds := scout.ScopeSeedHosts(exact, apex)
+	seeds := discovery.ScopeSeedHosts(exact, apex)
 	now := timeNow()
 	inserted := 0
 	for _, host := range seeds {
@@ -50,7 +50,7 @@ func (r *StageRunner) seedScopeHosts(
 		inserted++
 	}
 	if inserted > 0 {
-		progress.Logf(ctx, "scout", "info", string(domain), "scope seeds",
+		progress.Logf(ctx, "discovery", "info", string(domain), "scope seeds",
 			"%d hosts", inserted)
 	}
 	return nil

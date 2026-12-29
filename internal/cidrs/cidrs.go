@@ -75,16 +75,18 @@ type Fetcher struct {
 	// source fetches or contributes nothing).
 	CacheDir string
 
-	mu      sync.Mutex
-	loaded  map[string][]netip.Prefix
-	fetched map[string]time.Time
+	mu          sync.Mutex
+	loaded      map[string][]netip.Prefix
+	fetched     map[string]time.Time
+	sourceLocks map[string]chan struct{}
 }
 
 // Refresh fetches every source whose cache is older than its refresh
 // interval. Failures are per-source and fail-soft: a broken feed logs
-// through the returned notes and never blocks the others. The caller
-// must invoke Refresh serially (the run start is the only caller);
-// concurrent calls race on the fetched bookkeeping.
+// through the returned notes and never blocks the others. Different
+// sources refresh concurrently; concurrent refreshes of the same source
+// serialize, and a waiter aborts when its context ends. Stale
+// temp-file debris from crashed cache writes is swept first.
 func (f *Fetcher) Refresh(ctx context.Context, sources []signatures.CidrSource) []string {
 	if f.HTTP == nil {
 		return nil
@@ -94,22 +96,44 @@ func (f *Fetcher) Refresh(ctx context.Context, sources []signatures.CidrSource) 
 		f.loaded = map[string][]netip.Prefix{}
 		f.fetched = map[string]time.Time{}
 	}
+	if f.sourceLocks == nil {
+		f.sourceLocks = map[string]chan struct{}{}
+	}
 	f.mu.Unlock()
+	if f.CacheDir != "" {
+		sweepStaleCacheTemps(f.CacheDir)
+	}
 
-	var notes []string
-	for _, source := range sources {
-		if ctx.Err() != nil {
-			break
-		}
-		note := f.refreshOne(ctx, source)
+	notes := make([]string, len(sources))
+	var wg sync.WaitGroup
+	for i, source := range sources {
+		wg.Add(1)
+		go func(index int, item signatures.CidrSource) {
+			defer wg.Done()
+			if ctx.Err() != nil {
+				return
+			}
+			notes[index] = f.refreshOne(ctx, item)
+		}(i, source)
+	}
+	wg.Wait()
+	out := make([]string, 0, len(sources))
+	for _, note := range notes {
 		if note != "" {
-			notes = append(notes, note)
+			out = append(out, note)
 		}
 	}
-	return notes
+	return out
 }
 
 func (f *Fetcher) refreshOne(ctx context.Context, source signatures.CidrSource) string {
+	lock := f.sourceLock(source.Name)
+	select {
+	case lock <- struct{}{}:
+		defer func() { <-lock }()
+	case <-ctx.Done():
+		return ""
+	}
 	f.mu.Lock()
 	lastFetch, hasFetch := f.fetched[source.Name]
 	f.mu.Unlock()
@@ -173,6 +197,45 @@ func (f *Fetcher) Prefixes(sourceName string) []netip.Prefix {
 	return slices.Clone(f.loaded[sourceName])
 }
 
+func (f *Fetcher) sourceLock(name string) chan struct{} {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.sourceLocks == nil {
+		f.sourceLocks = map[string]chan struct{}{}
+	}
+	lock := f.sourceLocks[name]
+	if lock == nil {
+		lock = make(chan struct{}, 1)
+		f.sourceLocks[name] = lock
+	}
+	return lock
+}
+
+// staleCacheTempAge bounds how long a crashed atomic cache write's temp
+// file may linger before a later Refresh sweeps it.
+const staleCacheTempAge = time.Hour
+
+// sweepStaleCacheTemps removes old ".cidr-*.tmp" debris left by a
+// crashed cache write without touching an in-flight temp file.
+func sweepStaleCacheTemps(dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	cutoff := time.Now().Add(-staleCacheTempAge)
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasPrefix(entry.Name(), ".cidr-") ||
+			!strings.HasSuffix(entry.Name(), ".tmp") {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil || info.ModTime().After(cutoff) {
+			continue
+		}
+		_ = os.Remove(filepath.Join(dir, entry.Name()))
+	}
+}
+
 func (f *Fetcher) cachePath(name string) string {
 	return filepath.Join(f.CacheDir, name+".json")
 }
@@ -218,12 +281,26 @@ func (f *Fetcher) writeCache(name string, prefixes []netip.Prefix) error {
 	if err != nil {
 		return err
 	}
-	// Atomic write: temp file plus rename, so a crash never leaves a
-	// half-written cache that readCache would have to distrust. A
-	// failed rename cleans the temp file up - a stale .tmp left in the
-	// cache dir is debris, not data.
-	tmp := f.cachePath(name) + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+	// Atomic write: unique temp file plus sync and rename, so a crash
+	// never leaves a half-written cache that readCache would distrust.
+	tmpFile, err := os.CreateTemp(f.CacheDir, ".cidr-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmp := tmpFile.Name()
+	fail := func(cause error) error {
+		_ = tmpFile.Close()
+		_ = os.Remove(tmp)
+		return cause
+	}
+	if _, err := tmpFile.Write(raw); err != nil {
+		return fail(err)
+	}
+	if err := tmpFile.Sync(); err != nil {
+		return fail(err)
+	}
+	if err := tmpFile.Close(); err != nil {
+		_ = os.Remove(tmp)
 		return err
 	}
 	if err := os.Rename(tmp, f.cachePath(name)); err != nil {

@@ -2,20 +2,23 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 )
 
 // UpsertIPRecord writes one IP attribution row.
-func (d *DB) UpsertIPRecord(ctx context.Context, record IPRecord) error {
+func (d *DB) UpsertIPRecord(ctx context.Context, record IPRecord, runID int64) error {
 	_, err := d.db.ExecContext(ctx,
 		`INSERT INTO ip_records (ip, ptr, asn, asn_name, prefix, country,
 		                         proxied, asn_prefixes, reverse_sweep_names,
 		                         queries_spent, internetdb_ports,
-		                         internetdb_cpes, internetdb_tags, hosting)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		                         internetdb_cpes, internetdb_tags, hosting,
+		                         first_run_id, last_changed_run_id)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT (ip) DO UPDATE SET
 		   ptr = excluded.ptr,
 		   asn = excluded.asn,
@@ -29,12 +32,26 @@ func (d *DB) UpsertIPRecord(ctx context.Context, record IPRecord) error {
 		   internetdb_ports = excluded.internetdb_ports,
 		   internetdb_cpes = excluded.internetdb_cpes,
 		   internetdb_tags = excluded.internetdb_tags,
-		   hosting = excluded.hosting`,
+		   hosting = excluded.hosting,
+		   last_changed_run_id = CASE WHEN ip_records.ptr IS NOT excluded.ptr
+		     OR ip_records.asn IS NOT excluded.asn
+		     OR ip_records.asn_name IS NOT excluded.asn_name
+		     OR ip_records.prefix IS NOT excluded.prefix
+		     OR ip_records.country IS NOT excluded.country
+		     OR ip_records.proxied IS NOT excluded.proxied
+		     OR ip_records.asn_prefixes IS NOT excluded.asn_prefixes
+		     OR ip_records.reverse_sweep_names IS NOT excluded.reverse_sweep_names
+		     OR ip_records.internetdb_ports IS NOT excluded.internetdb_ports
+		     OR ip_records.internetdb_cpes IS NOT excluded.internetdb_cpes
+		     OR ip_records.internetdb_tags IS NOT excluded.internetdb_tags
+		     OR ip_records.hosting IS NOT excluded.hosting
+		     THEN excluded.last_changed_run_id
+		     ELSE ip_records.last_changed_run_id END`,
 		record.IP, record.PTR, record.ASN, record.ASNName, record.Prefix,
 		record.Country, boolToInt(record.Proxied), joinPack(record.ASNPrefixes),
 		joinPack(record.ReverseSweepNames), record.QueriesSpent,
 		joinPack(record.InternetDBPorts), joinPack(record.InternetDBCPEs),
-		joinPack(record.InternetDBTags), record.Hosting)
+		joinPack(record.InternetDBTags), record.Hosting, runID, runID)
 	return wrap("upsert ip record", err)
 }
 
@@ -118,18 +135,25 @@ func (d *DB) CountIPRecords(ctx context.Context) (int, error) {
 }
 
 // UpsertPort records one nmap port row.
-func (d *DB) UpsertPort(ctx context.Context, port Port) error {
+func (d *DB) UpsertPort(ctx context.Context, port Port, runID int64) error {
 	_, err := d.db.ExecContext(ctx,
-		`INSERT INTO ports (ip, port, proto, state, service, product, version, hostnames)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		`INSERT INTO ports (ip, port, proto, state, service, product, version, hostnames,
+		                    first_run_id, last_changed_run_id)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT (ip, port, proto) DO UPDATE SET
 		   state = excluded.state,
 		   service = excluded.service,
 		   product = excluded.product,
 		   version = excluded.version,
-		   hostnames = excluded.hostnames`,
+		   hostnames = excluded.hostnames,
+		   last_changed_run_id = CASE WHEN ports.state IS NOT excluded.state
+		     OR ports.service IS NOT excluded.service
+		     OR ports.product IS NOT excluded.product
+		     OR ports.version IS NOT excluded.version
+		     OR ports.hostnames IS NOT excluded.hostnames
+		     THEN excluded.last_changed_run_id ELSE ports.last_changed_run_id END`,
 		port.IP, port.Port, port.Proto, port.State, port.Service,
-		port.Product, port.Version, joinPack(port.Hostnames))
+		port.Product, port.Version, joinPack(port.Hostnames), runID, runID)
 	return wrap("upsert port", err)
 }
 
@@ -452,11 +476,12 @@ func (d *DB) ListMailRecords(ctx context.Context, query string, limit int) ([]Ma
 }
 
 // UpsertCVE writes one CVE result row.
-func (d *DB) UpsertCVE(ctx context.Context, cve CVE) error {
+func (d *DB) UpsertCVE(ctx context.Context, cve CVE, runID int64) error {
 	_, err := d.db.ExecContext(ctx,
 		`INSERT INTO cves (cve_id, sources, published, cvss, kev, epss,
-		                   npms_score, description, matched_packages)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		                   npms_score, description, matched_packages,
+		                   first_run_id, last_changed_run_id)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT (cve_id) DO UPDATE SET
 		   sources = excluded.sources,
 		   published = excluded.published,
@@ -465,10 +490,19 @@ func (d *DB) UpsertCVE(ctx context.Context, cve CVE) error {
 		   epss = excluded.epss,
 		   npms_score = excluded.npms_score,
 		   description = excluded.description,
-		   matched_packages = excluded.matched_packages`,
+		   matched_packages = excluded.matched_packages,
+		   last_changed_run_id = CASE WHEN cves.sources IS NOT excluded.sources
+		     OR cves.published IS NOT excluded.published
+		     OR cves.cvss IS NOT excluded.cvss
+		     OR cves.kev IS NOT excluded.kev
+		     OR cves.epss IS NOT excluded.epss
+		     OR cves.npms_score IS NOT excluded.npms_score
+		     OR cves.description IS NOT excluded.description
+		     OR cves.matched_packages IS NOT excluded.matched_packages
+		     THEN excluded.last_changed_run_id ELSE cves.last_changed_run_id END`,
 		cve.ID, joinPack(cve.Sources), cve.Published, cve.CVSS,
 		boolToInt(cve.KEV), cve.EPSS, cve.NPMSScore, cve.Description,
-		joinPack(cve.MatchedPackages))
+		joinPack(cve.MatchedPackages), runID, runID)
 	return wrap("upsert cve", err)
 }
 
@@ -514,9 +548,10 @@ func (d *DB) ListCVEs(ctx context.Context, limit int) ([]CVE, error) {
 	return out, wrap("iterate cves", rows.Err())
 }
 
-// GetCVEMemo reads one memo entry; isNoRows reports a miss. Entries
-// older than the TTL are treated as a miss so advisories published
-// after the first lookup still surface on a later pass.
+// GetCVEMemo reads one memo entry; a missing or expired entry returns
+// sql.ErrNoRows. Entries older than the TTL are treated as a miss so
+// advisories published after the first lookup still surface on a later
+// pass.
 func (d *DB) GetCVEMemo(ctx context.Context, product, queryKey string, ttl time.Duration) (string, error) {
 	var result string
 	cutoff := time.Now().UTC().Add(-ttl).Format(time.RFC3339)
@@ -524,8 +559,11 @@ func (d *DB) GetCVEMemo(ctx context.Context, product, queryKey string, ttl time.
 		`SELECT result_json FROM cve_memo
 		 WHERE product = ? AND query_key = ? AND fetched_at > ?`,
 		product, queryKey, cutoff).Scan(&result)
-	if err != nil {
+	if errors.Is(err, sql.ErrNoRows) {
 		return "", err
+	}
+	if err != nil {
+		return "", wrap("get cve memo", err)
 	}
 	return result, nil
 }
@@ -542,15 +580,24 @@ func (d *DB) PutCVEMemo(ctx context.Context, product, queryKey, resultJSON strin
 	return wrap("put cve memo", err)
 }
 
-// AddLogEvent appends one run log event.
+// AddLogEvent appends one run log event through the shared log writer.
 func (d *DB) AddLogEvent(ctx context.Context, runID int64, ts time.Time,
 	stage, level, host, event, detail string,
 ) error {
-	_, err := d.db.ExecContext(ctx,
-		`INSERT INTO log_events (run_id, ts, stage, level, host, event, detail)
-		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		runID, ts.UTC().Format(time.RFC3339Nano), stage, level, host, event, detail)
-	return wrap("add log event", err)
+	scopeVerdict := LogScopePassive
+	if d.domain != "" {
+		verdict, err := d.LogScopeForTarget(ctx, d.domain, host)
+		if err != nil {
+			return err
+		}
+		scopeVerdict = verdict
+	}
+	_, err := d.AppendLogEvent(ctx, LogAppend{
+		Source: LogSourceServer, RunID: runID, TS: ts, Phase: LogPhaseScout,
+		Stage: stage, Level: level, Target: host, Event: event, Observed: detail,
+		Scope: scopeVerdict,
+	})
+	return err
 }
 
 // Log source values stored in log_events.source.
@@ -560,8 +607,9 @@ const (
 	LogSourceAgent  = "agent"
 )
 
-// Engagement phase values carried by agent log entries.
+// Log phase values: server rows use scout, agent rows use the research phases.
 const (
+	LogPhaseScout        = "scout"
 	LogPhaseDueDiligence = "due-diligence"
 	LogPhaseCapture      = "capture"
 	LogPhaseTest         = "test"
@@ -591,32 +639,18 @@ type AgentLogAppend struct {
 	Refs     []LogRef
 }
 
-// AddAgentLogEvent appends one agent-sourced log entry and returns
-// the assigned event id.
+// AddAgentLogEvent appends one agent-sourced log entry through the
+// shared log writer and returns the assigned event id.
 func (d *DB) AddAgentLogEvent(ctx context.Context, ts time.Time, entry AgentLogAppend) (int64, error) {
-	refs, err := encodeLogRefs(entry.Refs)
-	if err != nil {
-		return 0, wrap("encode log refs", err)
-	}
-	result, err := d.db.ExecContext(ctx,
-		`INSERT INTO log_events (run_id, ts, stage, level, host, event, detail,
-		                         source, phase, scope, refs)
-		 VALUES (0, ?, '', '', ?, ?, ?, ?, ?, ?, ?)`,
-		ts.UTC().Format(time.RFC3339Nano), entry.Target, entry.Event,
-		entry.Observed, LogSourceAgent, entry.Phase, entry.Scope, refs)
-	if err != nil {
-		return 0, wrap("add agent log event", err)
-	}
-	id, err := result.LastInsertId()
-	if err != nil {
-		return 0, wrap("agent log event id", err)
-	}
-	return id, nil
+	return d.AppendLogEvent(ctx, LogAppend{
+		Source: LogSourceAgent, TS: ts, Phase: entry.Phase, Target: entry.Target,
+		Event: entry.Event, Observed: entry.Observed, Scope: entry.Scope, Refs: entry.Refs,
+	})
 }
 
 func encodeLogRefs(refs []LogRef) (string, error) {
 	if len(refs) == 0 {
-		return "", nil
+		return "[]", nil
 	}
 	encoded, err := json.Marshal(refs)
 	if err != nil {
@@ -626,12 +660,15 @@ func encodeLogRefs(refs []LogRef) (string, error) {
 }
 
 func decodeLogRefs(raw string) ([]LogRef, error) {
+	refs := []LogRef{}
 	if raw == "" {
-		return nil, nil
+		return refs, nil
 	}
-	var refs []LogRef
 	if err := json.Unmarshal([]byte(raw), &refs); err != nil {
 		return nil, err
+	}
+	if refs == nil {
+		refs = []LogRef{}
 	}
 	return refs, nil
 }
@@ -641,15 +678,13 @@ type LogEvent struct {
 	ID     int64    `json:"id"`
 	TS     string   `json:"ts"`
 	Source string   `json:"source"`
-	RunID  int64    `json:"run_id,omitempty"`
-	Stage  string   `json:"stage,omitempty"`
-	Level  string   `json:"level,omitempty"`
-	Phase  string   `json:"phase,omitempty"`
+	RunID  int64    `json:"run_id"`
+	Phase  string   `json:"phase"`
 	Host   string   `json:"target"`
 	Event  string   `json:"event"`
 	Detail string   `json:"observed"`
-	Scope  string   `json:"scope,omitempty"`
-	Refs   []LogRef `json:"refs,omitempty"`
+	Scope  string   `json:"scope"`
+	Refs   []LogRef `json:"refs"`
 }
 
 // LogFilter selects recent-first log rows for the target log.
@@ -657,8 +692,6 @@ type LogFilter struct {
 	Source      string
 	ServerRunID *int64
 	Phase       string
-	Stage       string
-	Level       string
 	Scope       string
 	Target      string
 	Query       string
@@ -674,7 +707,7 @@ func (d *DB) ListLogEvents(ctx context.Context, filter LogFilter) ([]LogEvent, b
 	if filter.Limit <= 0 {
 		return nil, false, fmt.Errorf("log list limit must be positive, got %d", filter.Limit)
 	}
-	query := `SELECT event_id, ts, source, run_id, stage, level, phase,
+	query := `SELECT event_id, ts, source, run_id, phase,
 	                 host, event, detail, scope, refs
 	          FROM log_events WHERE 1 = 1`
 	args := []any{}
@@ -690,14 +723,6 @@ func (d *DB) ListLogEvents(ctx context.Context, filter LogFilter) ([]LogEvent, b
 		query += ` AND phase = ?`
 		args = append(args, filter.Phase)
 	}
-	if filter.Stage != "" {
-		query += ` AND stage = ?`
-		args = append(args, filter.Stage)
-	}
-	if filter.Level != "" {
-		query += ` AND level = ?`
-		args = append(args, filter.Level)
-	}
 	if filter.Scope != "" {
 		query += ` AND scope = ?`
 		args = append(args, filter.Scope)
@@ -709,8 +734,14 @@ func (d *DB) ListLogEvents(ctx context.Context, filter LogFilter) ([]LogEvent, b
 	if filter.Query != "" {
 		escaped := "%" + escapeLike(filter.Query) + "%"
 		query += ` AND (host LIKE ? ESCAPE '\' OR event LIKE ? ESCAPE '\'` +
-			` OR detail LIKE ? ESCAPE '\')`
-		args = append(args, escaped, escaped, escaped)
+			` OR detail LIKE ? ESCAPE '\' OR refs LIKE ? ESCAPE '\'` +
+			` OR phase LIKE ? ESCAPE '\' OR scope LIKE ? ESCAPE '\'` +
+			` OR source LIKE ? ESCAPE '\' OR ts LIKE ? ESCAPE '\'` +
+			` OR CAST(run_id AS TEXT) LIKE ? ESCAPE '\'` +
+			` OR CAST(event_id AS TEXT) LIKE ? ESCAPE '\')`
+		for i := 0; i < 10; i++ {
+			args = append(args, escaped)
+		}
 	}
 	if !filter.Since.IsZero() {
 		query += ` AND julianday(ts) >= julianday(?)`
@@ -738,8 +769,7 @@ func (d *DB) ListLogEvents(ctx context.Context, filter LogFilter) ([]LogEvent, b
 		var row LogEvent
 		var refs string
 		if err := rows.Scan(&row.ID, &row.TS, &row.Source, &row.RunID,
-			&row.Stage, &row.Level, &row.Phase, &row.Host, &row.Event,
-			&row.Detail, &row.Scope, &refs); err != nil {
+			&row.Phase, &row.Host, &row.Event, &row.Detail, &row.Scope, &refs); err != nil {
 			return nil, false, wrap("scan log event", err)
 		}
 		row.Refs, err = decodeLogRefs(refs)

@@ -5,9 +5,9 @@ import (
 	"net/netip"
 	"strings"
 
+	"github.com/forria64/sever/internal/discovery"
 	"github.com/forria64/sever/internal/gate"
 	"github.com/forria64/sever/internal/scope"
-	"github.com/forria64/sever/internal/scout"
 	"github.com/forria64/sever/internal/signatures"
 	"github.com/forria64/sever/internal/stagekit"
 	"github.com/forria64/sever/internal/store"
@@ -104,9 +104,12 @@ func (r *StageRunner) stageGate(
 		return ""
 	}
 	nxByOwner := map[string]bool{}
-	budget := scout.NewQueryBudget(deps.Config.Scout.MaxResolutionQueries)
+	budget := discovery.NewQueryBudget(deps.Config.Discovery.MaxResolutionQueries)
 	resolvedCount := 0
 	for owner, targets := range cnameByOwner {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		target := resolveTarget(targets)
 		if target == "" {
 			continue
@@ -158,6 +161,9 @@ func (r *StageRunner) stageGate(
 			CNAMENXDomain: nxByOwner[strings.ToLower(row.Hostname)],
 		})
 		decision = policy.ApplyResolved(decision, addresses)
+		if row.Resolution == "out-of-scope" {
+			decision.Action = gate.ActionOutOfScope
+		}
 		// Hosting label: appended metadata after the deciding signal,
 		// from any labeled IP the host resolves to. Class and signal
 		// precedence untouched.
@@ -171,13 +177,9 @@ func (r *StageRunner) stageGate(
 		if err := db.SetSubdomainGate(ctx, row.Hostname, string(decision.Class), signal); err != nil {
 			return nil, err
 		}
-		note := ""
-		if decision.Wildcard {
-			note = " (wildcard pattern: recorded, never probed)"
-		}
-		progress.Logf(ctx, "gate", "info", row.Hostname, "classified",
-			"class %s, signal %s, action %s%s",
-			decision.Class, decision.Signal, decision.Action, note)
+		// The per-host classification is data, not an event: the run
+		// summary carries the class histogram and every row lands in
+		// the gate table for inspection.
 		decisions = append(decisions, decision)
 		classCounts[string(decision.Class)]++
 	}

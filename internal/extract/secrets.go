@@ -20,10 +20,6 @@ const previewChars = 12
 // maxResourceValue bounds one resource lead's value: a body of only
 // resource characters would otherwise stream its whole length into
 // the custom-field table.
-
-// maxResourceValue bounds one resource lead's value: a body of only
-// resource characters would otherwise stream its whole length into
-// the custom-field table.
 const maxResourceValue = 256
 
 // ResourceHit is a resource-shaped lead reported with the full value
@@ -48,53 +44,95 @@ type ResourcePattern struct {
 	Prefix string
 }
 
-// FindSecrets runs the compiled secret shapes over a bundle body.
-// Previews are always truncated to previewChars.
-func FindSecrets(body []byte, sets *signatures.Sets, maxPerSource int) []SecretHit {
+// FindSecretsCounted runs the compiled secret shapes and reports how many
+// unique matches were skipped by the cap. A non-positive cap disables
+// the extractor: no hits and zero skipped.
+func FindSecretsCounted(body []byte, sets *signatures.Sets, maxPerSource int) ([]SecretHit, int) {
+	if sets == nil || len(sets.Secrets) == 0 || maxPerSource <= 0 {
+		return nil, 0
+	}
 	text := string(body)
 	hits := make([]SecretHit, 0, maxPerSource)
+	seen := map[string]bool{}
+	skipped := 0
 	for _, pattern := range sets.Secrets {
-		if len(hits) >= maxPerSource {
+		if pattern.Pattern == nil || skipped >= countedSkipWindow {
 			break
 		}
-		matches := pattern.Pattern.FindAllStringSubmatch(text, maxPerSource)
-		for _, match := range matches {
-			if len(hits) >= maxPerSource {
-				break
+		forEachMatch(pattern.Pattern, text, func(loc []int) bool {
+			if len(loc) < 2 {
+				return true
 			}
-			value := match[0]
-			if len(match) > 1 && match[1] != "" {
-				value = match[1]
+			value := text[loc[0]:loc[1]]
+			if len(loc) >= 4 && loc[2] >= 0 && loc[3] >= 0 && loc[2] != loc[3] {
+				value = text[loc[2]:loc[3]]
+			}
+			key := pattern.Name + "\x00" + value
+			if seen[key] {
+				return true
+			}
+			seen[key] = true
+			if len(hits) >= maxPerSource {
+				skipped++
+				return skipped < countedSkipWindow
 			}
 			hits = append(hits, SecretHit{
 				Label:      pattern.Name,
 				Preview:    Truncate(value, previewChars),
 				Confidence: pattern.Confidence,
 			})
-		}
+			return true
+		})
 	}
+	return hits, skipped
+}
+
+// FindSecrets runs the compiled secret shapes over a bundle body.
+// Previews are always truncated to previewChars.
+func FindSecrets(body []byte, sets *signatures.Sets, maxPerSource int) []SecretHit {
+	hits, _ := FindSecretsCounted(body, sets, maxPerSource)
 	return hits
+}
+
+// FindCustomFieldsCounted runs the compiled custom field patterns over
+// body text, where capture group one is the value, and reports how many
+// values were skipped by maxFields or the per-pattern maxMatches cap. A
+// non-positive cap disables the extractor: no hits and zero skipped.
+func FindCustomFieldsCounted(body []byte, sets *signatures.Sets, maxFields, maxMatches int) ([]CustomFieldHit, int) {
+	if sets == nil || maxFields <= 0 || maxMatches <= 0 {
+		return nil, 0
+	}
+	text := string(body)
+	var hits []CustomFieldHit
+	skipped := 0
+	for _, field := range sets.CustomFields {
+		if field.Pattern == nil || skipped >= countedSkipWindow {
+			break
+		}
+		rawMatches := 0
+		forEachMatch(field.Pattern, text, func(loc []int) bool {
+			rawMatches++
+			valid := len(loc) >= 4 && loc[2] >= 0 && loc[3] >= 0 && loc[2] != loc[3]
+			if !valid {
+				return true
+			}
+			if rawMatches > maxMatches || len(hits) >= maxFields {
+				skipped++
+				return skipped < countedSkipWindow
+			}
+			hits = append(hits, CustomFieldHit{
+				Name: field.Name, Value: text[loc[2]:loc[3]], Product: field.Product,
+			})
+			return true
+		})
+	}
+	return hits, skipped
 }
 
 // FindCustomFields runs the compiled custom field patterns over body
 // text; capture group one is the value.
 func FindCustomFields(body []byte, sets *signatures.Sets, maxFields, maxMatches int) []CustomFieldHit {
-	text := string(body)
-	var hits []CustomFieldHit
-	for _, field := range sets.CustomFields {
-		if len(hits) >= maxFields {
-			break
-		}
-		for _, match := range field.Pattern.FindAllStringSubmatch(text, maxMatches) {
-			if len(hits) >= maxFields {
-				break
-			}
-			if len(match) < 2 || match[1] == "" {
-				continue
-			}
-			hits = append(hits, CustomFieldHit{Name: field.Name, Value: match[1], Product: field.Product})
-		}
-	}
+	hits, _ := FindCustomFieldsCounted(body, sets, maxFields, maxMatches)
 	return hits
 }
 
@@ -107,11 +145,21 @@ type CustomFieldHit struct {
 	Product string
 }
 
-// FindResources reports resource-shaped leads with full values.
-func FindResources(body []byte) []ResourceHit {
+// FindResourcesCounted reports resource-shaped leads with full values
+// and how many unique leads were skipped by the cap. A non-positive max
+// disables the extractor: no hits and zero skipped.
+func FindResourcesCounted(body []byte, max int) ([]ResourceHit, int) {
+	if max <= 0 {
+		return nil, 0
+	}
 	text := string(body)
 	var hits []ResourceHit
+	seen := map[string]bool{}
+	skipped := 0
 	for _, pattern := range resourcePatterns {
+		if skipped >= countedSkipWindow {
+			break
+		}
 		rest := text
 		for {
 			idx := strings.Index(rest, pattern.Prefix)
@@ -127,12 +175,25 @@ func FindResources(body []byte) []ResourceHit {
 				}
 			}
 			value := rest[:end]
-			if value != "" {
-				hits = append(hits, ResourceHit{Label: pattern.Name, Value: value})
+			if value == "" {
+				continue
 			}
+			key := pattern.Name + "\x00" + value
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			if len(hits) >= max {
+				skipped++
+				if skipped >= countedSkipWindow {
+					break
+				}
+				continue
+			}
+			hits = append(hits, ResourceHit{Label: pattern.Name, Value: value})
 		}
 	}
-	return hits
+	return hits, skipped
 }
 
 func isResourceChar(r rune) bool {

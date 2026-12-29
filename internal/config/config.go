@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -46,8 +47,8 @@ type JobsConfig struct {
 	MaxConcurrentJobs int `toml:"max_concurrent_jobs"`
 }
 
-// ScoutConfig bounds the passive enumeration stage.
-type ScoutConfig struct {
+// DiscoveryConfig bounds the passive enumeration stage.
+type DiscoveryConfig struct {
 	MaxResolutionQueries      int     `toml:"max_resolution_queries"`
 	EnumTimeoutSeconds        int     `toml:"enum_timeout_seconds"`
 	ArchiveTimeoutSeconds     int     `toml:"archive_timeout_seconds"`
@@ -109,8 +110,11 @@ type SurfaceConfig struct {
 	MaxChunksPerBundle        int     `toml:"max_chunks_per_bundle"`
 	MaxEndpointsPerSource     int     `toml:"max_endpoints_per_source"`
 	MaxSecretsPerSource       int     `toml:"max_secrets_per_source"`
+	MaxDepsPerSource          int     `toml:"max_deps_per_source"`
+	MaxRoutesPerSource        int     `toml:"max_routes_per_source"`
 	MaxSitemapsPerHost        int     `toml:"max_sitemaps_per_host"`
 	MaxFormsPerPage           int     `toml:"max_forms_per_page"`
+	MaxFormFieldsPerForm      int     `toml:"max_form_fields_per_form"`
 	MaxCustomFields           int     `toml:"max_custom_fields"`
 	MaxCustomFieldMatches     int     `toml:"max_custom_field_matches"`
 	MaxAssetVersionsPerSource int     `toml:"max_asset_versions_per_source"`
@@ -149,13 +153,14 @@ type SurfaceConfig struct {
 
 // FetchConfig bounds single HTTP requests.
 type FetchConfig struct {
-	TimeoutSeconds        float64 `toml:"timeout_seconds"`
-	MaxRedirectHops       int     `toml:"max_redirect_hops"`
-	MaxBodyBytes          int64   `toml:"max_body_bytes"`
-	BundleBodyMaxBytes    int64   `toml:"bundle_body_max_bytes"`
-	SourceMapBodyMaxBytes int64   `toml:"source_map_body_max_bytes"`
-	DefaultViewLimit      int     `toml:"default_view_limit"`
-	DefaultLogTail        int     `toml:"default_log_tail"`
+	TimeoutSeconds          float64 `toml:"timeout_seconds"`
+	MaxRedirectHops         int     `toml:"max_redirect_hops"`
+	MaxBodyBytes            int64   `toml:"max_body_bytes"`
+	BundleBodyMaxBytes      int64   `toml:"bundle_body_max_bytes"`
+	SourceMapBodyMaxBytes   int64   `toml:"source_map_body_max_bytes"`
+	DefaultViewLimit        int     `toml:"default_view_limit"`
+	DefaultDetailGroupLimit int     `toml:"default_detail_group_limit"`
+	DefaultLogTail          int     `toml:"default_log_tail"`
 }
 
 // GateConfig holds the policy layer and attribution retry behavior.
@@ -192,6 +197,7 @@ type CVEConfig struct {
 type LogsConfig struct {
 	KeepRuns      int `toml:"keep_runs"`
 	MaxEntryBytes int `toml:"max_entry_bytes"`
+	MaxEventChars int `toml:"max_event_chars"`
 	MaxRefs       int `toml:"max_refs"`
 	MaxRefBytes   int `toml:"max_ref_bytes"`
 }
@@ -200,7 +206,6 @@ type LogsConfig struct {
 type StorageConfig struct {
 	MaxSectionRecords     int   `toml:"max_section_records"`
 	MaxBlobBytesPerTarget int64 `toml:"max_blob_bytes_per_target"`
-	MaxEvidenceScanRows   int   `toml:"max_evidence_scan_rows"`
 }
 
 // NmapConfig controls the optional lane C.
@@ -234,6 +239,26 @@ type EnumConfig struct {
 	MaxRequestsPerSecond float64 `toml:"max_requests_per_second"`
 	Burst                int     `toml:"burst"`
 	Jitter               float64 `toml:"jitter"`
+}
+
+// MCPConfig gates the MCP stdio service in the default supervisor.
+type MCPConfig struct {
+	Enabled bool `toml:"enabled"`
+}
+
+// TUIConfig gates and tunes the terminal evidence browser and its
+// loopback SSH transport. Enabled and SSHEnabled both gate the SSH TUI
+// service in the default supervisor (the no-arg process); the explicit
+// `sever tui` subcommand runs the local browser regardless of Enabled.
+// SSHListen is loopback-only while SSH auth is absent, and SSHEnabled
+// defaults to true.
+type TUIConfig struct {
+	Enabled        bool   `toml:"enabled"`
+	Theme          string `toml:"theme"`
+	ThemeName      string `toml:"theme_name"`
+	SSHEnabled     bool   `toml:"ssh_enabled"`
+	SSHListen      string `toml:"ssh_listen"`
+	SSHHostKeyPath string `toml:"ssh_host_key_path"`
 }
 
 // RenderConfig controls the optional headless render lane: crawled
@@ -270,8 +295,10 @@ const (
 // Config is the full configuration. Treat it as read-only after Load
 // returns; stages share one instance for the process lifetime.
 type Config struct {
+	MCP        MCPConfig        `toml:"mcp"`
+	TUI        TUIConfig        `toml:"tui"`
 	Jobs       JobsConfig       `toml:"jobs"`
-	Scout      ScoutConfig      `toml:"scout"`
+	Discovery  DiscoveryConfig  `toml:"discovery"`
 	DNS        DNSConfig        `toml:"dns"`
 	InternetDB InternetDBConfig `toml:"internetdb"`
 	IP         IPConfig         `toml:"ip"`
@@ -285,6 +312,7 @@ type Config struct {
 	Storage    StorageConfig    `toml:"storage"`
 	Nmap       NmapConfig       `toml:"nmap"`
 	Render     RenderConfig     `toml:"render"`
+	Theme      ThemeFile        `toml:"-"`
 }
 
 // LoadDefault decodes the embedded template alone; the server layer's
@@ -296,12 +324,17 @@ func LoadDefault() (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("decoding embedded defaults: %w", err)
 	}
-	if err := strictCheck(metadata); err != nil {
+	if err := strictCheck("embedded defaults", metadata); err != nil {
 		return nil, err
 	}
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
+	theme, err := DefaultTheme()
+	if err != nil {
+		return nil, err
+	}
+	cfg.Theme = theme
 	return cfg, nil
 }
 
@@ -321,7 +354,7 @@ func Load(dir string) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("decoding embedded defaults: %w", err)
 	}
-	if err := strictCheck(embeddedMeta); err != nil {
+	if err := strictCheck("embedded defaults", embeddedMeta); err != nil {
 		return nil, err
 	}
 
@@ -339,13 +372,18 @@ func Load(dir string) (*Config, error) {
 		if err != nil {
 			return nil, fmt.Errorf("reading %s: %w", path, err)
 		}
-		if err := strictCheck(metadata); err != nil {
+		if err := strictCheck(path, metadata); err != nil {
 			return nil, err
 		}
 	}
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
+	theme, err := LoadTheme(dir, cfg.TUI.ThemeName)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Theme = theme
 	return cfg, nil
 }
 
@@ -370,7 +408,7 @@ func operatorFiles(dir string) ([]string, error) {
 	return files, nil
 }
 
-func strictCheck(metadata toml.MetaData) error {
+func strictCheck(source string, metadata toml.MetaData) error {
 	undecoded := metadata.Undecoded()
 	if len(undecoded) == 0 {
 		return nil
@@ -379,7 +417,7 @@ func strictCheck(metadata toml.MetaData) error {
 	for _, key := range undecoded {
 		keys = append(keys, strings.Join(key, "."))
 	}
-	return fmt.Errorf("unknown config keys: %s", strings.Join(keys, ", "))
+	return fmt.Errorf("%s: unknown config keys: %s", source, strings.Join(keys, ", "))
 }
 
 // Validate rejects values that would make stages misbehave: zero or
@@ -410,39 +448,39 @@ func (c *Config) Validate() error {
 
 	positiveInt("jobs", "max_concurrent_jobs", c.Jobs.MaxConcurrentJobs)
 
-	positiveInt("scout", "max_resolution_queries", c.Scout.MaxResolutionQueries)
-	positiveInt("scout", "enum_timeout_seconds", c.Scout.EnumTimeoutSeconds)
-	positiveInt("scout", "archive_timeout_seconds", c.Scout.ArchiveTimeoutSeconds)
-	positiveInt("scout", "archive_workers", c.Scout.ArchiveWorkers)
-	positiveInt("scout", "resolution_workers", c.Scout.ResolutionWorkers)
-	positiveFloat("scout", "dns_query_timeout_seconds", c.Scout.DNSQueryTimeoutSeconds)
-	nonNegativeInt("scout", "archive_url_cap", c.Scout.ArchiveURLCap)
-	positiveInt("scout", "takeover_max_subdomains", c.Scout.TakeoverMaxSubdomains)
-	positiveInt("scout", "takeover_max_candidates", c.Scout.TakeoverMaxCandidates)
-	positiveFloat("scout", "takeover_requests_per_second", c.Scout.TakeoverRequestsPerSecond)
-	positiveInt("scout", "dork_timeout_seconds", c.Scout.DorkTimeoutSeconds)
-	positiveFloat("scout", "ddg_pace_seconds", c.Scout.DDGPaceSeconds)
-	positiveFloat("scout", "bing_pace_seconds", c.Scout.BingPaceSeconds)
-	positiveFloat("scout", "mojeek_pace_seconds", c.Scout.MojeekPaceSeconds)
-	positiveFloat("scout", "yandex_pace_seconds", c.Scout.YandexPaceSeconds)
-	positiveInt("scout", "dork_max_pages", c.Scout.DorkMaxPages)
-	positiveInt("scout", "max_dork_requests", c.Scout.MaxDorkRequests)
-	for i, dork := range c.Scout.Dorks {
-		// The literal mirrors scout's dorkDomainToken; config imports
+	positiveInt("discovery", "max_resolution_queries", c.Discovery.MaxResolutionQueries)
+	positiveInt("discovery", "enum_timeout_seconds", c.Discovery.EnumTimeoutSeconds)
+	positiveInt("discovery", "archive_timeout_seconds", c.Discovery.ArchiveTimeoutSeconds)
+	positiveInt("discovery", "archive_workers", c.Discovery.ArchiveWorkers)
+	positiveInt("discovery", "resolution_workers", c.Discovery.ResolutionWorkers)
+	positiveFloat("discovery", "dns_query_timeout_seconds", c.Discovery.DNSQueryTimeoutSeconds)
+	nonNegativeInt("discovery", "archive_url_cap", c.Discovery.ArchiveURLCap)
+	positiveInt("discovery", "takeover_max_subdomains", c.Discovery.TakeoverMaxSubdomains)
+	positiveInt("discovery", "takeover_max_candidates", c.Discovery.TakeoverMaxCandidates)
+	positiveFloat("discovery", "takeover_requests_per_second", c.Discovery.TakeoverRequestsPerSecond)
+	positiveInt("discovery", "dork_timeout_seconds", c.Discovery.DorkTimeoutSeconds)
+	positiveFloat("discovery", "ddg_pace_seconds", c.Discovery.DDGPaceSeconds)
+	positiveFloat("discovery", "bing_pace_seconds", c.Discovery.BingPaceSeconds)
+	positiveFloat("discovery", "mojeek_pace_seconds", c.Discovery.MojeekPaceSeconds)
+	positiveFloat("discovery", "yandex_pace_seconds", c.Discovery.YandexPaceSeconds)
+	positiveInt("discovery", "dork_max_pages", c.Discovery.DorkMaxPages)
+	positiveInt("discovery", "max_dork_requests", c.Discovery.MaxDorkRequests)
+	for i, dork := range c.Discovery.Dorks {
+		// The literal mirrors discovery's dorkDomainToken; config imports
 		// nothing internal, so the token cannot be shared.
 		if !strings.Contains(dork, "{domain}") {
 			errs = append(errs, fmt.Errorf(
-				"scout.dorks[%d] must contain the {domain} token, got %q", i, dork))
+				"discovery.dorks[%d] must contain the {domain} token, got %q", i, dork))
 		}
 	}
-	for i, engine := range c.Scout.DorkEngines {
-		// The set mirrors scout's registered engines; config imports
+	for i, engine := range c.Discovery.DorkEngines {
+		// The set mirrors discovery's registered engines; config imports
 		// nothing internal, so the names cannot be shared.
 		switch engine {
 		case "duckduckgo", "bing", "mojeek", "yandex":
 		default:
 			errs = append(errs, fmt.Errorf(
-				"scout.dork_engines[%d] is not a registered dork engine (duckduckgo, bing, mojeek, yandex), got %q",
+				"discovery.dork_engines[%d] is not a registered dork engine (duckduckgo, bing, mojeek, yandex), got %q",
 				i, engine))
 		}
 	}
@@ -464,11 +502,14 @@ func (c *Config) Validate() error {
 	positiveInt("surface", "max_chunks_per_bundle", c.Surface.MaxChunksPerBundle)
 	positiveInt("surface", "max_endpoints_per_source", c.Surface.MaxEndpointsPerSource)
 	positiveInt("surface", "max_secrets_per_source", c.Surface.MaxSecretsPerSource)
+	positiveInt("surface", "max_deps_per_source", c.Surface.MaxDepsPerSource)
+	positiveInt("surface", "max_routes_per_source", c.Surface.MaxRoutesPerSource)
 	nonNegativeInt("surface", "max_sitemaps_per_host", c.Surface.MaxSitemapsPerHost)
 	nonNegativeInt("surface", "max_forms_per_page", c.Surface.MaxFormsPerPage)
+	nonNegativeInt("surface", "max_form_fields_per_form", c.Surface.MaxFormFieldsPerForm)
 	nonNegativeInt("surface", "max_custom_fields", c.Surface.MaxCustomFields)
 	positiveInt("surface", "max_asset_versions_per_source", c.Surface.MaxAssetVersionsPerSource)
-	nonNegativeInt("surface", "max_custom_field_matches", c.Surface.MaxCustomFieldMatches)
+	positiveInt("surface", "max_custom_field_matches", c.Surface.MaxCustomFieldMatches)
 	nonNegativeInt("surface", "max_map_fetches_per_run", c.Surface.MaxMapFetchesPerRun)
 	positiveInt("surface", "max_tech_labels_per_page", c.Surface.MaxTechLabelsPerPage)
 	positiveInt("surface", "crawl_lanes", c.Surface.CrawlLanes)
@@ -523,6 +564,7 @@ func (c *Config) Validate() error {
 	positiveInt64("fetch", "bundle_body_max_bytes", c.Fetch.BundleBodyMaxBytes)
 	positiveInt64("fetch", "source_map_body_max_bytes", c.Fetch.SourceMapBodyMaxBytes)
 	positiveInt("fetch", "default_view_limit", c.Fetch.DefaultViewLimit)
+	positiveInt("fetch", "default_detail_group_limit", c.Fetch.DefaultDetailGroupLimit)
 	positiveInt("fetch", "default_log_tail", c.Fetch.DefaultLogTail)
 
 	nonNegativeInt("gate", "attribution_retry_count", c.Gate.AttributionRetryCount)
@@ -587,12 +629,12 @@ func (c *Config) Validate() error {
 
 	positiveInt("logs", "keep_runs", c.Logs.KeepRuns)
 	positiveInt("logs", "max_entry_bytes", c.Logs.MaxEntryBytes)
+	positiveInt("logs", "max_event_chars", c.Logs.MaxEventChars)
 	positiveInt("logs", "max_refs", c.Logs.MaxRefs)
 	positiveInt("logs", "max_ref_bytes", c.Logs.MaxRefBytes)
 
 	positiveInt("storage", "max_section_records", c.Storage.MaxSectionRecords)
 	positiveInt64("storage", "max_blob_bytes_per_target", c.Storage.MaxBlobBytesPerTarget)
-	positiveInt("storage", "max_evidence_scan_rows", c.Storage.MaxEvidenceScanRows)
 
 	positiveFloat("nmap", "timeout_seconds", c.Nmap.TimeoutSeconds)
 	positiveInt("nmap", "max_ips_per_run", c.Nmap.MaxIPsPerRun)
@@ -629,6 +671,34 @@ func (c *Config) Validate() error {
 			"render.body_bytes_cap exceeds the ceiling of %d", maxRenderBodyBytesCap))
 	}
 
+	switch c.TUI.Theme {
+	case "auto", "light", "dark":
+	default:
+		errs = append(errs, fmt.Errorf("tui.theme must be auto, light, or dark, got %q", c.TUI.Theme))
+	}
+	if !themeNamePattern.MatchString(c.TUI.ThemeName) {
+		errs = append(errs, fmt.Errorf(
+			"tui.theme_name must match %s, got %q", themeNamePattern, c.TUI.ThemeName))
+	}
+	if c.TUI.SSHEnabled {
+		host, portText, err := net.SplitHostPort(c.TUI.SSHListen)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("tui.ssh_listen %q is not host:port", c.TUI.SSHListen))
+		} else {
+			port, portErr := strconv.Atoi(portText)
+			if portErr != nil || port < 1 || port > 65535 {
+				errs = append(errs, fmt.Errorf("tui.ssh_listen port must be 1-65535, got %q", portText))
+			}
+			if !isLoopbackListenHost(host) {
+				errs = append(errs, fmt.Errorf(
+					"tui.ssh_listen host must be loopback while SSH auth is disabled, got %q", host))
+			}
+		}
+	}
+	if _, err := HostKeyPath(c.TUI.SSHHostKeyPath); err != nil {
+		errs = append(errs, fmt.Errorf("tui.%w", err))
+	}
+
 	// dns.upstream: empty means the system resolver; anything set must
 	// be a host or host:port, so a malformed value fails startup
 	// instead of failing every lookup mid-run.
@@ -640,6 +710,49 @@ func (c *Config) Validate() error {
 		return errors.Join(errs...)
 	}
 	return nil
+}
+
+// HostKeyPath is the canonical tui.ssh_host_key_path validator shared by
+// config validation and the SSH wiring. Empty means the default path
+// under the data directory. A non-empty value must be absolute, name a
+// file rather than a directory root, and contain no NUL byte, no ".."
+// segment, no surrounding whitespace, and no '$' environment expansion.
+// It returns the cleaned path.
+func HostKeyPath(configured string) (string, error) {
+	if configured == "" {
+		return "", nil
+	}
+	if strings.TrimSpace(configured) != configured {
+		return "", fmt.Errorf("ssh_host_key_path must not have surrounding whitespace, got %q", configured)
+	}
+	if strings.ContainsRune(configured, '\x00') {
+		return "", fmt.Errorf("ssh_host_key_path contains a NUL byte")
+	}
+	if strings.ContainsRune(configured, '$') {
+		return "", fmt.Errorf("ssh_host_key_path must not contain '$', got %q", configured)
+	}
+	for _, part := range strings.Split(filepath.ToSlash(configured), "/") {
+		if part == ".." {
+			return "", fmt.Errorf("ssh_host_key_path must not contain '..', got %q", configured)
+		}
+	}
+	cleaned := filepath.Clean(configured)
+	if cleaned == "/" || filepath.Dir(cleaned) == cleaned {
+		return "", fmt.Errorf("ssh_host_key_path must name a file: %q", configured)
+	}
+	if !filepath.IsAbs(configured) {
+		return "", fmt.Errorf("ssh_host_key_path must be absolute or empty, got %q", configured)
+	}
+	return cleaned, nil
+}
+
+// isLoopbackListenHost reports whether host names only the local machine.
+func isLoopbackListenHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // dnsUpstreamShaped reports whether the value reads as a resolver

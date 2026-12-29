@@ -24,6 +24,7 @@ func newSummaryTestDB(t *testing.T) (*store.DB, int64) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	configureTestLogLimits(t, st)
 	db, err := st.Open(context.Background(), "example.com")
 	if err != nil {
 		t.Fatal(err)
@@ -44,7 +45,7 @@ func findServerEvent(t *testing.T, db *store.DB, runID int64, eventName string) 
 		t.Fatal(err)
 	}
 	for _, event := range events {
-		if event.Event == eventName {
+		if strings.HasSuffix(event.Event, eventName) {
 			return event
 		}
 	}
@@ -98,7 +99,11 @@ func TestStageIPEmptyTargetLogsSummary(t *testing.T) {
 		Config: cfg, Sigs: &signatures.Sets{}, Fetch: client,
 	}}
 	progress := Progress{Store: db, RunID: runID}
-	if err := runner.stageIP(context.Background(), db, Domain("example.com"), runID, progress); err != nil {
+	matcher, err := scope.Parse(nil, nil, "example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runner.stageIP(context.Background(), db, Domain("example.com"), runID, progress, matcher); err != nil {
 		t.Fatal(err)
 	}
 	event := findServerEvent(t, db, runID, "ip done")
@@ -149,7 +154,7 @@ func TestStageCVEEmptyLogsSummary(t *testing.T) {
 		Config: cfg, Sigs: &signatures.Sets{}, Passer: &cve.Passer{},
 	}}
 	progress := Progress{Store: db, RunID: runID}
-	if err := runner.stageCVE(context.Background(), db, Domain("example.com"), progress); err != nil {
+	if err := runner.stageCVE(context.Background(), db, Domain("example.com"), progress, runID); err != nil {
 		t.Fatal(err)
 	}
 	event := findServerEvent(t, db, runID, "cve pass done")

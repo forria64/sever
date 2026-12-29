@@ -31,46 +31,72 @@ type FormLead struct {
 	Fields []string
 }
 
+// ExtractFormLeadsCounted reconstructs form leads and reports how many
+// field names were skipped by the field cap. A non-positive maxFields
+// disables the extractor: no leads and zero skipped.
+func ExtractFormLeadsCounted(body []byte, maxFields int) ([]FormLead, int) {
+	if maxFields <= 0 {
+		return nil, 0
+	}
+	text := string(body)
+	if !formEventPattern.MatchString(text) {
+		return nil, 0
+	}
+	fields, skipped := collectFieldNames(text, maxFields)
+	if len(fields) == 0 {
+		return nil, skipped
+	}
+	lead := FormLead{Method: "POST", Fields: fields}
+	lead.Action = firstAPIAction(text)
+	return []FormLead{lead}, skipped
+}
+
 // ExtractFormLeads reconstructs candidate client-rendered forms from a
 // bundle body: a submit handler proves form intent; field names come
 // from `name: "..."` object keys and known form-schema registrations.
 // maxFields caps the field list.
 func ExtractFormLeads(body []byte, maxFields int) []FormLead {
-	text := string(body)
-	if !formEventPattern.MatchString(text) {
-		return nil
-	}
-	fields := collectFieldNames(text, maxFields)
-	if len(fields) == 0 {
-		return nil
-	}
-	lead := FormLead{Method: "POST", Fields: fields}
-	lead.Action = firstAPIAction(text)
-	return []FormLead{lead}
+	leads, _ := ExtractFormLeadsCounted(body, maxFields)
+	return leads
 }
 
 // collectFieldNames gathers form-field-shaped identifiers, deduped,
-// capped at maxFields.
-func collectFieldNames(text string, maxFields int) []string {
+// capped at maxFields, and returns the skipped unique field count.
+func collectFieldNames(text string, maxFields int) ([]string, int) {
+	if maxFields <= 0 {
+		return nil, 0
+	}
 	var fields []string
 	seen := map[string]bool{}
-	add := func(name string) {
+	skipped := 0
+	add := func(name string) bool {
 		lower := strings.ToLower(name)
-		if seen[lower] || len(fields) >= maxFields {
-			return
+		if seen[lower] || !isFormFieldName(name) {
+			return true
 		}
-		if isFormFieldName(name) {
-			seen[lower] = true
-			fields = append(fields, name)
+		seen[lower] = true
+		if len(fields) >= maxFields {
+			skipped++
+			return skipped < countedSkipWindow
 		}
+		fields = append(fields, name)
+		return true
 	}
-	for _, match := range jsxNamePattern.FindAllStringSubmatch(text, maxFields*4) {
-		add(match[1])
+	forEachMatch(jsxNamePattern, text, func(loc []int) bool {
+		if len(loc) < 4 || loc[2] < 0 || loc[3] < 0 {
+			return true
+		}
+		return add(text[loc[2]:loc[3]])
+	})
+	if skipped < countedSkipWindow {
+		forEachMatch(registerFieldPattern, text, func(loc []int) bool {
+			if len(loc) < 4 || loc[2] < 0 || loc[3] < 0 {
+				return true
+			}
+			return add(text[loc[2]:loc[3]])
+		})
 	}
-	for _, match := range registerFieldPattern.FindAllStringSubmatch(text, maxFields*4) {
-		add(match[1])
-	}
-	return fields
+	return fields, skipped
 }
 
 // isFormFieldName is a length sanity check: 2 to 40 characters. Field

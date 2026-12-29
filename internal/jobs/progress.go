@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/forria64/sever/internal/store"
@@ -13,6 +14,8 @@ import (
 type Progress struct {
 	Store  *store.DB
 	RunID  int64
+	Domain string
+	Scope  *store.LogScopeResolver
 	Logger *slog.Logger
 }
 
@@ -25,9 +28,26 @@ func (p Progress) SetStage(ctx context.Context, stage string, done, total int) {
 	}
 }
 
-// Log appends one run log event.
+// Log appends one run log event with scope derived like agent entries.
 func (p Progress) Log(ctx context.Context, stage, level, host, event, detail string) {
-	if err := p.Store.AddLogEvent(ctx, p.RunID, time.Now(), stage, level, host, event, detail); err != nil {
+	scopeVerdict := store.LogScopePassive
+	resolver := p.Scope
+	if resolver == nil && p.Store != nil && p.Domain != "" {
+		resolver = p.Store.NewLogScopeResolver(p.Domain)
+	}
+	if resolver != nil && strings.TrimSpace(host) != "" {
+		verdict, err := resolver.ForTarget(ctx, host)
+		if err != nil {
+			p.logError("log scope failed", err)
+		} else {
+			scopeVerdict = verdict
+		}
+	}
+	if _, err := p.Store.AppendLogEvent(ctx, store.LogAppend{
+		Source: store.LogSourceServer, RunID: p.RunID, TS: time.Now(),
+		Phase: store.LogPhaseScout, Stage: stage, Level: level,
+		Target: host, Event: event, Observed: detail, Scope: scopeVerdict,
+	}); err != nil {
 		p.logError("log event failed", err)
 	}
 }

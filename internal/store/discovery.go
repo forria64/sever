@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 )
 
@@ -68,35 +67,77 @@ func (d *DB) SetSubdomainGate(ctx context.Context, hostname, class, signal strin
 func (d *DB) SetSubdomainIPs(ctx context.Context, hostname string, ips []string,
 	runID int64) error {
 	packed := joinPack(ips)
-	_, err := d.db.ExecContext(ctx,
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return wrap("set subdomain ips", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx,
 		`UPDATE subdomains SET ips = ?,
-		   live_run_id = CASE WHEN ips = '' AND ? <> ''
+		   live_run_id = CASE WHEN live_run_id = 0 AND ? <> ''
 		                      THEN ? ELSE live_run_id END
 		 WHERE hostname = ?`,
-		packed, packed, runID, hostname)
-	return wrap("set subdomain ips", err)
+		packed, packed, runID, hostname); err != nil {
+		return wrap("set subdomain ips", err)
+	}
+	existing := map[string]bool{}
+	rows, err := tx.QueryContext(ctx, `SELECT ip FROM host_ips WHERE hostname = ?`, hostname)
+	if err != nil {
+		return wrap("read host ips", err)
+	}
+	for rows.Next() {
+		var ip string
+		if err := rows.Scan(&ip); err != nil {
+			_ = rows.Close()
+			return wrap("scan host ips", err)
+		}
+		existing[ip] = true
+	}
+	if err := rows.Close(); err != nil {
+		return wrap("close host ips", err)
+	}
+	if err := rows.Err(); err != nil {
+		return wrap("iterate host ips", err)
+	}
+	wanted := map[string]bool{}
+	for _, ip := range ips {
+		if ip == "" || wanted[ip] {
+			continue
+		}
+		wanted[ip] = true
+		if existing[ip] {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO host_ips (hostname, ip, first_run_id, last_changed_run_id)
+			 VALUES (?, ?, ?, ?)`, hostname, ip, runID, runID); err != nil {
+			return wrap("insert host ip", err)
+		}
+	}
+	for ip := range existing {
+		if wanted[ip] {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx,
+			`DELETE FROM host_ips WHERE hostname = ? AND ip = ?`, hostname, ip); err != nil {
+			return wrap("delete host ip", err)
+		}
+	}
+	return wrap("set subdomain ips", tx.Commit())
 }
 
 // MarkSubdomainDormant appends the dormant marker to a hostname's gate
 // signal: a crawl fetch met typed DNS absence, so the host is dead, not
 // broken. Idempotent; never touches the gate class.
 func (d *DB) MarkSubdomainDormant(ctx context.Context, hostname string) error {
-	var signal string
-	err := d.db.QueryRowContext(ctx,
-		`SELECT gate_signal FROM subdomains WHERE hostname = ?`, hostname).Scan(&signal)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return wrap("mark subdomain dormant", err)
-	}
-	if strings.Contains(signal, dormantMarker) {
-		return nil
-	}
-	updated := strings.TrimSpace(signal + " " + dormantMarker)
-	_, err = d.db.ExecContext(ctx,
-		`UPDATE subdomains SET gate_signal = ? WHERE hostname = ?`,
-		updated, hostname)
+	_, err := d.db.ExecContext(ctx,
+		`UPDATE subdomains
+		 SET gate_signal = CASE
+		   WHEN TRIM(gate_signal) = '' THEN ?
+		   ELSE TRIM(gate_signal) || ' ' || ?
+		 END
+		 WHERE hostname = ? AND gate_signal NOT LIKE ?`,
+		dormantMarker, dormantMarker, hostname, "%"+dormantMarker+"%")
 	return wrap("mark subdomain dormant", err)
 }
 
@@ -193,12 +234,16 @@ func (d *DB) CountSubdomains(ctx context.Context, gateClass string) (int, error)
 }
 
 // UnresolvedHostnames lists hostnames whose ips column is empty, for
-// the attribution stage's resolve pass.
+// the attribution stage's resolve pass. limit <= 0 returns all rows.
 func (d *DB) UnresolvedHostnames(ctx context.Context, limit int) ([]string, error) {
-	rows, err := d.db.QueryContext(ctx,
-		`SELECT hostname FROM subdomains WHERE ips = ''
-		 ORDER BY CASE WHEN sources LIKE '%scope-seed%' THEN 0 ELSE 1 END, hostname LIMIT ?`,
-		limit)
+	query := `SELECT hostname FROM subdomains WHERE ips = ''
+		 ORDER BY CASE WHEN sources LIKE '%scope-seed%' THEN 0 ELSE 1 END, hostname`
+	args := []any{}
+	if limit > 0 {
+		query += ` LIMIT ?`
+		args = append(args, limit)
+	}
+	rows, err := d.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, wrap("unresolved hostnames", err)
 	}
@@ -215,8 +260,19 @@ func (d *DB) UnresolvedHostnames(ctx context.Context, limit int) ([]string, erro
 	return hostnames, wrap("iterate hostnames", rows.Err())
 }
 
+// CountUnresolvedHostnames counts hostnames whose ips column is empty.
+func (d *DB) CountUnresolvedHostnames(ctx context.Context) (int, error) {
+	var count int
+	if err := d.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM subdomains WHERE ips = ''`).Scan(&count); err != nil {
+		return 0, wrap("count unresolved hostnames", err)
+	}
+	return count, nil
+}
+
 // UpsertURL merges one URL with its sources.
-func (d *DB) UpsertURL(ctx context.Context, url string, sources []string) error {
+func (d *DB) UpsertURL(ctx context.Context, url string, sources []string, runID int64) error {
+	host := urlHost(url)
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
 		return wrap("upsert url", err)
@@ -230,13 +286,17 @@ func (d *DB) UpsertURL(ctx context.Context, url string, sources []string) error 
 	case err == nil:
 		merged := dedupeJoin(existing, joinPack(sources))
 		if _, err := tx.ExecContext(ctx,
-			`UPDATE urls SET sources = ? WHERE url = ?`, merged, url); err != nil {
+			`UPDATE urls SET sources = ?, hostname = ?,
+			   last_changed_run_id = CASE WHEN urls.sources <> ? THEN ?
+			                            ELSE urls.last_changed_run_id END
+			 WHERE url = ?`, merged, host, merged, runID, url); err != nil {
 			return wrap("upsert url", err)
 		}
 	case isNoRows(err):
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO urls (url, sources) VALUES (?, ?)`,
-			url, joinPack(sources)); err != nil {
+			`INSERT INTO urls (url, sources, hostname, first_run_id, last_changed_run_id)
+			 VALUES (?, ?, ?, ?, ?)`,
+			url, joinPack(sources), host, runID, runID); err != nil {
 			return wrap("upsert url", err)
 		}
 	default:
@@ -283,11 +343,15 @@ func (d *DB) CountURLs(ctx context.Context) (int, error) {
 }
 
 // UpsertDNS merges one DNS record.
-func (d *DB) UpsertDNS(ctx context.Context, owner, rtype, value string, ttl int) error {
+func (d *DB) UpsertDNS(ctx context.Context, owner, rtype, value string, ttl int, runID int64) error {
 	_, err := d.db.ExecContext(ctx,
-		`INSERT INTO dns (owner, rtype, value, ttl) VALUES (?, ?, ?, ?)
-		 ON CONFLICT (owner, rtype, value) DO NOTHING`,
-		owner, rtype, value, ttl)
+		`INSERT INTO dns (owner, rtype, value, ttl, first_run_id, last_changed_run_id)
+		 VALUES (?, ?, ?, ?, ?, ?)
+		 ON CONFLICT (owner, rtype, value) DO UPDATE SET
+		   ttl = excluded.ttl,
+		   last_changed_run_id = CASE WHEN dns.ttl IS NOT excluded.ttl
+		     THEN excluded.last_changed_run_id ELSE dns.last_changed_run_id END`,
+		owner, rtype, value, ttl, runID, runID)
 	return wrap("upsert dns", err)
 }
 

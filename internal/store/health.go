@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 )
 
 // Source health statuses.
@@ -104,6 +106,7 @@ const (
 type CrawlHealth struct {
 	RunID           int64
 	IP              string
+	PreviousOutcome string
 	HostsTotal      int
 	HostsFailed     int
 	HostsRecovered  int
@@ -117,12 +120,31 @@ type CrawlHealth struct {
 // (run_id, ip) key makes rewrites idempotent: a resumed run replaces
 // its own rows instead of duplicating them.
 func (d *DB) UpsertCrawlHealth(ctx context.Context, row CrawlHealth) error {
-	_, err := d.db.ExecContext(ctx,
-		`INSERT INTO crawl_health (run_id, ip, hosts_total, hosts_failed,
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return wrap("begin crawl health", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	previous := row.PreviousOutcome
+	if previous == "" {
+		var prior string
+		err := tx.QueryRowContext(ctx,
+			`SELECT outcome FROM crawl_health WHERE ip = ? AND run_id < ?
+			 ORDER BY run_id DESC LIMIT 1`, row.IP, row.RunID).Scan(&prior)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return wrap("read prior crawl outcome", err)
+		}
+		if err == nil {
+			previous = prior
+		}
+	}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO crawl_health (run_id, ip, previous_outcome, hosts_total, hosts_failed,
 		                           hosts_recovered, fetch_timeouts, park_events,
 		                           cooldown_retries, outcome)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(run_id, ip) DO UPDATE SET
+		   previous_outcome = excluded.previous_outcome,
 		   hosts_total      = excluded.hosts_total,
 		   hosts_failed     = excluded.hosts_failed,
 		   hosts_recovered  = excluded.hosts_recovered,
@@ -130,16 +152,18 @@ func (d *DB) UpsertCrawlHealth(ctx context.Context, row CrawlHealth) error {
 		   park_events      = excluded.park_events,
 		   cooldown_retries = excluded.cooldown_retries,
 		   outcome          = excluded.outcome`,
-		row.RunID, row.IP, row.HostsTotal, row.HostsFailed,
+		row.RunID, row.IP, previous, row.HostsTotal, row.HostsFailed,
 		row.HostsRecovered, row.FetchTimeouts, row.ParkEvents,
-		row.CooldownRetries, row.Outcome)
-	return wrap("upsert crawl health", err)
+		row.CooldownRetries, row.Outcome); err != nil {
+		return wrap("upsert crawl health", err)
+	}
+	return wrap("commit crawl health", tx.Commit())
 }
 
 // ListCrawlHealth returns one run's per-IP crawl rows, optionally
 // filtered by IP substring.
 func (d *DB) ListCrawlHealth(ctx context.Context, runID int64, query string, limit int) ([]CrawlHealth, error) {
-	sqlQuery := `SELECT run_id, ip, hosts_total, hosts_failed, hosts_recovered,
+	sqlQuery := `SELECT run_id, ip, previous_outcome, hosts_total, hosts_failed, hosts_recovered,
 	                 fetch_timeouts, park_events, cooldown_retries, outcome
 	         FROM crawl_health WHERE run_id = ?`
 	args := []any{runID}
@@ -159,7 +183,7 @@ func (d *DB) ListCrawlHealth(ctx context.Context, runID int64, query string, lim
 	var out []CrawlHealth
 	for rows.Next() {
 		var row CrawlHealth
-		if err := rows.Scan(&row.RunID, &row.IP, &row.HostsTotal,
+		if err := rows.Scan(&row.RunID, &row.IP, &row.PreviousOutcome, &row.HostsTotal,
 			&row.HostsFailed, &row.HostsRecovered, &row.FetchTimeouts,
 			&row.ParkEvents, &row.CooldownRetries, &row.Outcome); err != nil {
 			return nil, wrap("scan crawl health", err)

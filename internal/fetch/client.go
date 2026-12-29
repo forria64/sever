@@ -30,9 +30,8 @@ var (
 )
 
 // CrossHostRedirectError carries the source and destination hosts of a
-// redirect chain that left the initial host or attempted a same-host
-// https-to-http downgrade. Unwrap yields ErrCrossHostRedirect so
-// callers can classify and extract in one pass.
+// redirect chain that left the initial host. Unwrap yields
+// ErrCrossHostRedirect so callers can classify and extract in one pass.
 type CrossHostRedirectError struct {
 	From string
 	To   string
@@ -44,6 +43,26 @@ func (e *CrossHostRedirectError) Error() string {
 
 // Unwrap exposes the policy sentinel to errors.Is.
 func (e *CrossHostRedirectError) Unwrap() error {
+	return ErrCrossHostRedirect
+}
+
+// SchemeDowngradeError reports a same-host https-to-http redirect that
+// the redirect policy refuses. Unwrap yields ErrCrossHostRedirect so
+// callers keep the refusal sentinel while the message names both
+// schemes instead of repeating the host as a cross-host hop.
+type SchemeDowngradeError struct {
+	Host       string
+	FromScheme string
+	ToScheme   string
+}
+
+func (e *SchemeDowngradeError) Error() string {
+	return fmt.Sprintf("%s: %s://%s -> %s://%s", ErrCrossHostRedirect,
+		e.FromScheme, e.Host, e.ToScheme, e.Host)
+}
+
+// Unwrap exposes the policy sentinel to errors.Is.
+func (e *SchemeDowngradeError) Unwrap() error {
 	return ErrCrossHostRedirect
 }
 
@@ -142,9 +161,16 @@ func redirectPolicy(req *http.Request, via []*http.Request, maxHops int) error {
 	if len(via) == 0 {
 		return nil
 	}
-	first := via[0].URL
+	previous := via[len(via)-1].URL
 	current := req.URL
-	if strings.EqualFold(current.Host, first.Host) && current.Scheme == first.Scheme {
+	if strings.EqualFold(current.Host, previous.Host) {
+		// Same-host redirects follow, including the http-to-https
+		// upgrade; an https-to-http downgrade stays refused.
+		if previous.Scheme == "https" && current.Scheme == "http" {
+			return &SchemeDowngradeError{
+				Host: previous.Host, FromScheme: previous.Scheme, ToScheme: current.Scheme,
+			}
+		}
 		if len(via) > maxHops {
 			return fmt.Errorf("%w: exceeded %d hops", ErrSelfRedirect, maxHops)
 		}
@@ -153,9 +179,8 @@ func redirectPolicy(req *http.Request, via []*http.Request, maxHops int) error {
 	// Cross-host redirect: the sentinel stops the chain (the stdlib
 	// attaches the prior response to the returned error and closes its
 	// body), so the caller distinguishes via Get's result instead of
-	// receiving the response directly. The scheme check on the same-host
-	// branch also refuses an https-to-http downgrade.
-	return &CrossHostRedirectError{From: first.Host, To: current.Host}
+	// receiving the response directly.
+	return &CrossHostRedirectError{From: previous.Host, To: current.Host}
 }
 
 // Result captures everything the crawl, pulse, and mining layers need.

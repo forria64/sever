@@ -1,0 +1,68 @@
+# Default sever TUI theme, inspired by the warm Gruvbox-based Crush palette.
+#
+# This file is binary-owned. Every startup rewrites
+# config/themes/default.toml from the embedded copy. To customize it,
+# put overlay files under config/themes/default/*.toml; overlays decode
+# lexicographically on top and later files win. Omit keys to keep the
+# value from the base theme. Unknown keys fail startup.
+#
+# Define another theme by creating config/themes/<name>.toml with
+# name = "<name>", then set tui.theme_name = "<name>". Optional overlays
+# live under config/themes/<name>/*.toml.
+#
+# Every token accepts either a #rgb/#rrggbb string or a style table:
+#   accent = { fg = "#ff7001", bg = "#0d1117", bold = true,
+#              italic = true, underline = true, faint = false, reverse = false }
+# A color string replaces the whole token, resetting inherited attributes;
+# a style table merges omitted fields with the previous value. Palette
+# entries accept the same style tables. Both light and dark blocks are
+# required in the embedded default; a custom theme runs on top of it and
+# may omit either block.
+
+schema_version = 1
+name = "default"
+
+[light]
+text = "#2f2424"
+muted = "#6b5456"
+accent = "#b84b00"
+link = { fg = "#b03060", underline = true }
+info = "#9a3f6b"
+success = "#4f6b10"
+warning = "#8a5a00"
+error = "#b3261e"
+palette = [
+  "#9f2f2f", "#4f6b10", "#7a5c00", "#2f5f6f",
+  "#7b3f6e", "#2f6f4f", "#6b5540", "#5a4478",
+]
+
+# Category colors pin explicit styles for named column values. The log
+# phases are pinned here; unlisted names (kinds, stages) fall back to a
+# palette hash. Override or extend per theme via overlays.
+[light.categories]
+scout = "#9a3f6b"
+due-diligence = "#2f5f6f"
+capture = "#4f6b10"
+test = "#8a5a00"
+report = "#7b3f6e"
+
+[dark]
+text = "#eccacc"
+muted = "#d4a8aa"
+accent = "#ff7001"
+link = { fg = "#ffa5a3", underline = true }
+info = "#f79492"
+success = "#a9b665"
+warning = "#f0c040"
+error = "#ff5f5f"
+palette = [
+  "#fb4934", "#b8bb26", "#fabd2f", "#83a598",
+  "#d3869b", "#8ec07c", "#d5c4a1", "#b08aa8",
+]
+
+[dark.categories]
+scout = "#f79492"
+due-diligence = "#83a598"
+capture = "#b8bb26"
+test = "#fabd2f"
+report = "#d3869b"

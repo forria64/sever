@@ -35,6 +35,57 @@ func routeShaped(route string) bool {
 	return !strings.ContainsAny(route, " \t\n\r")
 }
 
+// ExtractRoutesCounted pulls routes and reports how many unique routes
+// were skipped by the cap. A non-positive max disables extraction: no
+// hits and zero skipped.
+func ExtractRoutesCounted(body []byte, sets *signatures.Sets, max int) ([]RouteHit, int) {
+	if max <= 0 {
+		return nil, 0
+	}
+	text := string(body)
+	var hits []RouteHit
+	seen := map[string]bool{}
+	skipped := 0
+	add := func(route, params, framework string) bool {
+		if !routeShaped(route) {
+			return true
+		}
+		key := route + framework
+		if seen[key] {
+			return true
+		}
+		seen[key] = true
+		if len(hits) >= max {
+			skipped++
+			return skipped < countedSkipWindow
+		}
+		hits = append(hits, RouteHit{Route: route, Params: params, Framework: framework})
+		return true
+	}
+	if sets == nil {
+		manifest, manifestSkipped := nextManifestRoutes(body, max)
+		return append(hits, manifest...), manifestSkipped
+	}
+	for _, parser := range sets.RouteParsers {
+		if parser.Gate != nil && !parser.Gate.MatchString(text) {
+			continue
+		}
+		forEachMatch(parser.Pattern, text, func(loc []int) bool {
+			if len(loc) < 4 || loc[2] < 0 || loc[3] < 0 {
+				return true
+			}
+			route, params := routeFromCapture(text[loc[2]:loc[3]], parser.Style)
+			return add(route, params, parser.Name)
+		})
+		if len(hits) > 0 || skipped >= countedSkipWindow {
+			return hits, skipped
+		}
+	}
+	manifest, manifestSkipped := nextManifestRoutes(body, max)
+	hits = append(hits, manifest...)
+	return hits, skipped + manifestSkipped
+}
+
 // ExtractRoutes pulls client-side framework routes out of a bundle
 // body through the signature route parsers: priority-ordered cascade,
 // the first parser whose gate (if any) matches and whose pattern
@@ -42,40 +93,7 @@ func routeShaped(route string) bool {
 // the structural fallback in code - a JSON object whose keys are page
 // routes, not a regex-shaped literal. max caps the output.
 func ExtractRoutes(body []byte, sets *signatures.Sets, max int) []RouteHit {
-	text := string(body)
-	var hits []RouteHit
-	seen := map[string]bool{}
-	add := func(route, params, framework string) {
-		if !routeShaped(route) || seen[route+framework] || len(hits) >= max {
-			return
-		}
-		seen[route+framework] = true
-		hits = append(hits, RouteHit{Route: route, Params: params, Framework: framework})
-	}
-	if sets == nil {
-		if manifest := nextManifestRoutes(body, max); manifest != nil {
-			hits = append(hits, manifest...)
-		}
-		return hits
-	}
-	for _, parser := range sets.RouteParsers {
-		if parser.Gate != nil && !parser.Gate.MatchString(text) {
-			continue
-		}
-		for _, match := range parser.Pattern.FindAllStringSubmatch(text, max) {
-			if len(match) < 2 {
-				continue
-			}
-			route, params := routeFromCapture(match[1], parser.Style)
-			add(route, params, parser.Name)
-		}
-		if len(hits) > 0 {
-			return hits
-		}
-	}
-	if manifest := nextManifestRoutes(body, max); manifest != nil {
-		hits = append(hits, manifest...)
-	}
+	hits, _ := ExtractRoutesCounted(body, sets, max)
 	return hits
 }
 
@@ -101,10 +119,13 @@ func routeFromCapture(capture string, style signatures.ParamStyle) (string, stri
 // keys are page routes. Route-shaped keys only, sorted for deterministic
 // output under the cap. RawMessage values keep the same key extraction
 // without allocating the value trees.
-func nextManifestRoutes(body []byte, max int) []RouteHit {
+func nextManifestRoutes(body []byte, max int) ([]RouteHit, int) {
+	if max <= 0 {
+		return nil, 0
+	}
 	var manifest map[string]json.RawMessage
 	if err := json.Unmarshal(body, &manifest); err != nil {
-		return nil
+		return nil, 0
 	}
 	var keys []string
 	for key := range manifest {
@@ -113,14 +134,19 @@ func nextManifestRoutes(body []byte, max int) []RouteHit {
 		}
 	}
 	sort.Strings(keys)
+	skipped := 0
 	if len(keys) > max {
+		skipped = len(keys) - max
+		if skipped > countedSkipWindow {
+			skipped = countedSkipWindow
+		}
 		keys = keys[:max]
 	}
 	hits := make([]RouteHit, 0, len(keys))
 	for _, key := range keys {
 		hits = append(hits, RouteHit{Route: key, Params: "", Framework: "next-manifest"})
 	}
-	return hits
+	return hits, skipped
 }
 
 // routeParams summarizes the parameter shapes in one route string.

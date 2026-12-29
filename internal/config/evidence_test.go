@@ -7,7 +7,7 @@ func TestEvidenceConfigDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !cfg.Scout.ScopeSeedResolution || !cfg.Surface.SpecProbeEnabled {
+	if !cfg.Discovery.ScopeSeedResolution || !cfg.Surface.SpecProbeEnabled {
 		t.Fatal("evidence feature defaults must be enabled")
 	}
 	if cfg.Surface.SpecBodyMaxBytes <= 0 || cfg.Surface.MaxHeadersPerPage <= 0 ||

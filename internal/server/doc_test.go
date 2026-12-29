@@ -40,14 +40,7 @@ func TestDocResourceCarriesUsageContract(t *testing.T) {
 			t.Fatalf("doc missing tool %q", tool)
 		}
 	}
-	for _, section := range []string{
-		"summary", "subdomains", "endpoints", "secrets", "versions",
-		"pulse", "takeover", "mail_records", "cves", "source_health",
-		"crawl_health", "catch_all", "delta", "scope", "specs",
-		"spec_routes", "api_versions", "params", "id_shapes", "host_tags",
-		"grammar", "resolution", "headers", "cookies", "auth_headers",
-		"sinks", "cats", "researcher_headers", "enum_paths",
-	} {
+	for _, section := range []string{"hosts", "ips", "summary", "logs"} {
 		if !strings.Contains(text, "`"+section+"`") {
 			t.Fatalf("doc missing section %q", section)
 		}
@@ -67,6 +60,7 @@ func TestDocResourceCarriesUsageContract(t *testing.T) {
 		"The reading loop", "Start there; drill", "Column notes",
 		"`BlobHash`", "`SizeBytes`", "`Rendered` flag", "baseline_status",
 		"tlsrpt", "default.toml", "signatures/", "`transport`", "timestamp", "blobs",
+		"source health",
 	} {
 		if strings.Contains(text, forbidden) {
 			t.Fatalf("doc carries forbidden non-usage content %q", forbidden)

@@ -16,7 +16,7 @@ func isPrivateString(ipString string) bool {
 }
 
 // apexFor resolves a target domain to its registrable apex via the
-// public suffix list. Scout-stage scope checks need the apex before the
+// public suffix list. Discovery-stage scope checks need the apex before the
 // surface stage computes its own; the error is collapsed to the empty
 // string because a caller that cannot resolve an apex has no scope
 // check to run, and every call site treats empty as "out of scope".

@@ -9,6 +9,7 @@ import (
 	"github.com/forria64/sever/internal/cidrs"
 	"github.com/forria64/sever/internal/config"
 	"github.com/forria64/sever/internal/cve"
+	"github.com/forria64/sever/internal/discovery"
 	"github.com/forria64/sever/internal/enum"
 	"github.com/forria64/sever/internal/fetch"
 	"github.com/forria64/sever/internal/gate"
@@ -16,7 +17,6 @@ import (
 	"github.com/forria64/sever/internal/pulse"
 	"github.com/forria64/sever/internal/render"
 	"github.com/forria64/sever/internal/scope"
-	"github.com/forria64/sever/internal/scout"
 	"github.com/forria64/sever/internal/signatures"
 	"github.com/forria64/sever/internal/spec"
 	"github.com/forria64/sever/internal/store"
@@ -59,7 +59,7 @@ type StageDeps struct {
 	Sigs     *signatures.Sets
 	Fetch    *fetch.Client
 	Logger   *slog.Logger
-	Resolver scout.Resolver
+	Resolver discovery.Resolver
 	Scanner  nmap.Scanner
 	Passer   *cve.Passer
 	// CIDRs serves the dynamic proxy feed prefixes. Nil (or a zero
@@ -77,7 +77,7 @@ type StageRunner struct {
 	Deps StageDeps
 }
 
-// Run drives one run: scout (passive enum, archives, DNS, mail, RDAP,
+// Run drives one run: discovery (passive enum, archives, DNS, mail, RDAP,
 // then IP attribution, then the gate), catchall (the wildcard baselines),
 // surface (the per-IP crawl dispatch plus optional lane C), spec (the
 // API spec probe), enum (the signature wordlist path enumeration),
@@ -91,7 +91,7 @@ func (r *StageRunner) Run(
 	scopeIncludes, scopeExclude []string, progress Progress,
 ) error {
 	deps := r.Deps
-	matcher, err := r.resolveScope(ctx, db, string(domain), runID, scopeIncludes, scopeExclude, progress)
+	matcher, err := r.resolveScope(ctx, db, string(domain), scopeIncludes, scopeExclude, progress)
 	if err != nil {
 		return fmt.Errorf("scope: %w", err)
 	}
@@ -99,20 +99,20 @@ func (r *StageRunner) Run(
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		progress.Logf(ctx, "scout", "warn", string(domain), "scope seed failed", "%v", err)
+		progress.Logf(ctx, "discovery", "warn", string(domain), "scope seed failed", "%v", err)
 	}
 
 	// Stage 1: passive. Enum, archives, DNS sweep, wildcard, mail,
 	// RDAP concurrently; then IP attribution; then the gate.
-	progress.SetStage(ctx, "scout", 0, 0)
-	if err := r.stageScout(ctx, db, domain, runID, progress); err != nil {
+	progress.SetStage(ctx, "discovery", 0, 0)
+	if err := r.stageDiscovery(ctx, db, domain, runID, progress); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		progress.Logf(ctx, "scout", "error", string(domain), "scout failed", "%v", err)
+		progress.Logf(ctx, "discovery", "error", string(domain), "discovery failed", "%v", err)
 	}
 	progress.SetStage(ctx, "ip", 0, 0)
-	if err := r.stageIP(ctx, db, domain, runID, progress); err != nil {
+	if err := r.stageIP(ctx, db, domain, runID, progress, matcher); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -246,7 +246,7 @@ func (r *StageRunner) Run(
 
 	// The cve stage owns its counter: evaluated products out of the
 	// merged product inventory.
-	if err := r.stageCVE(ctx, db, domain, progress); err != nil {
+	if err := r.stageCVE(ctx, db, domain, progress, runID); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -265,7 +265,7 @@ func (r *StageRunner) Run(
 // and a target that never carried scope gets the apex default, which
 // matches the pre-scope behavior.
 func (r *StageRunner) resolveScope(
-	ctx context.Context, db *store.DB, target string, runID int64,
+	ctx context.Context, db *store.DB, target string,
 	scopeEntries, scopeExclude []string, progress Progress,
 ) (scope.Matcher, error) {
 	apex, apexErr := scope.ApexDomain(target)
@@ -278,7 +278,7 @@ func (r *StageRunner) resolveScope(
 			return scope.Matcher{}, err
 		}
 		includes, excludes := countModes(matcher)
-		progress.Logf(ctx, "scout", "info", target, "scope accepted",
+		progress.Logf(ctx, "discovery", "info", target, "scope accepted",
 			"%d includes, %d excludes", includes, excludes)
 		return matcher, nil
 	}
@@ -287,7 +287,7 @@ func (r *StageRunner) resolveScope(
 		return scope.Matcher{}, err
 	}
 	if storedCount > 0 {
-		progress.Logf(ctx, "scout", "info", target, "scope resumed",
+		progress.Logf(ctx, "discovery", "info", target, "scope resumed",
 			"%d stored entries", storedCount)
 	}
 	return matcher, nil

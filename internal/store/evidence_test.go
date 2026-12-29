@@ -172,12 +172,8 @@ func TestResolutionAndDerivedQueries(t *testing.T) {
 	if err := db.UpsertEndpoint(ctx, "/api/v2/users", "https://api.example.com/app.js", true, 1); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.UpsertRoute(ctx, "/v3/orders", ":id", "https://api.example.com/app.js", "react-router"); err != nil {
+	if err := db.UpsertRoute(ctx, "/v3/orders", ":id", "https://api.example.com/app.js", "react-router", 1); err != nil {
 		t.Fatal(err)
-	}
-	versions, _, err := db.APIVersions(ctx, 100000)
-	if err != nil || len(versions) == 0 {
-		t.Fatalf("api versions=%+v err=%v", versions, err)
 	}
 	if err := db.UpsertParam(ctx, PageParam{
 		Name: "q", Location: "query", Hostname: "api.example.com", SourceURL: "https://api.example.com/",
@@ -189,13 +185,5 @@ func TestResolutionAndDerivedQueries(t *testing.T) {
 		SourceURL: "https://api.example.com/",
 	}, 1); err != nil {
 		t.Fatal(err)
-	}
-	grammar, _, err := db.Grammar(ctx, "example.com", 100000)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(grammar.HostTokens) == 0 || len(grammar.PathPrefixes) == 0 ||
-		len(grammar.Params) == 0 || len(grammar.IDShapes) == 0 {
-		t.Fatalf("grammar missing pieces: %+v", grammar)
 	}
 }

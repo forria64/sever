@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,6 +17,12 @@ func openTestDB(t *testing.T) *DB {
 	t.Helper()
 	st, err := New(t.TempDir())
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetLogLimits(LogLimits{
+		MaxEntryBytes: 1 << 20, MaxAgentEventChars: 1024,
+		MaxRefs: 1000, MaxRefBytes: 1 << 20,
+	}); err != nil {
 		t.Fatal(err)
 	}
 	db, err := st.Open(context.Background(), "example.com")
@@ -61,7 +68,7 @@ func TestReplaceHostTagsDropsStaleAndPreservesFirstRun(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListDelta run 1: %v", err)
 	}
-	if len(firstRun) != 1 || firstRun[0].Key != kept.Hostname ||
+	if len(firstRun) != 1 || firstRun[0].Key != kept.Hostname+" "+kept.Tag+" "+kept.Source ||
 		firstRun[0].Detail != kept.Tag+" "+kept.Source {
 		t.Fatalf("surviving tag lost its run-1 provenance: %+v", firstRun)
 	}
@@ -193,7 +200,7 @@ func TestUpsertTechVersionDedupes(t *testing.T) {
 		if err := db.UpsertTechVersion(ctx, TechVersion{
 			Product: "jquery", Version: "3.6.0",
 			Source: "asset_url", SourceURL: "https://example.com/",
-		}); err != nil {
+		}, 1); err != nil {
 			t.Fatalf("UpsertTechVersion: %v", err)
 		}
 	}
@@ -208,7 +215,7 @@ func TestUpsertTechVersionDedupes(t *testing.T) {
 	if err := db.UpsertTechVersion(ctx, TechVersion{
 		Product: "jquery", Version: "3.6.0",
 		Source: "tech_regex", SourceURL: "https://example.com/",
-	}); err != nil {
+	}, 1); err != nil {
 		t.Fatalf("UpsertTechVersion: %v", err)
 	}
 	rows, err = db.ListTechVersions(ctx, "", 100)
@@ -229,7 +236,7 @@ func TestListTechVersionsStableOrderAndFilter(t *testing.T) {
 		{Product: "alpha", Version: "1.0", Source: "tech_regex", SourceURL: "https://a2/"},
 	}
 	for _, record := range seed {
-		if err := db.UpsertTechVersion(ctx, record); err != nil {
+		if err := db.UpsertTechVersion(ctx, record, 1); err != nil {
 			t.Fatalf("UpsertTechVersion: %v", err)
 		}
 	}
@@ -262,7 +269,7 @@ func TestRunLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RunByID: %v", err)
 	}
-	if run.State != RunStateRunning || run.Stage != "scout" {
+	if run.State != RunStateRunning || run.Stage != "discovery" {
 		t.Fatalf("unexpected run: %+v", run)
 	}
 
@@ -503,10 +510,10 @@ func TestSanitizeDomainRejectsUnsafe(t *testing.T) {
 func TestDNSUpsertDedupes(t *testing.T) {
 	db := openTestDB(t)
 	ctx := context.Background()
-	if err := db.UpsertDNS(ctx, "example.com", "A", "192.0.2.1", 300); err != nil {
+	if err := db.UpsertDNS(ctx, "example.com", "A", "192.0.2.1", 300, 1); err != nil {
 		t.Fatalf("UpsertDNS: %v", err)
 	}
-	if err := db.UpsertDNS(ctx, "example.com", "A", "192.0.2.1", 300); err != nil {
+	if err := db.UpsertDNS(ctx, "example.com", "A", "192.0.2.1", 300, 1); err != nil {
 		t.Fatalf("UpsertDNS second: %v", err)
 	}
 	records, err := db.ListDNS(ctx, "A", 10)
@@ -809,8 +816,8 @@ func TestCVEMemoRoundTrip(t *testing.T) {
 	ctx := context.Background()
 
 	_, err := db.GetCVEMemo(ctx, "nginx", "k=nginx", time.Hour)
-	if err == nil {
-		t.Fatal("memo miss must error")
+	if !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("memo miss error = %v, want sql.ErrNoRows", err)
 	}
 	if err := db.PutCVEMemo(ctx, "nginx", "k=nginx", `[{"id":"CVE-1"}]`, time.Now()); err != nil {
 		t.Fatalf("PutCVEMemo: %v", err)
@@ -830,8 +837,8 @@ func TestCVEMemoRoundTrip(t *testing.T) {
 	if err := db.PutCVEMemo(ctx, "nginx", "k=nginx", `[{"id":"CVE-2"}]`, stale); err != nil {
 		t.Fatalf("PutCVEMemo stale: %v", err)
 	}
-	if _, err := db.GetCVEMemo(ctx, "nginx", "k=nginx", time.Hour); err == nil {
-		t.Fatal("expired memo must read as a miss")
+	if _, err := db.GetCVEMemo(ctx, "nginx", "k=nginx", time.Hour); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("expired memo error = %v, want sql.ErrNoRows", err)
 	}
 }
 
@@ -848,10 +855,10 @@ func TestLogEventsFilterAndTail(t *testing.T) {
 		stage, level, host, event, detail string
 		at                                time.Time
 	}{
-		{"scout", "info", "api.example.com", "scope accepted", "plain text", base},
+		{"discovery", "info", "api.example.com", "scope accepted", "plain text", base},
 		{"surface", "warn", "shop.example.com", "crawl failed", "100% timeout", base.Add(time.Minute)},
 		{"surface", "error", "api.example.com", "crawl failed", "context deadline", base.Add(2 * time.Minute)},
-		{"enum", "info", "admin.example.com", "enum done", "5 paths", base.Add(3 * time.Minute)},
+		{"enum", "info", "admin.example.org", "enum done", "5 paths", base.Add(3 * time.Minute)},
 	}
 	for _, row := range serverRows {
 		if err := db.AddLogEvent(ctx, runID, row.at, row.stage, row.level,
@@ -899,9 +906,8 @@ func TestLogEventsFilterAndTail(t *testing.T) {
 		{"source server", LogFilter{Source: LogSourceServer, Limit: 10}, 4},
 		{"source agent", LogFilter{Source: LogSourceAgent, Limit: 10}, 1},
 		{"phase", LogFilter{Phase: LogPhaseTest, Limit: 10}, 1},
-		{"stage", LogFilter{Stage: "surface", Limit: 10}, 2},
-		{"level", LogFilter{Level: "warn", Limit: 10}, 1},
-		{"scope", LogFilter{Scope: LogScopeInScope, Limit: 10}, 1},
+		{"scope in scope", LogFilter{Scope: LogScopeInScope, Limit: 10}, 4},
+		{"scope out of scope", LogFilter{Scope: LogScopeOutOfScope, Limit: 10}, 1},
 		{"target", LogFilter{Target: "api.example.com", Limit: 10}, 3},
 		{"query escapes percent", LogFilter{Query: "%", Limit: 10}, 1},
 		{"since and until", LogFilter{
@@ -949,7 +955,7 @@ func TestTrimRunsAndLogRetention(t *testing.T) {
 			t.Fatal(err)
 		}
 		runIDs = append(runIDs, runID)
-		if err := db.AddLogEvent(ctx, runID, time.Now(), "scout", "info", "", "e", ""); err != nil {
+		if err := db.AddLogEvent(ctx, runID, time.Now(), "discovery", "info", "", "e", ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1103,109 +1109,6 @@ func TestSchemaVersionDowngradeFails(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "newer") {
 		t.Fatalf("wrong error: %v", err)
-	}
-}
-
-// TestMigrationFromVersion1Shapes pins the v1-to-v2 upgrade path: a
-// database stamped version 1 with pre-stamp rows reopens cleanly, the
-// post-release columns exist with their declared types, and the
-// pre-upgrade rows carry stamp 0 so they never appear in the delta.
-func TestMigrationFromVersion1Shapes(t *testing.T) {
-	dir := t.TempDir()
-	// Shape a v1 database by hand: current tables minus the post-release
-	// columns, stamped version 1, carrying one subdomain row written
-	// before stamping existed.
-	dbPath := filepath.Join(dir, "example.com.db")
-	bootstrap, err := sql.Open("sqlite", "file:"+dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	v1Schema := `
-CREATE TABLE schema_version (version INTEGER NOT NULL);
-INSERT INTO schema_version (version) VALUES (1);
-CREATE TABLE subdomains (
-	hostname TEXT PRIMARY KEY,
-	sources TEXT NOT NULL DEFAULT '',
-	gate_class TEXT NOT NULL DEFAULT '',
-	gate_signal TEXT NOT NULL DEFAULT '',
-	ips TEXT NOT NULL DEFAULT '',
-	dormant INTEGER NOT NULL DEFAULT 0
-);
-CREATE TABLE pages (
-	hostname TEXT NOT NULL,
-	url TEXT PRIMARY KEY,
-	status_code INTEGER NOT NULL DEFAULT 0,
-	title TEXT NOT NULL DEFAULT '',
-	content_type TEXT NOT NULL DEFAULT '',
-	tech TEXT NOT NULL DEFAULT '',
-	body_hash TEXT NOT NULL DEFAULT '',
-	missing_security_headers TEXT NOT NULL DEFAULT '',
-	cookie_issues TEXT NOT NULL DEFAULT '',
-	private_range INTEGER NOT NULL DEFAULT 0,
-	error TEXT NOT NULL DEFAULT ''
-);
-INSERT INTO subdomains (hostname) VALUES ('legacy.example.com');
-INSERT INTO pages (hostname, url) VALUES ('legacy.example.com', 'https://legacy.example.com/');
-`
-	if _, err := bootstrap.Exec(v1Schema); err != nil {
-		t.Fatalf("shaping v1 database: %v", err)
-	}
-	if err := bootstrap.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	st, err := New(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	db, err := st.Open(context.Background(), "example.com")
-	if err != nil {
-		t.Fatalf("migrating v1 database: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	ctx := context.Background()
-
-	// The post-release columns exist with the embedded schema's
-	// declared types: INTEGER stamps and TEXT previous_classification.
-	var gotType string
-	if err := db.db.QueryRow(
-		`SELECT type FROM pragma_table_info('pulse_results') WHERE name = 'previous_classification'`,
-	).Scan(&gotType); err != nil {
-		t.Fatalf("previous_classification missing after migration: %v", err)
-	}
-	if gotType != "TEXT" {
-		t.Fatalf("previous_classification type %q, want TEXT", gotType)
-	}
-	if err := db.db.QueryRow(
-		`SELECT type FROM pragma_table_info('pages') WHERE name = 'first_run_id'`,
-	).Scan(&gotType); err != nil {
-		t.Fatalf("pages.first_run_id missing after migration: %v", err)
-	}
-	if gotType != "INTEGER" {
-		t.Fatalf("pages.first_run_id type %q, want INTEGER", gotType)
-	}
-	if err := db.db.QueryRow(
-		`SELECT type FROM pragma_table_info('pages') WHERE name = 'rendered'`,
-	).Scan(&gotType); err != nil {
-		t.Fatalf("pages.rendered missing after migration: %v", err)
-	}
-	if gotType != "INTEGER" {
-		t.Fatalf("pages.rendered type %q, want INTEGER", gotType)
-	}
-
-	// The migrated rows never enter the delta: their stamps stayed 0.
-	runID, err := db.StartRun(ctx, time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
-	rows, err := db.ListDelta(ctx, runID, "", "", 100)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, row := range rows {
-		if row.Key == "legacy.example.com" || row.Key == "https://legacy.example.com/" {
-			t.Fatalf("pre-upgrade row leaked into delta: %+v", row)
-		}
 	}
 }
 
