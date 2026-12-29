@@ -86,7 +86,7 @@ To log a finding:
 Log the test finding on staging.example.com: /debug answered 200 over plain HTTP with a stack trace and config dump, no login. Note what you sent so the next session does not repeat the trip.
 ```
 
-**6. Watch it in another terminal:** enable the SSH opt-in (`[tui] enabled = true` and `ssh_enabled = true`; loopback only, with no SSH authentication, so anyone with local access can read targets), restart `sever`, and connect with `ssh -p 23234 localhost`.
+**6. Watch it in another terminal:** the default `sever` process listens on `127.0.0.1:23234`; connect with `ssh -p 23234 localhost` (loopback only, with no SSH authentication, so anyone with local access can read targets; set `[tui] ssh_enabled = false` to turn the listener off).
 
 ## The eight tools
 
@@ -187,7 +187,7 @@ Every limit is a config key, shipped with its default and a comment in the base 
 | `tui.enabled` | `true` | Serve the SSH TUI in the default supervisor; `sever tui` runs regardless. |
 | `tui.theme` | `"auto"` | Theme mode: `auto`, `light`, or `dark`. |
 | `tui.theme_name` | `"default"` | Theme file selected from `config/themes/<theme_name>.toml`. |
-| `tui.ssh_enabled` | `false` | Explicit opt-in for the loopback SSH TUI listener. |
+| `tui.ssh_enabled` | `true` | Serve the loopback SSH TUI listener from the default supervisor; loopback only with no auth, so any local user or process can read targets. |
 | `tui.ssh_listen` | `"127.0.0.1:23234"` | Loopback host:port for the SSH TUI. |
 | `tui.ssh_host_key_path` | `""` | Absolute SSH host key path; empty uses the data-dir default. |
 | `jobs.max_concurrent_jobs` | `1` | Number of targets that can have background runs executing at once. |

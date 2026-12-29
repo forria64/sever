@@ -83,22 +83,8 @@ func renderTableDeltas(
 			delta = deltas[rowIndex]
 		}
 		prefix := "  "
-		switch delta {
-		case query.DeltaNew:
-			prefix = "+ "
-		case query.DeltaChanged:
-			prefix = "~ "
-		case query.DeltaNone:
-		}
 		if rowIndex == cursor {
-			switch delta {
-			case query.DeltaNew:
-				prefix = ">+"
-			case query.DeltaChanged:
-				prefix = ">~"
-			default:
-				prefix = "> "
-			}
+			prefix = "> "
 		}
 		var line strings.Builder
 		if rowIndex == cursor {

@@ -508,21 +508,8 @@ func detailRowParts(row *query.RowView) (string, []rowSpan) {
 // no evidence is trimmed away.
 func detailRowLines(theme Theme, row *query.RowView, selected bool, width, rowIndex int) []detailCardLine {
 	prefix := "  "
-	switch row.Delta {
-	case query.DeltaNew:
-		prefix = "+ "
-	case query.DeltaChanged:
-		prefix = "~ "
-	}
 	if selected {
-		switch row.Delta {
-		case query.DeltaNew:
-			prefix = ">+"
-		case query.DeltaChanged:
-			prefix = ">~"
-		default:
-			prefix = "> "
-		}
+		prefix = "> "
 	}
 	textColor := theme.Text
 	delta := row.Delta == query.DeltaNew || row.Delta == query.DeltaChanged

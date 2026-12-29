@@ -108,6 +108,25 @@ func TestColumnsPreferKnownKeysAndDropOnNarrowWidth(t *testing.T) {
 	}
 }
 
+func TestTableDeltasDoNotPrefixRowsOrCursor(t *testing.T) {
+	theme := testTheme(true)
+	theme.plain = true
+	rows := []tableRow{
+		{"Host": "a.example.com"},
+		{"Host": "b.example.com"},
+		{"Host": "c.example.com"},
+	}
+	columns := []columnSpec{{Key: "Host", Title: "Host", Width: 20}}
+	deltas := []query.DeltaClass{query.DeltaNew, query.DeltaChanged, query.DeltaNone}
+	render := renderTableDeltas(theme, "hosts", rows, columns, 0, 0, 100, 10, 0, deltas)
+	if got := sanitizeText(render.lines[2]); !strings.HasPrefix(got, "> a.example.com") {
+		t.Fatalf("selected new row prefix = %q", got)
+	}
+	if got := sanitizeText(render.lines[3]); !strings.HasPrefix(got, "  b.example.com") {
+		t.Fatalf("changed row prefix = %q", got)
+	}
+}
+
 func TestRenderTableLinkRegionsAndRecordFields(t *testing.T) {
 	theme := testTheme(true)
 	rows := []tableRow{

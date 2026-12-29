@@ -136,9 +136,7 @@ func TestValidationRejectsNonLoopbackSSHListen(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			base := strings.Replace(defaultConfigTOML,
-				"ssh_enabled = false", "ssh_enabled = true", 1)
-			dir := writeConfigDir(t, strings.Replace(base, test.old, test.new, 1))
+			dir := writeConfigDir(t, strings.Replace(defaultConfigTOML, test.old, test.new, 1))
 			_, err := Load(dir)
 			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("want error naming %s, got %v", test.want, err)
@@ -159,9 +157,7 @@ func TestValidationRejectsRelativeSSHHostKeyPath(t *testing.T) {
 
 func TestValidationAcceptsLoopbackVariants(t *testing.T) {
 	for _, listen := range []string{"127.0.0.1:23234", "[::1]:23234", "localhost:23234"} {
-		base := strings.Replace(defaultConfigTOML,
-			"ssh_enabled = false", "ssh_enabled = true", 1)
-		dir := writeConfigDir(t, strings.Replace(base,
+		dir := writeConfigDir(t, strings.Replace(defaultConfigTOML,
 			`ssh_listen = "127.0.0.1:23234"`, `ssh_listen = "`+listen+`"`, 1))
 		if _, err := Load(dir); err != nil {
 			t.Fatalf("loopback listen %s rejected: %v", listen, err)

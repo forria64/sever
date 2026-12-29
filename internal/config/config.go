@@ -250,7 +250,8 @@ type MCPConfig struct {
 // loopback SSH transport. Enabled and SSHEnabled both gate the SSH TUI
 // service in the default supervisor (the no-arg process); the explicit
 // `sever tui` subcommand runs the local browser regardless of Enabled.
-// SSHListen is loopback-only while SSH auth is absent.
+// SSHListen is loopback-only while SSH auth is absent, and SSHEnabled
+// defaults to true.
 type TUIConfig struct {
 	Enabled        bool   `toml:"enabled"`
 	Theme          string `toml:"theme"`

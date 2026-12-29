@@ -133,7 +133,7 @@ func TestDetailGroupSelectionAndPaging(t *testing.T) {
 	}
 }
 
-func TestDetailRowsCarryDeltaMarkerAndNormalizedTimestamps(t *testing.T) {
+func TestDetailRowsNormalizeTimestampsWithoutDeltaMarker(t *testing.T) {
 	theme := testTheme(true)
 	theme.plain = true
 	row := query.RowView{
@@ -148,11 +148,19 @@ func TestDetailRowsCarryDeltaMarkerAndNormalizedTimestamps(t *testing.T) {
 	for _, line := range lines {
 		joined += sanitizeText(line.styled) + "\n"
 	}
-	if !strings.HasPrefix(joined, "+ ") {
-		t.Fatalf("detail row missing non-color delta marker: %q", joined)
+	if !strings.HasPrefix(joined, "  Checked=") {
+		t.Fatalf("unselected detail row prefix = %q", joined)
 	}
 	if strings.Contains(joined, "T00:25") || !strings.Contains(joined, formatTimestampString("2026-12-27T00:25:10.3242Z")) {
 		t.Fatalf("detail row timestamp not normalized: %q", joined)
+	}
+	selected := detailRowLines(theme, &row, true, 80, 0)
+	selectedJoined := ""
+	for _, line := range selected {
+		selectedJoined += sanitizeText(line.styled) + "\n"
+	}
+	if !strings.HasPrefix(selectedJoined, "> Checked=") {
+		t.Fatalf("selected detail row prefix = %q", selectedJoined)
 	}
 }
 

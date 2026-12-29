@@ -36,10 +36,10 @@ theme = "auto"
 theme_name = "default"
 
 # Loopback SSH listener for the TUI; auth is absent, so non-loopback
-# hosts are refused at config validation. This is an explicit opt-in:
-# loopback blocks remote hosts only, and any local user or process can
-# read stored targets through the listener.
-ssh_enabled = false
+# hosts are refused at config validation. Enabled by default; loopback
+# blocks remote hosts only, and any local user or process can read
+# stored targets through the listener.
+ssh_enabled = true
 ssh_listen = "127.0.0.1:23234"
 
 # Absolute path to the SSH host key; empty uses <data dir>/ssh_host_ed25519.

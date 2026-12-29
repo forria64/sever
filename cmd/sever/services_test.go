@@ -6,22 +6,21 @@ import (
 	"github.com/forria64/sever/internal/config"
 )
 
-func TestDefaultPlanRequiresExplicitSSHOptIn(t *testing.T) {
+func TestDefaultPlanEnablesMCPAndSSH(t *testing.T) {
 	cfg, err := config.LoadDefault()
 	if err != nil {
 		t.Fatalf("LoadDefault: %v", err)
 	}
 	mcp, ssh, err := planServices(cfg)
-	if err != nil || !mcp || ssh {
-		t.Fatalf("default plan mcp=%v ssh=%v err=%v, want MCP on and SSH opt-in off", mcp, ssh, err)
-	}
-	cfg.TUI.SSHEnabled = true
-	mcp, ssh, err = planServices(cfg)
 	if err != nil || !mcp || !ssh {
-		t.Fatalf("SSH opt-in plan mcp=%v ssh=%v err=%v", mcp, ssh, err)
+		t.Fatalf("default plan mcp=%v ssh=%v err=%v, want MCP and SSH on", mcp, ssh, err)
+	}
+	cfg.TUI.SSHEnabled = false
+	mcp, ssh, err = planServices(cfg)
+	if err != nil || !mcp || ssh {
+		t.Fatalf("SSH-disabled plan mcp=%v ssh=%v err=%v", mcp, ssh, err)
 	}
 	cfg.MCP.Enabled = false
-	cfg.TUI.SSHEnabled = false
 	if _, _, err := planServices(cfg); err == nil {
 		t.Fatal("disabled services must fail planning")
 	}
