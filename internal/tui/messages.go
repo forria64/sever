@@ -24,6 +24,7 @@ type statusLoadedMsg struct {
 
 type runsLoadedMsg struct {
 	domain string
+	gen    uint64
 	runs   []query.Run
 	err    error
 }

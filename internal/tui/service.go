@@ -108,9 +108,9 @@ func (s *storeService) Targets(ctx context.Context) ([]TargetRow, error) {
 			continue
 		}
 		rows = append(rows, TargetRow{
-			Domain:    status.Domain,
-			State:     status.State,
-			StartedAt: status.StartedAt,
+			Domain:    sanitizeText(status.Domain),
+			State:     sanitizeText(status.State),
+			StartedAt: sanitizeText(status.StartedAt),
 		})
 	}
 	return rows, nil
@@ -182,7 +182,7 @@ func (s *storeService) Status(ctx context.Context, domain string) (jobs.Status, 
 	target, err := s.target(ctx, domain)
 	if err != nil {
 		if errors.Is(err, query.ErrNoStoredTarget) {
-			return jobs.Status{Domain: domain, State: "no_runs"}, nil
+			return jobs.Status{Domain: sanitizeText(domain), State: "no_runs"}, nil
 		}
 		return jobs.Status{}, err
 	}
@@ -191,11 +191,12 @@ func (s *storeService) Status(ctx context.Context, domain string) (jobs.Status, 
 		return jobs.Status{}, err
 	}
 	if run == nil {
-		return jobs.Status{Domain: domain, State: "no_runs"}, nil
+		return jobs.Status{Domain: sanitizeText(domain), State: "no_runs"}, nil
 	}
 	return jobs.Status{
-		Domain: domain, RunID: run.ID, State: run.State, Stage: run.Stage,
-		Done: run.Done, Total: run.Total, StartedAt: run.StartedAt,
+		Domain: sanitizeText(domain), RunID: run.ID, State: sanitizeText(run.State),
+		Stage: sanitizeText(run.Stage), Done: run.Done, Total: run.Total,
+		StartedAt: sanitizeText(run.StartedAt),
 	}, nil
 }
 

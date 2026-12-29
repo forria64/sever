@@ -109,7 +109,8 @@ func (s *Server) logEvent(
 	if err != nil {
 		return failedResult(err, string(domain)), logEventOutput{}, nil
 	}
-	entryBytes := len(target) + len(event) + len(observed) + len(input.Phase) + len(scopeVerdict)
+	entryBytes := len(target) + len(event) + len(observed) + len(input.Phase) +
+		len(scopeVerdict) + len(store.LogSourceAgent)
 	if len(refs) > 0 {
 		encoded, marshalErr := json.Marshal(refs)
 		if marshalErr != nil {

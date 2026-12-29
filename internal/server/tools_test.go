@@ -197,6 +197,11 @@ func TestRenderSummaryShape(t *testing.T) {
 			t.Fatalf("summary key %q missing: %v", key, summary)
 		}
 	}
+	for _, key := range []string{"source_health", "source_health_truncated"} {
+		if _, present := summary[key]; present {
+			t.Fatalf("summary key %q must not be present: %v", key, summary)
+		}
+	}
 }
 
 func TestViewTargetHostIPAndLogCursorPaths(t *testing.T) {

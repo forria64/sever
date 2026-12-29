@@ -104,17 +104,26 @@ func (f *Fetcher) Refresh(ctx context.Context, sources []signatures.CidrSource) 
 		sweepStaleCacheTemps(f.CacheDir)
 	}
 
-	var notes []string
-	for _, source := range sources {
-		if ctx.Err() != nil {
-			break
-		}
-		note := f.refreshOne(ctx, source)
+	notes := make([]string, len(sources))
+	var wg sync.WaitGroup
+	for i, source := range sources {
+		wg.Add(1)
+		go func(index int, item signatures.CidrSource) {
+			defer wg.Done()
+			if ctx.Err() != nil {
+				return
+			}
+			notes[index] = f.refreshOne(ctx, item)
+		}(i, source)
+	}
+	wg.Wait()
+	out := make([]string, 0, len(sources))
+	for _, note := range notes {
 		if note != "" {
-			notes = append(notes, note)
+			out = append(out, note)
 		}
 	}
-	return notes
+	return out
 }
 
 func (f *Fetcher) refreshOne(ctx context.Context, source signatures.CidrSource) string {

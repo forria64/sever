@@ -76,6 +76,7 @@ func (r *StageRunner) stageIP(
 			if !budget.Spend() {
 				mu.Lock()
 				skippedBudget++
+				resolutions = append(resolutions, resolved{hostname: hostname})
 				mu.Unlock()
 				return nil
 			}
@@ -126,8 +127,10 @@ func (r *StageRunner) stageIP(
 			"%d hostnames resolved into excluded CIDR ranges", excludedResolved)
 	}
 	for _, item := range resolutions {
-		if err := db.SetSubdomainResolution(ctx, item.hostname, item.status); err != nil {
-			return err
+		if item.status != "" {
+			if err := db.SetSubdomainResolution(ctx, item.hostname, item.status); err != nil {
+				return err
+			}
 		}
 		if len(item.ips) > 0 {
 			if err := db.SetSubdomainIPs(ctx, item.hostname, item.ips, runID); err != nil {

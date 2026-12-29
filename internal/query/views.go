@@ -153,8 +153,6 @@ type SummaryView struct {
 	Run                   *RunView                 `json:"run,omitempty"`
 	Counts                EvidenceCounts           `json:"counts"`
 	CountsTruncated       bool                     `json:"counts_truncated,omitempty"`
-	SourceHealth          []store.SourceHealth     `json:"source_health"`
-	SourceHealthTruncated bool                     `json:"source_health_truncated,omitempty"`
 	DeltaCounts           []store.DeltaKindCount   `json:"delta_counts"`
 	MailFindings          []store.MailFinding      `json:"mail_findings"`
 	MailRecords           []store.MailRecord       `json:"mail_records"`
@@ -927,10 +925,15 @@ func (t *Target) SummaryView(ctx context.Context) (SummaryView, error) {
 	if err != nil {
 		return SummaryView{}, err
 	}
+	matcher, err := t.scopeMatcher(ctx)
+	if err != nil {
+		return SummaryView{}, err
+	}
 	cats, err := t.db.ListCats(ctx, "", max+1)
 	if err != nil {
 		return SummaryView{}, err
 	}
+	cats = filterScopedCats(cats, matcher)
 	truncated := false
 	if len(findings) > max {
 		truncated = true
@@ -987,16 +990,7 @@ func (t *Target) SummaryView(ctx context.Context) (SummaryView, error) {
 			ID: run.ID, State: run.State, Stage: run.Stage,
 			StartedAt: run.StartedAt, FinishedAt: run.FinishedAt.String,
 		}
-		health, healthErr := t.db.ListSourceHealth(ctx, run.ID, "", max+1)
-		if healthErr != nil {
-			return SummaryView{}, healthErr
-		}
-		if len(health) > max {
-			out.SourceHealthTruncated = true
-			health = health[:max]
-		}
-		out.SourceHealth = health
-		deltaCounts, deltaErr := t.db.DeltaKindCounts(ctx, run.ID)
+		deltaCounts, deltaErr := t.db.DeltaKindCountsScoped(ctx, run.ID, hostnames, ips)
 		if deltaErr != nil {
 			return SummaryView{}, deltaErr
 		}
@@ -1005,6 +999,7 @@ func (t *Target) SummaryView(ctx context.Context) (SummaryView, error) {
 		if catchErr != nil {
 			return SummaryView{}, catchErr
 		}
+		catches = filterScopedCatchAll(catches, matcher)
 		if len(catches) > max {
 			out.Truncated = true
 			catches = catches[:max]
@@ -1012,4 +1007,24 @@ func (t *Target) SummaryView(ctx context.Context) (SummaryView, error) {
 		out.CatchAll = catches
 	}
 	return out, nil
+}
+
+func filterScopedCats(cats []store.CatRow, matcher scope.Matcher) []store.CatRow {
+	out := cats[:0]
+	for _, cat := range cats {
+		if cat.Hostname != "" && matcher.MatchesHost(cat.Hostname) {
+			out = append(out, cat)
+		}
+	}
+	return out
+}
+
+func filterScopedCatchAll(rows []store.CatchAll, matcher scope.Matcher) []store.CatchAll {
+	out := rows[:0]
+	for _, row := range rows {
+		if matcher.CoversZone(row.Zone) {
+			out = append(out, row)
+		}
+	}
+	return out
 }

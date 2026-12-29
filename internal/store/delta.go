@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"sort"
 	"strings"
 )
 
@@ -158,9 +159,17 @@ var deltaBranches = []deltaBranch{
 	{"param_new", `SELECT 'param_new' AS kind, name || ' ' || location || ' ' || source_url AS key,
 		        source_url AS detail
 		 FROM params WHERE first_run_id = ?`, "name || ' ' || location || ' ' || source_url", 1, "hostname = ?", ""},
+	{"param_changed", `SELECT 'param_changed' AS kind, name || ' ' || location || ' ' || source_url AS key,
+		        source_url AS detail
+		 FROM params WHERE last_changed_run_id = ? AND first_run_id <> ?`,
+		"name || ' ' || location || ' ' || source_url", 2, "hostname = ?", ""},
 	{"id_shape_new", `SELECT 'id_shape_new' AS kind, shape || ' ' || prefix || ' ' || source_url AS key,
 		        source_url AS detail
 		 FROM id_shapes WHERE first_run_id = ?`, "shape || ' ' || prefix || ' ' || source_url", 1, "hostname = ?", ""},
+	{"id_shape_changed", `SELECT 'id_shape_changed' AS kind, shape || ' ' || prefix || ' ' || source_url AS key,
+		        source_url AS detail
+		 FROM id_shapes WHERE last_changed_run_id = ? AND first_run_id <> ?`,
+		"shape || ' ' || prefix || ' ' || source_url", 2, "hostname = ?", ""},
 	{"tag_new", `SELECT 'tag_new' AS kind, hostname || ' ' || tag || ' ' || source AS key, tag || ' ' || source AS detail
 		 FROM host_tags WHERE first_run_id = ?`, "hostname || ' ' || tag || ' ' || source", 1, "hostname = ?", ""},
 	{"auth_header_new", `SELECT 'auth_header_new' AS kind, name || ' ' || bundle_url AS key, bundle_url AS detail
@@ -178,15 +187,16 @@ var deltaBranches = []deltaBranch{
 		"hostname || ' ' || bundle_url || ' ' || name || ' ' || offset", 2, "hostname = ?", ""},
 	{"cat_new", `SELECT 'cat_new' AS kind, name || ' ' || url AS key, url AS detail
 		 FROM cats WHERE first_run_id = ?`, "name || ' ' || url", 1, "hostname = ?", ""},
-	{"cat_changed", `SELECT 'cat_changed' AS kind, name || ' ' || url AS key, url AS detail
+	{"cat_changed", `SELECT 'cat_changed' AS kind, name || ' ' || url AS key,
+		        printf('%d %s', count, url) AS detail
 		 FROM cats WHERE last_changed_run_id = ? AND first_run_id <> ?`, "name || ' ' || url", 2, "hostname = ?", ""},
-	{"enum_path_new", `SELECT 'enum_path_new' AS kind, hostname || ' ' || path AS key,
+	{"enum_path_new", `SELECT 'enum_path_new' AS kind, url AS key,
 		        printf('%d %s', status_code, kind) AS detail
-		 FROM enum_paths WHERE first_run_id = ?`, "hostname || ' ' || path", 1, "hostname = ?", ""},
-	{"enum_path_changed", `SELECT 'enum_path_changed' AS kind, hostname || ' ' || path AS key,
+		 FROM enum_paths WHERE first_run_id = ?`, "url", 1, "hostname = ?", ""},
+	{"enum_path_changed", `SELECT 'enum_path_changed' AS kind, url AS key,
 		        printf('%d %s', status_code, kind) AS detail
 		 FROM enum_paths WHERE last_changed_run_id = ? AND first_run_id <> ?`,
-		"hostname || ' ' || path", 2, "hostname = ?", ""},
+		"url", 2, "hostname = ?", ""},
 	{"port_new", `SELECT 'port_new' AS kind, ip || ' ' || port || ' ' || proto AS key,
 		        service AS detail
 		 FROM ports WHERE first_run_id = ?`, "ip || ' ' || port || ' ' || proto", 1, "", "ip = ?"},
@@ -246,6 +256,94 @@ func (d *DB) ListDelta(ctx context.Context, runID int64, kind, query string, lim
 // DeltaKindCounts returns the latest-run delta counts grouped by kind.
 func (d *DB) DeltaKindCounts(ctx context.Context, runID int64) ([]DeltaKindCount, error) {
 	parts, args := buildDeltaParts(runID, "", "", "", "")
+	return d.queryDeltaKindCounts(ctx, parts, args)
+}
+
+// DeltaKindCountsScoped returns the latest-run delta counts grouped by
+// kind, restricted to the supplied in-scope hostnames and IPs. Kinds
+// without host or IP attribution remain target-wide. Entity filters
+// run in bounded chunks so large inventories never exceed SQLite's
+// bind-variable limit.
+func (d *DB) DeltaKindCountsScoped(
+	ctx context.Context, runID int64, hostnames, ips []string,
+) ([]DeltaKindCount, error) {
+	var global, hostOnly, ipOnly, bothOrigin, bothHostIP []deltaBranch
+	for _, branch := range deltaBranches {
+		switch {
+		case branch.hostCond == "" && branch.ipCond == "":
+			global = append(global, branch)
+		case branch.hostCond != "" && branch.ipCond == "":
+			hostOnly = append(hostOnly, branch)
+		case branch.hostCond == "" && branch.ipCond != "":
+			ipOnly = append(ipOnly, branch)
+		case strings.Contains(branch.hostCond, "origin_kind"):
+			bothOrigin = append(bothOrigin, branch)
+		default:
+			bothHostIP = append(bothHostIP, branch)
+		}
+	}
+	totals := map[string]int{}
+	queryGroup := func(branches []deltaBranch, chunkHosts, chunkIPs []string) error {
+		if len(branches) == 0 {
+			return nil
+		}
+		parts, args := buildBranchDeltaParts(runID, branches, chunkHosts, chunkIPs)
+		counts, err := d.queryDeltaKindCounts(ctx, parts, args)
+		if err != nil {
+			return err
+		}
+		for _, row := range counts {
+			totals[row.Kind] += row.Count
+		}
+		return nil
+	}
+	if err := queryGroup(global, nil, nil); err != nil {
+		return nil, err
+	}
+	const chunkSize = 500
+	for start := 0; start < len(hostnames); start += chunkSize {
+		end := start + chunkSize
+		if end > len(hostnames) {
+			end = len(hostnames)
+		}
+		chunk := hostnames[start:end]
+		if err := queryGroup(hostOnly, chunk, nil); err != nil {
+			return nil, err
+		}
+		if err := queryGroup(bothOrigin, chunk, nil); err != nil {
+			return nil, err
+		}
+		if err := queryGroup(bothHostIP, chunk, nil); err != nil {
+			return nil, err
+		}
+	}
+	for start := 0; start < len(ips); start += chunkSize {
+		end := start + chunkSize
+		if end > len(ips) {
+			end = len(ips)
+		}
+		chunk := ips[start:end]
+		if err := queryGroup(ipOnly, nil, chunk); err != nil {
+			return nil, err
+		}
+		if err := queryGroup(bothOrigin, nil, chunk); err != nil {
+			return nil, err
+		}
+		if len(hostnames) == 0 {
+			if err := queryGroup(bothHostIP, nil, chunk); err != nil {
+				return nil, err
+			}
+		}
+	}
+	out := make([]DeltaKindCount, 0, len(totals))
+	for kind, count := range totals {
+		out = append(out, DeltaKindCount{Kind: kind, Count: count})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Kind < out[j].Kind })
+	return out, nil
+}
+
+func (d *DB) queryDeltaKindCounts(ctx context.Context, parts []string, args []any) ([]DeltaKindCount, error) {
 	if len(parts) == 0 {
 		return nil, nil
 	}
@@ -265,6 +363,61 @@ func (d *DB) DeltaKindCounts(ctx context.Context, runID int64) ([]DeltaKindCount
 		out = append(out, row)
 	}
 	return out, wrap("iterate delta kind counts", rows.Err())
+}
+
+func buildBranchDeltaParts(
+	runID int64, branches []deltaBranch, hostnames, ips []string,
+) ([]string, []any) {
+	var parts []string
+	var args []any
+	for _, branch := range branches {
+		cond, condArgs, include := scopedBranchCond(branch, hostnames, ips)
+		if !include {
+			continue
+		}
+		text := branch.sql
+		for i := 0; i < branch.stampArgs; i++ {
+			args = append(args, runID)
+		}
+		if cond != "" {
+			text += ` AND (` + cond + `)`
+			args = append(args, condArgs...)
+		}
+		parts = append(parts, text)
+	}
+	return parts, args
+}
+
+func scopedBranchCond(branch deltaBranch, hostnames, ips []string) (string, []any, bool) {
+	var clauses []string
+	var args []any
+	if branch.hostCond != "" && len(hostnames) > 0 {
+		clause, clauseArgs := deltaInCond(branch.hostCond, hostnames)
+		clauses = append(clauses, clause)
+		args = append(args, clauseArgs...)
+	}
+	if branch.ipCond != "" && len(ips) > 0 {
+		clause, clauseArgs := deltaInCond(branch.ipCond, ips)
+		clauses = append(clauses, clause)
+		args = append(args, clauseArgs...)
+	}
+	if branch.hostCond == "" && branch.ipCond == "" {
+		return "", nil, true
+	}
+	if len(clauses) == 0 {
+		return "", nil, false
+	}
+	return strings.Join(clauses, " OR "), args, true
+}
+
+func deltaInCond(cond string, values []string) (string, []any) {
+	placeholders := make([]string, len(values))
+	args := make([]any, len(values))
+	for i, value := range values {
+		placeholders[i] = "?"
+		args[i] = value
+	}
+	return strings.Replace(cond, "= ?", "IN ("+strings.Join(placeholders, ", ")+")", 1), args
 }
 
 // HostDeltaRows returns the latest-run delta rows scoped to one host.

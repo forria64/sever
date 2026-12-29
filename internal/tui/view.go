@@ -221,6 +221,16 @@ func (m *App) renderAlertRow(width int) string {
 			warnings = append(warnings, item.text)
 		}
 	}
+	priorityWarnings := make([]string, 0, len(warnings))
+	otherWarnings := make([]string, 0, len(warnings))
+	for _, text := range warnings {
+		if strings.HasPrefix(text, "columns hidden") {
+			priorityWarnings = append(priorityWarnings, text)
+		} else {
+			otherWarnings = append(otherWarnings, text)
+		}
+	}
+	warnings = append(priorityWarnings, otherWarnings...)
 	seen := map[string]bool{}
 	parts := make([]string, 0, len(errors)+len(warnings))
 	for _, text := range errors {
@@ -344,7 +354,7 @@ func (m *App) detailHeaderLine(width int) string {
 	head := theme.bold(theme.Accent, sanitizeText(m.detail.domain))
 	if m.detail.status.hasData {
 		status := m.detail.status.data
-		head += "  " + statusBadgeWithFrame(theme, status.State, m.spinner.View())
+		head += "  " + statusBadgeWithFrame(theme, sanitizeText(status.State), m.spinner.View())
 		if status.RunID != 0 {
 			head += "  " + theme.render(theme.Muted, "LAST RUN ") +
 				theme.bold(theme.Info, int64Text(status.RunID))
@@ -355,7 +365,7 @@ func (m *App) detailHeaderLine(width int) string {
 		}
 		if status.Stage != "" {
 			head += "  " + theme.render(theme.Muted, "STAGE ") +
-				theme.bold(theme.Info, status.Stage)
+				theme.bold(theme.Info, sanitizeText(status.Stage))
 		}
 		if status.Total > 0 {
 			head += "  " + theme.bold(theme.Info,
@@ -363,6 +373,28 @@ func (m *App) detailHeaderLine(width int) string {
 		}
 	}
 	return truncateDisplay(head, width)
+}
+
+func (m *App) helpLineCount() int {
+	return 3 + len(m.keys.entries())
+}
+
+func (m *App) clampHelpOffset() {
+	height := m.layout().H
+	if height < 1 {
+		m.helpOffset = 0
+		return
+	}
+	maxOffset := m.helpLineCount() - height
+	if maxOffset < 0 {
+		maxOffset = 0
+	}
+	if m.helpOffset > maxOffset {
+		m.helpOffset = maxOffset
+	}
+	if m.helpOffset < 0 {
+		m.helpOffset = 0
+	}
 }
 
 func (m *App) renderHelpBody(height, width int) []string {

@@ -26,6 +26,7 @@ type HostsState struct {
 	detailOffset    int
 	detailGroup     string
 	detailPage      int
+	detailPageSize  int
 	detailGroupKeys []string
 	selectedHost    string
 }
@@ -47,6 +48,7 @@ type IPsState struct {
 	detailOffset    int
 	detailGroup     string
 	detailPage      int
+	detailPageSize  int
 	detailGroupKeys []string
 	selectedIP      string
 }
@@ -177,13 +179,13 @@ func loadAllLogsCmd(
 	)
 }
 
-func loadRunsCmd(ctx context.Context, svc Service, domain string) tea.Cmd {
+func loadRunsCmd(ctx context.Context, svc Service, domain string, gen uint64) tea.Cmd {
 	return runRead(ctx,
 		func(ctx context.Context) ([]query.Run, error) {
 			return svc.Runs(ctx, domain)
 		},
 		func(runs []query.Run, err error) tea.Msg {
-			return runsLoadedMsg{domain: domain, runs: runs, err: err}
+			return runsLoadedMsg{domain: domain, gen: gen, runs: runs, err: err}
 		},
 	)
 }
@@ -196,6 +198,7 @@ type detailRowRef struct {
 
 type detailCardCache struct {
 	valid   bool
+	dark    bool
 	width   int
 	cursor  int
 	message string
@@ -205,11 +208,12 @@ type detailCardCache struct {
 func (c *detailCardCache) get(
 	theme Theme, groups []query.GroupView, message string, width, cursor int,
 ) []detailCardLine {
-	if c.valid && c.width == width && c.cursor == cursor && c.message == message {
+	if c.valid && c.dark == theme.Dark && c.width == width && c.cursor == cursor && c.message == message {
 		return c.lines
 	}
 	c.lines = detailCardLines(theme, groups, message, width, cursor)
 	c.valid = true
+	c.dark = theme.Dark
 	c.width = width
 	c.cursor = cursor
 	c.message = message

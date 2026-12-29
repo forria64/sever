@@ -99,7 +99,7 @@ var sectionSpecs = sectionCatalog{
 	{
 		Name:        "summary",
 		Label:       "Summary",
-		Description: "Evidence counts, source health, delta counts, and latest run state",
+		Description: "Evidence counts, delta counts, and latest run state",
 		load: func(ctx context.Context, t *Target, _ SectionParams) (SectionResult, error) {
 			view, err := t.SummaryView(ctx)
 			if err != nil {

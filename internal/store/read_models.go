@@ -331,7 +331,9 @@ func (d *DB) HostDetailGroups(ctx context.Context, host string, opts DetailQuery
 		 ORDER BY hostname LIMIT ?`, []any{host, limit}},
 		{"Pulse", `SELECT url AS URL, classification AS Classification, status_code AS Status,
 		 title AS Title, final_url AS FinalURL, checked_at AS Checked,
-		 first_checked_run_id AS __first_run, checked_run_id AS __last_changed
+		 first_checked_run_id AS __first_run,
+		 CASE WHEN previous_classification <> '' AND previous_classification <> classification
+		      THEN checked_run_id ELSE 0 END AS __last_changed
 		 FROM pulse_results WHERE hostname = ? ORDER BY url LIMIT ?`, []any{host, limit}},
 		{"URLs", `SELECT url AS URL, sources AS Sources, first_run_id AS __first_run,
 		 last_changed_run_id AS __last_changed FROM urls WHERE hostname = ? ORDER BY url LIMIT ?`,
@@ -630,8 +632,11 @@ func (d *DB) IPDetailGroups(ctx context.Context, ip string, opts DetailQuery) ([
 		 product AS Product, version AS Version, hostnames AS Hostnames,
 		 first_run_id AS __first_run, last_changed_run_id AS __last_changed
 		 FROM ports WHERE ip = ? ORDER BY port, proto LIMIT ?`, []any{ip, limit}},
-		{"Crawl health", `SELECT c.run_id AS Run, c.run_id AS __first_run,
-		 c.run_id AS __last_changed, COALESCE(r.state, '') AS State,
+		{"Crawl health", `SELECT c.run_id AS Run,
+		 CASE WHEN c.previous_outcome = '' THEN c.run_id ELSE 0 END AS __first_run,
+		 CASE WHEN c.previous_outcome <> '' AND c.previous_outcome <> c.outcome
+		      THEN c.run_id ELSE 0 END AS __last_changed,
+		 COALESCE(r.state, '') AS State,
 		 c.previous_outcome AS Previous, c.hosts_total AS Hosts, c.hosts_failed AS Failed,
 		 c.hosts_recovered AS Recovered, c.fetch_timeouts AS Timeouts,
 		 c.park_events AS Park, c.cooldown_retries AS Retries, c.outcome AS Outcome

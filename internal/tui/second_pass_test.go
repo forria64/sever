@@ -108,6 +108,7 @@ func TestDetailGroupSelectionAndPaging(t *testing.T) {
 
 	h.detailGroup = "endpoints"
 	h.detailPage = 0
+	h.detailPageSize = 2
 	h.detailLoad = loadState[query.HostDetail]{
 		status: loadLoaded, hasData: true, gen: h.detailGen,
 		data: query.HostDetail{Groups: []query.GroupView{{
@@ -126,6 +127,15 @@ func TestDetailGroupSelectionAndPaging(t *testing.T) {
 	_ = runCmd(cmd)
 	if svc.detailOpts.Group != "endpoints" || svc.detailOpts.Cursor != 2 {
 		t.Fatalf("next page service opts = %+v", svc.detailOpts)
+	}
+	h.detailLoad = loadState[query.HostDetail]{
+		status: loadLoaded, hasData: true, gen: h.detailGen,
+		data: query.HostDetail{Groups: []query.GroupView{{
+			Key: "endpoints", Name: "Endpoints", Total: 5, Skipped: 0,
+			Rows: []query.RowView{{
+				Values: map[string]string{"Endpoint": "/c"},
+			}},
+		}}},
 	}
 	_, cmd = app.Update(textKey("p"))
 	if cmd == nil || h.detailPage != 0 {
@@ -227,14 +237,19 @@ func TestSummaryRendersLatestRunAndRunPickerLoads(t *testing.T) {
 		},
 	}, 120)
 	joined := strings.Join(lines, "\n")
-	if !strings.Contains(joined, "Latest run") || !strings.Contains(joined, "run 7") ||
-		!strings.Contains(joined, "stage=surface") {
+	if !strings.Contains(joined, "Latest run") || !strings.Contains(joined, "run") ||
+		!strings.Contains(joined, "7") || !strings.Contains(joined, "completed") ||
+		!strings.Contains(joined, "stage") || !strings.Contains(joined, "surface") {
 		t.Fatalf("summary missing latest run block: %q", joined)
+	}
+	if strings.Contains(joined, "Source health") {
+		t.Fatalf("summary must not render source health: %q", joined)
 	}
 	svc := &fakeService{runs: []query.Run{{ID: 7}, {ID: 6}}}
 	app = newTestApp(t, svc)
 	app.detail = newDetailState("example.com")
-	msgs := runCmd(loadRunsCmd(context.Background(), svc, "example.com"))
+	app.detail.logs.runsGen = 7
+	msgs := runCmd(loadRunsCmd(context.Background(), svc, "example.com", app.detail.logs.runsGen))
 	if len(msgs) != 1 {
 		t.Fatalf("runs load messages = %d", len(msgs))
 	}

@@ -242,6 +242,15 @@ func detailRowCount(groups []query.GroupView) int {
 	return count
 }
 
+func detailGroupRowCount(groups []query.GroupView, key string) int {
+	for _, group := range groups {
+		if group.Key == key {
+			return len(group.Rows)
+		}
+	}
+	return 0
+}
+
 func detailGroupKeys(groups []query.GroupView) []string {
 	keys := make([]string, 0, len(groups))
 	for _, group := range groups {
@@ -252,7 +261,7 @@ func detailGroupKeys(groups []query.GroupView) []string {
 	return keys
 }
 
-func nextDetailCursor(groups []query.GroupView, group string, current, step int) (int, bool) {
+func nextDetailCursor(groups []query.GroupView, group string, current, step, pageSize int) (int, bool) {
 	if group == "" {
 		return 0, false
 	}
@@ -272,7 +281,9 @@ func nextDetailCursor(groups []query.GroupView, group string, current, step int)
 		}
 		return *selected.NextCursor, true
 	}
-	pageSize := len(selected.Rows)
+	if pageSize < 1 {
+		pageSize = len(selected.Rows)
+	}
 	if pageSize < 1 {
 		return 0, false
 	}
@@ -617,127 +628,297 @@ func (m *App) renderSummaryViewBody(layout frameLayout, lines []string) ([]strin
 
 func (m *App) summaryViewLines(view query.SummaryView, width int) []string {
 	theme := m.theme
+	accentBold := theme.Accent
+	accentBold.Bold = true
 	var lines []string
-	lines = append(lines, theme.bold(theme.Muted, "Latest run"))
+	lines = summarySectionHeader(lines, theme, "Latest run", "")
 	if view.Run == nil {
 		lines = append(lines, theme.render(theme.Muted, "  none"))
 	} else {
-		line := "  run " + int64Text(view.Run.ID) + "  state=" + sanitizeText(view.Run.State) +
-			"  stage=" + sanitizeText(view.Run.Stage) +
-			"  started=" + formatTimestampString(view.Run.StartedAt)
+		stateText := statusIconGlyph(view.Run.State, "") + " " + sanitizeText(view.Run.State)
+		lines = append(lines, summaryKeyValue(theme, "run", int64Text(view.Run.ID), 9, accentBold, width)...)
+		lines = append(lines, summaryKeyValue(theme, "state", stateText, 9, statusColor(theme, view.Run.State), width)...)
+		lines = append(lines, summaryKeyValue(theme, "stage", sanitizeText(view.Run.Stage), 9, theme.Text, width)...)
+		lines = append(lines, summaryKeyValue(theme, "started", formatTimestampString(view.Run.StartedAt), 9, theme.Text, width)...)
 		if view.Run.FinishedAt != "" {
-			line += "  finished=" + formatTimestampString(view.Run.FinishedAt)
+			lines = append(lines, summaryKeyValue(theme, "finished", formatTimestampString(view.Run.FinishedAt), 9, theme.Text, width)...)
 		}
-		lines = append(lines, wrapStyledLine(theme, theme.Text, line, width)...)
 	}
-	lines = append(lines, theme.bold(theme.Muted, "Evidence counts"))
-	countLine := "  hosts=" + intText(view.Counts.Hosts) +
-		"  ips=" + intText(view.Counts.IPs) +
-		"  urls=" + intText(view.Counts.URLs) +
-		"  endpoints=" + intText(view.Counts.Endpoints) +
-		"  secrets=" + intText(view.Counts.Secrets) +
-		"  specs=" + intText(view.Counts.Specs) +
-		"  cves=" + intText(view.Counts.CVEs)
-	lines = append(lines, wrapStyledLine(theme, theme.Text, countLine, width)...)
+	lines = summarySectionHeader(lines, theme, "Evidence counts", "")
+	metrics := []summaryMetric{
+		{"hosts", intText(view.Counts.Hosts)},
+		{"ips", intText(view.Counts.IPs)},
+		{"urls", intText(view.Counts.URLs)},
+		{"endpoints", intText(view.Counts.Endpoints)},
+		{"secrets", intText(view.Counts.Secrets)},
+		{"specs", intText(view.Counts.Specs)},
+		{"cves", intText(view.Counts.CVEs)},
+	}
+	lines = append(lines, summaryMetricLines(theme, metrics, accentBold, width)...)
 	if view.CountsTruncated {
 		m.addWarning("evidence counts truncated")
 	}
-	lines = append(lines, theme.bold(theme.Muted, "Headers used"))
+	lines = summarySectionHeader(lines, theme, "Headers used", "("+intText(len(view.ResearcherHeaders))+")")
 	if len(view.ResearcherHeaders) == 0 {
 		lines = append(lines, theme.render(theme.Muted, "  none"))
 	}
 	for _, header := range view.ResearcherHeaders {
-		line := "  " + sanitizeText(header.Name) + ": " + sanitizeText(header.Value)
-		if header.SetRunID != 0 {
-			line += "  set in run " + int64Text(header.SetRunID)
+		pieces := []summaryPiece{
+			{"• ", theme.Accent},
+			{sanitizeText(header.Name), accentBold},
+			{"  ", theme.Muted},
+			{sanitizeText(header.Value), theme.Text},
 		}
-		lines = append(lines, wrapStyledLine(theme, theme.Text, line, width)...)
+		if header.SetRunID != 0 {
+			pieces = append(pieces, summaryPiece{"  (run " + int64Text(header.SetRunID) + ")", theme.Muted})
+		}
+		lines = append(lines, summaryWrapped(theme, pieces, width, "  ", "    ")...)
 	}
-	lines = append(lines, theme.bold(theme.Muted, "Complete scope"))
+	scopeDetail := "(" + intText(len(view.Scope)) + ")"
 	if view.ScopeImplicitDefault {
-		lines = append(lines, theme.render(theme.Muted,
-			"  implicit apex default: "+sanitizeText(view.Apex)+" and all subdomains; no exclusions"))
+		scopeDetail = "apex default"
 	}
-	if len(view.Scope) == 0 {
-		lines = append(lines, theme.render(theme.Muted, "  no explicit scope entries"))
+	lines = summarySectionHeader(lines, theme, "Complete scope", scopeDetail)
+	if view.ScopeImplicitDefault {
+		pieces := []summaryPiece{
+			{"apex default  ", theme.Muted},
+			{sanitizeText(view.Apex), accentBold},
+			{"  all subdomains; no exclusions", theme.Muted},
+		}
+		lines = append(lines, summaryWrapped(theme, pieces, width, "  ", "    ")...)
+	}
+	if len(view.Scope) == 0 && !view.ScopeImplicitDefault {
+		lines = append(lines, theme.render(theme.Muted, "  none"))
 	}
 	for _, entry := range view.Scope {
-		line := "  " + sanitizeText(entry.Mode) + " " + sanitizeText(entry.Kind) + ": " + sanitizeText(entry.Entry)
-		if entry.SetRunID != 0 {
-			line += "  set in run " + int64Text(entry.SetRunID)
+		modeToken := theme.Success
+		if strings.EqualFold(entry.Mode, "exclude") {
+			modeToken = theme.Warning
 		}
-		lines = append(lines, wrapStyledLine(theme, theme.Text, line, width)...)
+		pieces := []summaryPiece{
+			{"• ", theme.Accent},
+			{sanitizeText(entry.Mode) + " " + sanitizeText(entry.Kind), modeToken},
+			{"  ", theme.Muted},
+			{sanitizeText(entry.Entry), theme.Text},
+		}
+		if entry.SetRunID != 0 {
+			pieces = append(pieces, summaryPiece{"  (run " + int64Text(entry.SetRunID) + ")", theme.Muted})
+		}
+		lines = append(lines, summaryWrapped(theme, pieces, width, "  ", "    ")...)
 	}
-	lines = append(lines, theme.bold(theme.Muted, "Mail findings"))
+	lines = summarySectionHeader(lines, theme, "Mail findings", "("+intText(len(view.MailFindings))+")")
 	if len(view.MailFindings) == 0 {
 		lines = append(lines, theme.render(theme.Muted, "  none"))
 	}
 	for _, finding := range view.MailFindings {
-		line := "  [" + sanitizeText(finding.Severity) + "] " +
-			sanitizeText(finding.Protocol) + ": " + sanitizeText(finding.Detail)
-		lines = append(lines, wrapStyledLine(theme, theme.Text, line, width)...)
+		severityToken := theme.Warning
+		lower := strings.ToLower(finding.Severity)
+		if strings.Contains(lower, "high") || strings.Contains(lower, "crit") {
+			severityToken = theme.Error
+		}
+		pieces := []summaryPiece{
+			{"• ", theme.Accent},
+			{"[" + sanitizeText(finding.Severity) + "] ", severityToken},
+			{sanitizeText(finding.Protocol) + ": ", theme.Muted},
+			{sanitizeText(finding.Detail), theme.Text},
+		}
+		lines = append(lines, summaryWrapped(theme, pieces, width, "  ", "    ")...)
 	}
-	lines = append(lines, theme.bold(theme.Muted, "Mail records"))
+	lines = summarySectionHeader(lines, theme, "Mail records", "("+intText(len(view.MailRecords))+")")
 	if len(view.MailRecords) == 0 {
 		lines = append(lines, theme.render(theme.Muted, "  none"))
 	}
 	for _, record := range view.MailRecords {
-		line := "  " + sanitizeText(record.Protocol) + " " +
-			sanitizeText(record.Key) + ": " + sanitizeText(record.Value)
-		lines = append(lines, wrapStyledLine(theme, theme.Text, line, width)...)
+		pieces := []summaryPiece{
+			{"• ", theme.Accent},
+			{sanitizeText(record.Protocol) + " ", accentBold},
+			{sanitizeText(record.Key) + ": ", theme.Muted},
+			{sanitizeText(record.Value), theme.Text},
+		}
+		lines = append(lines, summaryWrapped(theme, pieces, width, "  ", "    ")...)
 	}
-	lines = append(lines, theme.bold(theme.Muted, "Catch-alls"))
+	lines = summarySectionHeader(lines, theme, "Catch-alls", "("+intText(len(view.CatchAll))+")")
 	if len(view.CatchAll) == 0 {
 		lines = append(lines, theme.render(theme.Muted, "  none"))
 	}
 	for _, row := range view.CatchAll {
 		baseline := "no baseline"
+		baselineToken := theme.Warning
 		if row.HasBaseline {
 			baseline = "baseline"
+			baselineToken = theme.Success
 		}
-		line := "  " + sanitizeText(row.Zone) + "  " + baseline +
-			"  probes=" + intText(row.ProbesTotal) +
-			" wall=" + intText(row.ProbesWall) +
-			" matched=" + intText(row.MatchedHosts)
+		pieces := []summaryPiece{
+			{"• ", theme.Accent},
+			{sanitizeText(row.Zone), accentBold},
+			{"  ", theme.Muted},
+			{baseline, baselineToken},
+			{"  probes ", theme.Muted},
+			{intText(row.ProbesTotal), accentBold},
+			{"  wall ", theme.Muted},
+			{intText(row.ProbesWall), accentBold},
+			{"  matched ", theme.Muted},
+			{intText(row.MatchedHosts), accentBold},
+		}
 		if row.Representative != "" {
-			line += "  rep=" + sanitizeText(row.Representative)
+			pieces = append(pieces,
+				summaryPiece{"  rep ", theme.Muted},
+				summaryPiece{sanitizeText(row.Representative), theme.Text})
 		}
-		lines = append(lines, wrapStyledLine(theme, theme.Text, line, width)...)
+		lines = append(lines, summaryWrapped(theme, pieces, width, "  ", "    ")...)
 	}
-	lines = append(lines, theme.bold(theme.Muted, "Cats"))
+	lines = summarySectionHeader(lines, theme, "Cats", "("+intText(len(view.Cats))+")")
 	if len(view.Cats) == 0 {
 		lines = append(lines, theme.render(theme.Muted, "  none"))
 	}
 	for _, row := range view.Cats {
-		line := "  " + sanitizeText(row.Name) + "  count=" + intText(row.Count) +
-			"  " + sanitizeText(row.URL)
-		lines = append(lines, wrapStyledLine(theme, theme.Text, line, width)...)
+		pieces := []summaryPiece{
+			{"• ", theme.Accent},
+			{sanitizeText(row.Name), accentBold},
+			{"  ×", theme.Muted},
+			{intText(row.Count), accentBold},
+			{"  ", theme.Muted},
+			{sanitizeText(row.URL), theme.Text},
+		}
+		lines = append(lines, summaryWrapped(theme, pieces, width, "  ", "    ")...)
 	}
 	if view.Truncated {
 		m.addWarning("summary truncated by row cap")
 	}
 	if len(view.DeltaCounts) > 0 {
-		lines = append(lines, theme.bold(theme.Muted, "Delta counts"))
+		lines = summarySectionHeader(lines, theme, "Delta counts", "("+intText(len(view.DeltaCounts))+")")
+		deltaMetrics := make([]summaryMetric, 0, len(view.DeltaCounts))
 		for _, row := range view.DeltaCounts {
-			line := "  " + sanitizeText(row.Kind) + "=" + intText(row.Count)
-			lines = append(lines, wrapStyledLine(theme, theme.Text, line, width)...)
+			deltaMetrics = append(deltaMetrics, summaryMetric{sanitizeText(row.Kind), intText(row.Count)})
 		}
-	}
-	if len(view.SourceHealth) > 0 {
-		lines = append(lines, theme.bold(theme.Muted, "Source health"))
-		for _, row := range view.SourceHealth {
-			line := "  " + sanitizeText(row.Kind) + " " + sanitizeText(row.Source) +
-				" " + sanitizeText(row.Status) + " reported=" + intText(row.Reported)
-			if row.Error != "" {
-				line += " error=" + sanitizeText(row.Error)
-			}
-			lines = append(lines, wrapStyledLine(theme, theme.Text, line, width)...)
-		}
-		if view.SourceHealthTruncated {
-			lines = append(lines, theme.render(theme.Warning, "  source health truncated by row cap"))
-		}
+		lines = append(lines, summaryMetricLines(theme, deltaMetrics, accentBold, width)...)
 	}
 	return lines
+}
+
+type summaryPiece struct {
+	text  string
+	token ThemeToken
+}
+
+type summaryMetric struct {
+	label string
+	value string
+}
+
+func summarySectionHeader(lines []string, theme Theme, title, detail string) []string {
+	if len(lines) > 0 {
+		lines = append(lines, "")
+	}
+	head := theme.bold(theme.Accent, "── "+title)
+	if detail != "" {
+		head += theme.render(theme.Muted, "  "+detail)
+	}
+	return append(lines, head)
+}
+
+func summaryKeyValue(theme Theme, label, value string, labelWidth int, token ThemeToken, width int) []string {
+	labelText := padRight(label, labelWidth) + "  "
+	continuation := strings.Repeat(" ", 2+labelWidth+2)
+	pieces := []summaryPiece{{labelText, theme.Muted}, {value, token}}
+	return summaryWrapped(theme, pieces, width, "  ", continuation)
+}
+
+func summaryMetricLines(theme Theme, metrics []summaryMetric, valueToken ThemeToken, width int) []string {
+	if len(metrics) == 0 {
+		return nil
+	}
+	const indent = "  "
+	const separator = "  ·  "
+	sepWidth := displayWidth(separator)
+	available := width - displayWidth(indent)
+	if available < 1 {
+		available = 1
+	}
+	metricWidth := func(metric summaryMetric) int {
+		return displayWidth(metric.label) + 1 + displayWidth(metric.value)
+	}
+	var rows [][]summaryMetric
+	var current []summaryMetric
+	currentWidth := 0
+	for _, metric := range metrics {
+		mWidth := metricWidth(metric)
+		if len(current) > 0 && currentWidth+sepWidth+mWidth > available {
+			rows = append(rows, current)
+			current = nil
+			currentWidth = 0
+		}
+		current = append(current, metric)
+		currentWidth += mWidth
+		if len(current) > 1 {
+			currentWidth += sepWidth
+		}
+	}
+	if len(current) > 0 {
+		rows = append(rows, current)
+	}
+	var out []string
+	for _, row := range rows {
+		pieces := make([]summaryPiece, 0, len(row)*3)
+		for i, metric := range row {
+			if i > 0 {
+				pieces = append(pieces, summaryPiece{separator, theme.Muted})
+			}
+			pieces = append(pieces,
+				summaryPiece{metric.label + " ", theme.Muted},
+				summaryPiece{metric.value, valueToken})
+		}
+		out = append(out, summaryWrapped(theme, pieces, width, indent, "    ")...)
+	}
+	return out
+}
+
+func summaryWrapped(theme Theme, pieces []summaryPiece, width int, prefix, continuation string) []string {
+	if width < 1 {
+		width = 1
+	}
+	type pieceSpan struct {
+		start int
+		end   int
+		token ThemeToken
+	}
+	var plain strings.Builder
+	spans := make([]pieceSpan, 0, len(pieces))
+	for _, piece := range pieces {
+		start := plain.Len()
+		plain.WriteString(piece.text)
+		spans = append(spans, pieceSpan{start, plain.Len(), piece.token})
+	}
+	content := plain.String()
+	wrapWidth := width - displayWidth(continuation)
+	if wrapWidth < 1 {
+		wrapWidth = 1
+	}
+	ranges := wrapSpans(content, wrapWidth)
+	out := make([]string, 0, len(ranges))
+	for i, r := range ranges {
+		var line strings.Builder
+		if i == 0 {
+			line.WriteString(prefix)
+		} else {
+			line.WriteString(continuation)
+		}
+		for _, span := range spans {
+			if span.end <= r[0] || span.start >= r[1] {
+				continue
+			}
+			start, end := span.start, span.end
+			if start < r[0] {
+				start = r[0]
+			}
+			if end > r[1] {
+				end = r[1]
+			}
+			line.WriteString(theme.render(span.token, content[start:end]))
+		}
+		out = append(out, line.String())
+	}
+	return out
 }
 
 // wrapStyledLine wraps one plain line to the display width and styles

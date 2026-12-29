@@ -152,7 +152,7 @@ func normalizeLogAppend(entry LogAppend, limits LogLimits) (LogAppend, error) {
 }
 
 func (e LogAppend) byteLength() int {
-	total := len(e.Target) + len(e.Event) + len(e.Observed) + len(e.Phase) + len(e.Scope)
+	total := len(e.Target) + len(e.Event) + len(e.Observed) + len(e.Phase) + len(e.Scope) + len(e.Source)
 	if len(e.Refs) > 0 {
 		if encoded, err := encodeLogRefs(e.Refs); err == nil {
 			total += len(encoded)

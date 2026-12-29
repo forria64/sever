@@ -60,6 +60,7 @@ func TestDocResourceCarriesUsageContract(t *testing.T) {
 		"The reading loop", "Start there; drill", "Column notes",
 		"`BlobHash`", "`SizeBytes`", "`Rendered` flag", "baseline_status",
 		"tlsrpt", "default.toml", "signatures/", "`transport`", "timestamp", "blobs",
+		"source health",
 	} {
 		if strings.Contains(text, forbidden) {
 			t.Fatalf("doc carries forbidden non-usage content %q", forbidden)

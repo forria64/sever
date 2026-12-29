@@ -174,6 +174,26 @@ func LoadTheme(configDir, name string) (ThemeFile, error) {
 }
 
 func decodeThemeTOML(content string, theme *ThemeFile, label string) error {
+	return decodeThemeContent(content, label, theme)
+}
+
+func decodeThemeFile(path string, theme *ThemeFile) error {
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("reading %s: %w", path, err)
+	}
+	return decodeThemeContent(string(content), path, theme)
+}
+
+func decodeThemeContent(content, label string, theme *ThemeFile) error {
+	previous := map[string]map[string]ThemeStyle{
+		"light": cloneCategoryStyles(theme.Light.Categories),
+		"dark":  cloneCategoryStyles(theme.Dark.Categories),
+	}
+	var raw map[string]any
+	if _, err := toml.Decode(content, &raw); err != nil {
+		return fmt.Errorf("decoding %s: %w", label, err)
+	}
 	metadata, err := toml.Decode(content, theme)
 	if err != nil {
 		return fmt.Errorf("decoding %s: %w", label, err)
@@ -181,18 +201,51 @@ func decodeThemeTOML(content string, theme *ThemeFile, label string) error {
 	if err := strictThemeCheck(metadata); err != nil {
 		return fmt.Errorf("%s: %w", label, err)
 	}
+	mergeThemeCategoryStyles(theme, raw, previous)
 	return nil
 }
 
-func decodeThemeFile(path string, theme *ThemeFile) error {
-	metadata, err := toml.DecodeFile(path, theme)
-	if err != nil {
-		return fmt.Errorf("reading %s: %w", path, err)
+func cloneCategoryStyles(in map[string]ThemeStyle) map[string]ThemeStyle {
+	out := make(map[string]ThemeStyle, len(in))
+	for name, style := range in {
+		out[name] = style
 	}
-	if err := strictThemeCheck(metadata); err != nil {
-		return fmt.Errorf("%s: %w", path, err)
+	return out
+}
+
+func mergeThemeCategoryStyles(theme *ThemeFile, raw map[string]any, previous map[string]map[string]ThemeStyle) {
+	for _, mode := range []string{"light", "dark"} {
+		modeRaw, ok := raw[mode].(map[string]any)
+		if !ok {
+			continue
+		}
+		catsRaw, ok := modeRaw["categories"].(map[string]any)
+		if !ok {
+			continue
+		}
+		target := &theme.Light
+		if mode == "dark" {
+			target = &theme.Dark
+		}
+		for name, value := range catsRaw {
+			styleRaw, ok := value.(map[string]any)
+			if !ok {
+				continue
+			}
+			prior, ok := previous[mode][name]
+			if !ok {
+				continue
+			}
+			merged := prior
+			if err := merged.UnmarshalTOML(styleRaw); err != nil {
+				continue
+			}
+			if target.Categories == nil {
+				target.Categories = map[string]ThemeStyle{}
+			}
+			target.Categories[name] = merged
+		}
 	}
-	return nil
 }
 
 func strictThemeCheck(metadata toml.MetaData) error {

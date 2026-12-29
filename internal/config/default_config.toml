@@ -44,9 +44,9 @@ ssh_listen = "127.0.0.1:23234"
 
 # Absolute path to the SSH host key; empty uses <data dir>/ssh_host_ed25519.
 # The parent directory must already exist as a real directory owned by
-# the current user; the key is created owner-only (0600) and must stay
-# a regular owner-only file. Surrounding whitespace, '..', NUL, and '$'
-# are rejected.
+# the current user with no group or world write permission; the key is
+# created owner-only (0600) and must stay a regular owner-only file.
+# Surrounding whitespace, '..', NUL, and '$' are rejected.
 ssh_host_key_path = ""
 
 [jobs]

@@ -51,6 +51,7 @@ func newTUISSHService(
 	opts := buildTUIOptions(cfg, version)
 	handler := func(session ssh.Session) (tea.Model, []tea.ProgramOption) {
 		sessionOpts := opts
+		sessionOpts.OpenURL = disabledSSHOpenURL
 		if sessionPlainMode(session) {
 			sessionOpts.PlainMode = true
 		}
@@ -71,6 +72,10 @@ func newTUISSHService(
 		return nil, fmt.Errorf("creating SSH TUI server: %w", err)
 	}
 	return &tuiSSHService{server: server, svc: svc, logger: logger}, nil
+}
+
+func disabledSSHOpenURL(context.Context, string) error {
+	return errors.New("opening URLs is disabled for SSH sessions")
 }
 
 func (s *tuiSSHService) logWarn(message string, args ...any) {
@@ -133,6 +138,9 @@ func (s *tuiSSHService) run(ctx context.Context) error {
 }
 
 func sessionPlainMode(session ssh.Session) bool {
+	if pty, _, ok := session.Pty(); ok && pty.Term == "dumb" {
+		return true
+	}
 	return plainModeFromEnviron(session.Environ())
 }
 
@@ -170,8 +178,8 @@ func resolveHostKeyPath(dataDir, configured string) (string, error) {
 // current user with no special bits and no group or other permissions.
 // A missing key is generated in memory as Ed25519 and written
 // atomically with its public key. The parent directory must already
-// exist as a real directory owned by the current user; its mode is
-// preserved.
+// exist as a real directory owned by the current user with no group
+// or world write permission; its mode is preserved.
 func loadOrCreateHostKey(path string) ([]byte, error) {
 	if strings.ContainsRune(path, '$') {
 		return nil, fmt.Errorf("host key path must not contain '$': %q", path)
@@ -186,6 +194,9 @@ func loadOrCreateHostKey(path string) ([]byte, error) {
 	}
 	if stat, ok := parentInfo.Sys().(*syscall.Stat_t); ok && int(stat.Uid) != os.Geteuid() {
 		return nil, fmt.Errorf("host key directory %s must be owned by the current user", parent)
+	}
+	if parentInfo.Mode().Perm()&0o022 != 0 {
+		return nil, fmt.Errorf("host key directory %s must not be group or world writable", parent)
 	}
 	keyPEM, exists, err := readHostKey(path)
 	if err != nil {
@@ -202,7 +213,7 @@ func loadOrCreateHostKey(path string) ([]byte, error) {
 	if len(keyPEM) == 0 {
 		return nil, errors.New("host key has no private key data")
 	}
-	if err := writeHostKeyFile(path, keyPEM, 0o600); err != nil {
+	if err := writeHostKeyFileExclusive(path, keyPEM, 0o600); err != nil {
 		return nil, err
 	}
 	publicKey := strings.TrimSpace(keyPair.AuthorizedKey()) + "\n"
@@ -253,33 +264,57 @@ func readHostKey(path string) ([]byte, bool, error) {
 	return data, true, nil
 }
 
-func writeHostKeyFile(path string, data []byte, mode os.FileMode) error {
+func writeHostKeyTemp(path string, data []byte, mode os.FileMode) (string, error) {
 	dir := filepath.Dir(path)
 	temp, err := os.CreateTemp(dir, ".ssh-host-key-*")
 	if err != nil {
-		return fmt.Errorf("creating temporary host key: %w", err)
+		return "", fmt.Errorf("creating temporary host key: %w", err)
 	}
 	tempName := temp.Name()
 	cleanup := func() { _ = temp.Close(); _ = os.Remove(tempName) }
 	if err := temp.Chmod(mode); err != nil {
 		cleanup()
-		return fmt.Errorf("setting host key permissions: %w", err)
+		return "", fmt.Errorf("setting host key permissions: %w", err)
 	}
 	if _, err := temp.Write(data); err != nil {
 		cleanup()
-		return fmt.Errorf("writing host key: %w", err)
+		return "", fmt.Errorf("writing host key: %w", err)
 	}
 	if err := temp.Sync(); err != nil {
 		cleanup()
-		return fmt.Errorf("syncing host key: %w", err)
+		return "", fmt.Errorf("syncing host key: %w", err)
 	}
 	if err := temp.Close(); err != nil {
 		_ = os.Remove(tempName)
-		return fmt.Errorf("closing host key: %w", err)
+		return "", fmt.Errorf("closing host key: %w", err)
+	}
+	return tempName, nil
+}
+
+func writeHostKeyFile(path string, data []byte, mode os.FileMode) error {
+	tempName, err := writeHostKeyTemp(path, data, mode)
+	if err != nil {
+		return err
 	}
 	if err := os.Rename(tempName, path); err != nil {
 		_ = os.Remove(tempName)
 		return fmt.Errorf("installing host key: %w", err)
 	}
+	return nil
+}
+
+func writeHostKeyFileExclusive(path string, data []byte, mode os.FileMode) error {
+	tempName, err := writeHostKeyTemp(path, data, mode)
+	if err != nil {
+		return err
+	}
+	if err := os.Link(tempName, path); err != nil {
+		_ = os.Remove(tempName)
+		if errors.Is(err, os.ErrExist) {
+			return fmt.Errorf("host key %s already exists", path)
+		}
+		return fmt.Errorf("installing host key: %w", err)
+	}
+	_ = os.Remove(tempName)
 	return nil
 }

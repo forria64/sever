@@ -26,7 +26,7 @@ Port scanning and headless rendering may be unavailable when their external depe
   Overview detail caps each group and reports exact `total` and `skipped` counts; a selected group returns only that group and may page with `cursor` and `next_cursor`.
   Host and IP detail responses carry group keys, Changes rows built from the latest run delta, truncation metadata (including `delta_truncated`), and latest-run delta statuses (`new`, `changed`, or `none`).
   Hosts and IP inventories list only in-scope rows; out-of-scope hosts and addresses are excluded from both TUI and MCP inventories. Direct detail lookups still report the recorded `scope` (`in-scope` or `out-of-scope`), and an unknown host or IP selector is refused with `not_found`.
-  Summary carries in-scope evidence counts over the full in-scope host and IP sets, researcher headers, complete scope, latest run status, source health rows, latest-run delta counts by kind, mail findings and records, catch-alls, and cat sightings.
+  Summary carries in-scope evidence counts over the full in-scope host and IP sets, researcher headers, complete scope, latest run status, latest-run delta counts by kind, mail findings and records, catch-alls, and cat sightings.
   Logs returns all-run all-source log rows newest first with all-field substring search in the same page shape as the `logs` tool (`events`, `next_cursor`, `truncated`).
   Old section names are refused with `unknown_section` and unknown detail group keys with `invalid_detail_group`.
 - `logs` reads the target log, recent first.

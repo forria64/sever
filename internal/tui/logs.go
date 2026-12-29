@@ -39,7 +39,8 @@ type LogsState struct {
 	savedSince   string
 	savedUntil   string
 
-	runs []query.Run
+	runs    []query.Run
+	runsGen uint64
 
 	allGen        uint64
 	allLoad       loadState[query.LogsView]

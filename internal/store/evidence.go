@@ -600,7 +600,7 @@ func (d *DB) UpsertCat(ctx context.Context, row CatRow, runID int64) error {
 		 VALUES (?, ?, ?, ?, ?, ?)
 		 ON CONFLICT (url, name) DO UPDATE SET
 		   count = cats.count + excluded.count, hostname = excluded.hostname,
-		   last_changed_run_id = CASE WHEN cats.hostname IS NOT excluded.hostname
+		   last_changed_run_id = CASE WHEN excluded.count <> 0 OR cats.hostname IS NOT excluded.hostname
 		     THEN excluded.last_changed_run_id ELSE cats.last_changed_run_id END`,
 		row.URL, row.Name, row.Count, row.Hostname, runID, runID)
 	return wrap("upsert cat", err)

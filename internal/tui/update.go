@@ -154,9 +154,7 @@ func (m *App) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		case key.Matches(msg, m.keys.Home):
 			m.helpOffset = 0
 		}
-		if m.helpOffset < 0 {
-			m.helpOffset = 0
-		}
+		m.clampHelpOffset()
 		return nil
 	}
 	if m.overlay == overlayFilterPanel {
@@ -333,8 +331,9 @@ func (m *App) handleDetailKey(msg tea.KeyPressMsg) tea.Cmd {
 	}
 	if key.Matches(msg, m.keys.FilterPanel) && m.detail.section == "logs" {
 		m.detail.logs.openPanel()
+		m.detail.logs.runsGen = m.nextGen()
 		m.overlay = overlayFilterPanel
-		return loadRunsCmd(m.readContext(), m.svc, m.detail.domain)
+		return loadRunsCmd(m.readContext(), m.svc, m.detail.domain, m.detail.logs.runsGen)
 	}
 	if key.Matches(msg, m.keys.Refresh) {
 		return m.refreshCurrentView()
@@ -707,7 +706,8 @@ func (m *App) handleStatusLoaded(msg statusLoadedMsg) {
 }
 
 func (m *App) handleRunsLoaded(msg runsLoadedMsg) {
-	if m.screen != screenDetail || msg.domain != m.detail.domain {
+	if m.screen != screenDetail || msg.domain != m.detail.domain ||
+		msg.gen != m.detail.logs.runsGen {
 		return
 	}
 	if msg.err != nil {

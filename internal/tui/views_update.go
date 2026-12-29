@@ -29,6 +29,9 @@ func (m *App) handleHostDetailLoaded(msg hostDetailLoadedMsg) {
 	if h.detailGroup == "" && msg.err == nil {
 		h.detailGroupKeys = detailGroupKeys(msg.detail.Groups)
 	}
+	if msg.err == nil && h.detailPage == 0 && h.detailGroup != "" {
+		h.detailPageSize = detailGroupRowCount(msg.detail.Groups, h.detailGroup)
+	}
 	h.detailCache.invalidate()
 	count := detailRowCount(h.detailLoad.data.Groups)
 	h.detailCursor = clampCursor(h.detailCursor, count)
@@ -54,6 +57,9 @@ func (m *App) handleIPDetailLoaded(msg ipDetailLoadedMsg) {
 	applyLoaded(&s.detailLoad, msg.gen, msg.detail, msg.err, msg.at)
 	if s.detailGroup == "" && msg.err == nil {
 		s.detailGroupKeys = detailGroupKeys(msg.detail.Groups)
+	}
+	if msg.err == nil && s.detailPage == 0 && s.detailGroup != "" {
+		s.detailPageSize = detailGroupRowCount(msg.detail.Groups, s.detailGroup)
 	}
 	s.detailCache.invalidate()
 	count := detailRowCount(s.detailLoad.data.Groups)
@@ -153,6 +159,9 @@ func (m *App) openHostDetail(host string) tea.Cmd {
 
 func (m *App) loadHostDetail(host, group string, cursor int) tea.Cmd {
 	h := &m.detail.hosts
+	if h.detailGroup != group || cursor == 0 {
+		h.detailPageSize = 0
+	}
 	h.detailOpen = true
 	h.selectedHost = host
 	h.detailGroup = group
@@ -181,7 +190,7 @@ func (m *App) stepHostDetailGroup(step int) tea.Cmd {
 
 func (m *App) pageHostDetail(step int) tea.Cmd {
 	h := &m.detail.hosts
-	next, ok := nextDetailCursor(h.detailLoad.data.Groups, h.detailGroup, h.detailPage, step)
+	next, ok := nextDetailCursor(h.detailLoad.data.Groups, h.detailGroup, h.detailPage, step, h.detailPageSize)
 	if !ok {
 		return nil
 	}
@@ -216,6 +225,9 @@ func (m *App) openIPDetail(ip string) tea.Cmd {
 
 func (m *App) loadIPDetail(ip, group string, cursor int) tea.Cmd {
 	s := &m.detail.ips
+	if s.detailGroup != group || cursor == 0 {
+		s.detailPageSize = 0
+	}
 	s.detailOpen = true
 	s.selectedIP = ip
 	s.detailGroup = group
@@ -244,7 +256,7 @@ func (m *App) stepIPDetailGroup(step int) tea.Cmd {
 
 func (m *App) pageIPDetail(step int) tea.Cmd {
 	s := &m.detail.ips
-	next, ok := nextDetailCursor(s.detailLoad.data.Groups, s.detailGroup, s.detailPage, step)
+	next, ok := nextDetailCursor(s.detailLoad.data.Groups, s.detailGroup, s.detailPage, step, s.detailPageSize)
 	if !ok {
 		return nil
 	}

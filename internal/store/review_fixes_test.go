@@ -235,6 +235,11 @@ func TestAppendLogEventByteCapCountsRefsAndEnvelope(t *testing.T) {
 	if _, err := db.AppendLogEvent(ctx, base); err != nil {
 		t.Fatalf("entry at cap rejected: %v", err)
 	}
+	over := base
+	over.Observed = "oo"
+	if _, err := db.AppendLogEvent(ctx, over); err == nil {
+		t.Fatal("entry one byte over cap accepted")
+	}
 	base.Refs = []LogRef{{Kind: "url", Value: "https://x"}}
 	if _, err := db.AppendLogEvent(ctx, base); err == nil {
 		t.Fatal("entry over byte cap with refs accepted")

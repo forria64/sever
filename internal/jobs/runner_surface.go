@@ -413,19 +413,21 @@ func (m *recordingMiner) Page(ctx context.Context, page store.Page, harvested ex
 	// source, so the routes table carries the page URL where a bundle
 	// URL would sit for bundle-mined routes. Route path parameters feed
 	// the params table the same way bundle-mined routes do.
-	writtenParams := map[string]bool{}
+	seenPageParams := map[string]bool{}
+	writtenPageParams := 0
 	skippedPageParams := 0
 	writeParam := func(name string) {
 		key := name + "\x00" + extract.ParamLocationPath
 		budget := m.cfg.Surface.MaxParamsPerSource
-		if writtenParams[key] {
+		if seenPageParams[key] {
 			return
 		}
-		if budget > 0 && len(writtenParams) >= budget {
+		seenPageParams[key] = true
+		if budget > 0 && writtenPageParams >= budget {
 			skippedPageParams++
 			return
 		}
-		writtenParams[key] = true
+		writtenPageParams++
 		m.writeFailed(ctx, page.Hostname, "page param", m.db.UpsertParam(ctx, store.PageParam{
 			Name: name, Location: extract.ParamLocationPath,
 			Hostname: page.Hostname, SourceURL: page.URL,

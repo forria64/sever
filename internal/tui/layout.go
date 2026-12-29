@@ -2,9 +2,9 @@ package tui
 
 import (
 	"strings"
-	"unicode/utf8"
 
 	"charm.land/lipgloss/v2"
+	"github.com/rivo/uniseg"
 )
 
 const (
@@ -102,18 +102,17 @@ func truncateDisplay(text string, width int) string {
 			i = end
 			continue
 		}
-		r, size := utf8.DecodeRuneInString(text[i:])
-		if r == utf8.RuneError && size == 1 {
-			i++
-			continue
+		cluster, _, _, _ := uniseg.FirstGraphemeClusterInString(text[i:], -1)
+		if cluster == "" {
+			break
 		}
-		w := displayWidth(string(r))
+		w := displayWidth(cluster)
 		if used+w > limit {
 			break
 		}
-		builder.WriteString(text[i : i+size])
+		builder.WriteString(cluster)
 		used += w
-		i += size
+		i += len(cluster)
 	}
 	builder.WriteString("...")
 	if styled {
@@ -177,13 +176,16 @@ func wrapSpans(text string, width int) [][2]int {
 		for pos < end {
 			chunkEnd, chunkWidth := pos, 0
 			for chunkEnd < end {
-				r, size := utf8.DecodeRuneInString(text[chunkEnd:])
-				runeWidth := displayWidth(string(r))
-				if chunkWidth+runeWidth > width && chunkEnd > pos {
+				cluster, _, _, _ := uniseg.FirstGraphemeClusterInString(text[chunkEnd:end], -1)
+				if cluster == "" {
 					break
 				}
-				chunkEnd += size
-				chunkWidth += runeWidth
+				clusterWidth := displayWidth(cluster)
+				if chunkWidth+clusterWidth > width && chunkEnd > pos {
+					break
+				}
+				chunkEnd += len(cluster)
+				chunkWidth += clusterWidth
 			}
 			lines = append(lines, [2]int{pos, chunkEnd})
 			pos = chunkEnd

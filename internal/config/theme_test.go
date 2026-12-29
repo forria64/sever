@@ -168,7 +168,8 @@ func TestLoadThemeStyleTablesAndOverlayAttributes(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(themesDir, "styled", "override.toml"),
-		[]byte("[dark.accent]\nbg = \"#000000\"\nunderline = true\n"), 0o644); err != nil {
+		[]byte("[dark.accent]\nbg = \"#000000\"\nunderline = true\n"+
+			"[dark.categories]\nscout = { bg = \"#000000\", bold = true }\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	theme, err := LoadTheme(dir, "styled")
@@ -179,5 +180,9 @@ func TestLoadThemeStyleTablesAndOverlayAttributes(t *testing.T) {
 	if accent.Fg != "#112233" || accent.Bg != "#000000" || !accent.Bold ||
 		!accent.Italic || !accent.Underline {
 		t.Fatalf("style token merge wrong: %+v", accent)
+	}
+	scout := theme.Dark.Categories["scout"]
+	if scout.Fg != defaultTheme.Dark.Categories["scout"].Fg || scout.Bg != "#000000" || !scout.Bold {
+		t.Fatalf("category style merge wrong: %+v", scout)
 	}
 }

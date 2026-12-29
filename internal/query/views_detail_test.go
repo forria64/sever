@@ -50,16 +50,11 @@ func TestHostDetailGroupTotalsAndPaging(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if page.Groups[0].Key != "identity" {
-		t.Fatalf("identity group missing: %+v", page.Groups)
+	if len(page.Groups) != 1 || page.Groups[0].Key != "endpoints" {
+		t.Fatalf("selected group page = %+v", page.Groups)
 	}
-	var endpointsPage *GroupView
-	for i := range page.Groups {
-		if page.Groups[i].Key == "endpoints" {
-			endpointsPage = &page.Groups[i]
-		}
-	}
-	if endpointsPage == nil || len(endpointsPage.Rows) != 2 {
+	endpointsPage := &page.Groups[0]
+	if len(endpointsPage.Rows) != 2 {
 		t.Fatalf("endpoint page = %+v", page.Groups)
 	}
 	if endpointsPage.NextCursor == nil || *endpointsPage.NextCursor != 2 {

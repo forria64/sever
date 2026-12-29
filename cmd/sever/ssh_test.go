@@ -96,6 +96,16 @@ func TestLoadOrCreateHostKeyRejectsUnsafeKeyFiles(t *testing.T) {
 	if _, err := loadOrCreateHostKey(filepath.Join(parentLink, "new_key")); err == nil {
 		t.Fatal("symlinked host key directory accepted")
 	}
+	writable := filepath.Join(t.TempDir(), "writable")
+	if err := os.Mkdir(writable, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(writable, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadOrCreateHostKey(filepath.Join(writable, "new_key")); err == nil {
+		t.Fatal("group or world writable host key directory accepted")
+	}
 }
 
 func TestPlanServicesRequiresForeground(t *testing.T) {
