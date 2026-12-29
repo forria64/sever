@@ -7,6 +7,7 @@ package extract
 
 import (
 	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/forria64/sever/internal/signatures"
@@ -192,15 +193,17 @@ var namedVersionPattern = regexp.MustCompile(`(?i)([a-z][a-z0-9_.-]{1,40}?)[-/@_
 // plugin asset under wp-content would claim its version twice, once
 // for the plugin and once for wordpress. Generic ver= claims need a
 // dotted shape: cache busters and epoch timestamps are not versions.
-// maxMatches bounds each scan so a giant bundle body cannot spin the
-// extractor.
-func ExtractAssetVersions(body []byte, sets *signatures.Sets, maxMatches int) []AssetVersionHit {
+// maxMatches caps the returned pairs and skipped counts unique pairs
+// beyond the cap. A non-positive maxMatches disables the extractor: no
+// hits and zero skipped.
+func ExtractAssetVersionsCounted(body []byte, sets *signatures.Sets, maxMatches int) ([]AssetVersionHit, int) {
 	if maxMatches <= 0 {
-		return nil
+		return nil, 0
 	}
 	text := string(body)
 	seen := map[string]bool{}
 	var hits []AssetVersionHit
+	skipped := 0
 	add := func(product, version string) {
 		version = NormalizeVersion(version)
 		if product == "" || VersionShape(version) == "" {
@@ -211,71 +214,141 @@ func ExtractAssetVersions(body []byte, sets *signatures.Sets, maxMatches int) []
 			return
 		}
 		seen[key] = true
+		if len(hits) >= maxMatches {
+			skipped++
+			return
+		}
 		hits = append(hits, AssetVersionHit{Product: product, Version: version})
 	}
 
 	// Curated patterns claim the spans they matched, not just the
 	// version: the same URL must not feed the generic paths. A pattern
 	// without a capture group (or with an unmatched one) still claims
-	// its span, so both generic paths stay suppressed.
+	// its span, so both generic paths stay suppressed. The claim list
+	// is bounded by the cap plus the skip window and merged before the
+	// generic paths query it.
+	claimBudget := maxMatches + countedSkipWindow
 	var claimed [][2]int
 	for _, pattern := range sets.AssetPatterns {
-		for _, loc := range pattern.Pattern.FindAllStringSubmatchIndex(text, maxMatches) {
+		if len(claimed) >= claimBudget || skipped >= countedSkipWindow {
+			break
+		}
+		forEachMatch(pattern.Pattern, text, func(loc []int) bool {
 			if len(loc) < 2 {
-				continue
+				return true
 			}
 			claimed = append(claimed, [2]int{loc[0], loc[1]})
-			if len(loc) >= 4 && loc[2] >= 0 {
+			if len(loc) >= 4 && loc[2] >= 0 && loc[3] >= 0 {
 				add(pattern.Product, text[loc[2]:loc[3]])
 			}
-		}
+			return len(claimed) < claimBudget && skipped < countedSkipWindow
+		})
 	}
+	claimed = mergeClaimSpans(claimed)
 
 	names := productNameIndex(sets)
-	for _, loc := range namedVersionPattern.FindAllStringSubmatchIndex(text, maxMatches) {
-		// The curated-claim skip covers the name-adjacent path too: a
-		// plugin asset under a claimed URL must not add a second row.
-		if overlapsClaim(claimed, loc[0], loc[1]) {
-			continue
-		}
-		version := text[loc[4]:loc[5]]
-		if !strings.Contains(version, ".") {
-			// The ver= path already rejects undotted values: a bare
-			// number beside a name is a year, a cache buster, or a
-			// branch tag (signal-2024), not a version. The name path
-			// holds the same line.
-			continue
-		}
-		add(names[strings.ToLower(text[loc[2]:loc[3]])], version)
+	if skipped < countedSkipWindow {
+		forEachMatch(namedVersionPattern, text, func(loc []int) bool {
+			if len(loc) < 6 || loc[2] < 0 || loc[3] < 0 || loc[4] < 0 || loc[5] < 0 {
+				return true
+			}
+			// The curated-claim skip covers the name-adjacent path too:
+			// a plugin asset under a claimed URL must not add a second
+			// row.
+			if overlapsClaim(claimed, loc[0], loc[1]) {
+				return true
+			}
+			version := text[loc[4]:loc[5]]
+			if !strings.Contains(version, ".") {
+				// The ver= path already rejects undotted values: a bare
+				// number beside a name is a year, a cache buster, or a
+				// branch tag (signal-2024), not a version. The name path
+				// holds the same line.
+				return true
+			}
+			add(names[strings.ToLower(text[loc[2]:loc[3]])], version)
+			return skipped < countedSkipWindow
+		})
 	}
-	for _, loc := range verQueryPattern.FindAllStringSubmatchIndex(text, maxMatches) {
-		// The token expands from the match's own position: two assets
-		// sharing a ver= string resolve against their own URLs, not
-		// the first occurrence of the matched substring.
-		start := loc[0]
-		token := urlTokenAround(text, start)
-		if overlapsClaim(claimed, tokenStart(text, start), tokenEnd(text, start)) {
-			continue
-		}
-		version := text[loc[2]:loc[3]]
-		if !strings.Contains(version, ".") {
-			// Cache busters and epoch timestamps are not versions.
-			continue
-		}
-		add(assetQueryProduct(token, sets, names), version)
+	if skipped < countedSkipWindow {
+		forEachMatch(verQueryPattern, text, func(loc []int) bool {
+			if len(loc) < 4 || loc[2] < 0 || loc[3] < 0 {
+				return true
+			}
+			// The token expands from the match's own position: two assets
+			// sharing a ver= string resolve against their own URLs, not
+			// the first occurrence of the matched substring.
+			start := loc[0]
+			token := urlTokenAround(text, start)
+			if overlapsClaim(claimed, tokenStart(text, start), tokenEnd(text, start)) {
+				return true
+			}
+			version := text[loc[2]:loc[3]]
+			if !strings.Contains(version, ".") {
+				// Cache busters and epoch timestamps are not versions.
+				return true
+			}
+			add(assetQueryProduct(token, sets, names), version)
+			return skipped < countedSkipWindow
+		})
 	}
+	return hits, skipped
+}
+
+// ExtractAssetVersions mines product/version pairs from asset URL
+// shapes in body text. Curated asset patterns run first and own the
+// URLs they match: the generic fallback then covers ver-style queries
+// (resolved through the literals' paths entries, then display names) and
+// name-adjacent versions (resolved through the display name index),
+// but skips tokens a curated pattern already claimed - otherwise a
+// plugin asset under wp-content would claim its version twice, once
+// for the plugin and once for wordpress. Generic ver= claims need a
+// dotted shape: cache busters and epoch timestamps are not versions.
+// maxMatches caps the returned pairs and skipped counts unique pairs
+// beyond the cap.
+func ExtractAssetVersions(body []byte, sets *signatures.Sets, maxMatches int) []AssetVersionHit {
+	hits, _ := ExtractAssetVersionsCounted(body, sets, maxMatches)
 	return hits
 }
 
-// overlapsClaim reports whether [start, end) intersects any claimed
-// curated span.
-func overlapsClaim(claimed [][2]int, start, end int) bool {
-	for _, span := range claimed {
-		if start < span[1] && span[0] < end {
-			return true
-		}
+// mergeClaimSpans sorts and merges overlapping or adjacent claimed
+// spans so generic-path overlap checks stay logarithmic.
+func mergeClaimSpans(claimed [][2]int) [][2]int {
+	if len(claimed) < 2 {
+		return claimed
 	}
-	return false
+	sort.Slice(claimed, func(i, j int) bool {
+		if claimed[i][0] != claimed[j][0] {
+			return claimed[i][0] < claimed[j][0]
+		}
+		return claimed[i][1] < claimed[j][1]
+	})
+	merged := make([][2]int, 0, len(claimed))
+	for _, span := range claimed {
+		if len(merged) == 0 {
+			merged = append(merged, span)
+			continue
+		}
+		last := &merged[len(merged)-1]
+		if span[0] <= last[1] {
+			if span[1] > last[1] {
+				last[1] = span[1]
+			}
+			continue
+		}
+		merged = append(merged, span)
+	}
+	return merged
+}
+
+// overlapsClaim reports whether [start, end) intersects any claimed
+// curated span. claimed is sorted and merged.
+func overlapsClaim(claimed [][2]int, start, end int) bool {
+	if start >= end || len(claimed) == 0 {
+		return false
+	}
+	index := sort.Search(len(claimed), func(i int) bool { return claimed[i][1] > start })
+	return index < len(claimed) && claimed[index][0] < end
 }
 
 // tokenStart expands backwards from index to the URL token boundary.

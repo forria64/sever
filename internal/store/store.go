@@ -22,15 +22,28 @@ import (
 type Store struct {
 	targetsDir string
 	layoutMu   sync.Mutex
+	logLimits  LogLimits
 }
 
 // New creates the store rooted at targetsDir, creating the directory
-// when missing.
+// when missing. Log limits are injected by the composition root through
+// SetLogLimits before any target database opens.
 func New(targetsDir string) (*Store, error) {
 	if err := os.MkdirAll(targetsDir, 0o755); err != nil {
 		return nil, fmt.Errorf("creating targets dir: %w", err)
 	}
 	return &Store{targetsDir: targetsDir}, nil
+}
+
+// SetLogLimits injects the shared log append caps for databases opened
+// by this store. It must be called during bootstrap before databases
+// open and rejects partial or non-positive values.
+func (s *Store) SetLogLimits(limits LogLimits) error {
+	if err := validateLogLimits(limits); err != nil {
+		return err
+	}
+	s.logLimits = limits
+	return nil
 }
 
 // sanitizeDomain makes a domain safe as a filename: the server layer
@@ -43,15 +56,15 @@ func sanitizeDomain(domain string) (string, error) {
 	if cleaned == "" {
 		return "", fmt.Errorf("empty domain")
 	}
+	if cleaned == "." || strings.Contains(cleaned, "..") {
+		return "", fmt.Errorf("unsafe domain %q", domain)
+	}
 	if strings.ContainsAny(cleaned, ` /\:*?"<>|@#%`) {
 		return "", fmt.Errorf("unsafe domain %q", domain)
 	}
 	if strings.ContainsFunc(cleaned, func(r rune) bool {
 		return r < 0x20 || r == 0x7f || r == unicode.ReplacementChar
 	}) {
-		return "", fmt.Errorf("unsafe domain %q", domain)
-	}
-	if strings.Contains(cleaned, "..") {
 		return "", fmt.Errorf("unsafe domain %q", domain)
 	}
 	return cleaned, nil
@@ -94,11 +107,68 @@ func (s *Store) Open(ctx context.Context, domain string) (*DB, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("pinging %s: %w", path, err)
 	}
-	if err := migrate(ctx, db); err != nil {
+	if err := migrate(ctx, db, cleaned); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("migrating %s: %w", path, err)
 	}
-	return &DB{db: db, blobsDir: blobsDir}, nil
+	info, err := os.Stat(path)
+	if err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("stat %s: %w", path, err)
+	}
+	return &DB{
+		db: db, domain: cleaned, blobsDir: blobsDir, logLimits: s.logLimits,
+		sourcePath: path, sourceInfo: info,
+	}, nil
+}
+
+// OpenReadOnly returns a read-only database handle for an existing
+// target. It moves no files, creates no directories, applies no schema,
+// and refuses a database whose schema version does not match this build.
+func (s *Store) OpenReadOnly(ctx context.Context, domain string) (*DB, error) {
+	cleaned, err := sanitizeDomain(domain)
+	if err != nil {
+		return nil, err
+	}
+	targetDir := filepath.Join(s.targetsDir, cleaned)
+	path := filepath.Join(targetDir, "target.db")
+	blobsDir := filepath.Join(targetDir, "blobs")
+	if _, err := os.Stat(path); err != nil {
+		if !os.IsNotExist(err) {
+			return nil, fmt.Errorf("checking %s: %w", path, err)
+		}
+		legacyPath := filepath.Join(s.targetsDir, cleaned+".db")
+		if _, legacyErr := os.Stat(legacyPath); legacyErr == nil {
+			path = legacyPath
+		} else if !os.IsNotExist(legacyErr) {
+			return nil, fmt.Errorf("checking %s: %w", legacyPath, legacyErr)
+		} else {
+			return nil, fmt.Errorf("target database %s does not exist", path)
+		}
+	}
+	dsn := "file:" + path +
+		"?mode=ro&_pragma=busy_timeout(5000)"
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("opening %s: %w", path, err)
+	}
+	if err := db.PingContext(ctx); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("pinging %s: %w", path, err)
+	}
+	if err := verifySchemaVersion(ctx, db); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("checking %s: %w", path, err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("stat %s: %w", path, err)
+	}
+	return &DB{
+		db: db, domain: cleaned, blobsDir: blobsDir, logLimits: s.logLimits,
+		sourcePath: path, sourceInfo: info,
+	}, nil
 }
 
 // migrateLegacyLayout moves a flat <domain>.db database and its WAL/SHM
@@ -231,8 +301,26 @@ func (s *Store) List() ([]string, error) {
 
 // DB is one target database.
 type DB struct {
-	db       *sql.DB
-	blobsDir string
+	db         *sql.DB
+	domain     string
+	blobsDir   string
+	logLimits  LogLimits
+	sourcePath string
+	sourceInfo os.FileInfo
+}
+
+// IsCurrent reports whether the database file this handle opened still
+// names the file at the same path, so a cached reader can notice deletion
+// or replacement.
+func (d *DB) IsCurrent() bool {
+	if d.sourcePath == "" || d.sourceInfo == nil {
+		return true
+	}
+	info, err := os.Stat(d.sourcePath)
+	if err != nil {
+		return false
+	}
+	return os.SameFile(d.sourceInfo, info)
 }
 
 // Close releases the handle.

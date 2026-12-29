@@ -3,11 +3,12 @@ package jobs
 import (
 	"context"
 	"errors"
+	"net/http"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
-
-	"net/http"
 
 	"github.com/forria64/sever/internal/config"
 	"github.com/forria64/sever/internal/cve"
@@ -32,6 +33,7 @@ func TestRecordingMinerDormantAndRedirect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	configureTestLogLimits(t, st)
 	db, err := st.Open(context.Background(), "example.com")
 	if err != nil {
 		t.Fatal(err)
@@ -45,7 +47,7 @@ func TestRecordingMinerDormantAndRedirect(t *testing.T) {
 	}
 	_ = db.UpsertSubdomain(ctx, "dead.example.com", []string{"test"}, now, runID)
 	_ = db.UpsertSubdomain(ctx, "docs.example.com", []string{"test"}, now, runID)
-	_ = db.UpsertDNS(ctx, "docs.example.com", "A", "192.0.2.10", 0)
+	_ = db.UpsertDNS(ctx, "docs.example.com", "A", "192.0.2.10", 0, runID)
 
 	r := &StageRunner{Deps: StageDeps{Config: cfg, Sigs: &signatures.Sets{}, Fetch: fetch.New(fetch.Config{})}}
 	m := &recordingMiner{
@@ -107,6 +109,7 @@ func TestRecordingMinerTechVersions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	configureTestLogLimits(t, st)
 	db, err := st.Open(context.Background(), "example.com")
 	if err != nil {
 		t.Fatal(err)
@@ -197,6 +200,7 @@ func TestExpandASNSSkipsProxyEdges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	configureTestLogLimits(t, st)
 	db, err := st.Open(context.Background(), "example.com")
 	if err != nil {
 		t.Fatal(err)
@@ -213,12 +217,12 @@ func TestExpandASNSSkipsProxyEdges(t *testing.T) {
 	// Proxy-only ASN 64512: both IPs proxied, must skip.
 	if err := db.UpsertIPRecord(ctx, store.IPRecord{
 		IP: "192.0.2.53", ASN: 64512, Prefix: "192.0.2.0/24", Proxied: true,
-	}); err != nil {
+	}, runID); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.UpsertIPRecord(ctx, store.IPRecord{
 		IP: "192.0.2.54", ASN: 64512, Prefix: "192.0.2.0/24", Proxied: true,
-	}); err != nil {
+	}, runID); err != nil {
 		t.Fatal(err)
 	}
 	// Non-proxied ASN 64513: must expand. The RIPEstat fetch fails
@@ -227,14 +231,16 @@ func TestExpandASNSSkipsProxyEdges(t *testing.T) {
 	// success, and no real network I/O happens in this test.
 	if err := db.UpsertIPRecord(ctx, store.IPRecord{
 		IP: "192.0.2.99", ASN: 64513, Prefix: "192.0.2.0/24", Proxied: false,
-	}); err != nil {
+	}, runID); err != nil {
 		t.Fatal(err)
 	}
 
 	// fetch.New builds a live transport; tests never touch the network,
-	// so wrap a transport whose every request fails immediately.
+	// so wrap a transport that records every attempted URL and fails
+	// immediately, making a RIPEstat attempt identifiable.
+	transport := &recordingFailTransport{}
 	blackHole := fetch.New(fetch.Config{})
-	blackHole.HTTP.Transport = failingRoundTripper{}
+	blackHole.HTTP.Transport = transport
 
 	r := &StageRunner{Deps: StageDeps{Config: cfg, Sigs: &signatures.Sets{}, Fetch: blackHole}}
 	var expandedNames []string
@@ -242,20 +248,25 @@ func TestExpandASNSSkipsProxyEdges(t *testing.T) {
 		t.Fatalf("expandASNs: %v", err)
 	}
 
-	// The proxy-only ASN must have contributed nothing and logged the
-	// skip. Count the log events.
+	// The proxy-only ASN must have contributed nothing: no expansion
+	// activity, no sweep attempt, and (since the skip is silent by
+	// design) no log row. The recording transport makes any RIPEstat
+	// attempt observable.
+	requests := transport.URLs()
+	if len(requests) != 1 || !strings.Contains(requests[0], "resource=AS64513") {
+		t.Fatalf("RIPEstat requests = %v, want only the non-proxy ASN", requests)
+	}
 	events, _, err := db.ListLogEvents(ctx, store.LogFilter{ServerRunID: &runID, Limit: 100})
 	if err != nil {
 		t.Fatal(err)
 	}
-	skipEvents := 0
 	for _, ev := range events {
-		if ev.Event == "expansion skipped" {
-			skipEvents++
+		if strings.Contains(ev.Event, "expansion") || strings.Contains(ev.Event, "reverse sweep") {
+			t.Fatalf("proxy-only ASN must stay silent, got %q", ev.Event)
 		}
 	}
-	if skipEvents != 1 {
-		t.Fatalf("expansion skipped events = %d, want 1: %+v", skipEvents, events)
+	if len(expandedNames) != 0 {
+		t.Fatalf("proxy-only ASN expanded %d names", len(expandedNames))
 	}
 }
 
@@ -278,6 +289,7 @@ func newBlobRecordingMiner(
 	if err != nil {
 		t.Fatal(err)
 	}
+	configureTestLogLimits(t, st)
 	ctx := t.Context()
 	db, err := st.Open(ctx, "example.com")
 	if err != nil {
@@ -484,7 +496,7 @@ func TestRecordingMinerBudgetSkipsBodyAndLogsOnce(t *testing.T) {
 	}
 	warnings := 0
 	for _, event := range events {
-		if event.Event == "blob storage budget reached" {
+		if strings.HasSuffix(event.Event, "blob storage budget reached") {
 			warnings++
 		}
 	}
@@ -499,4 +511,22 @@ type failingRoundTripper struct{}
 
 func (failingRoundTripper) RoundTrip(*http.Request) (*http.Response, error) {
 	return nil, errors.New("network access is forbidden in tests")
+}
+
+type recordingFailTransport struct {
+	mu   sync.Mutex
+	urls []string
+}
+
+func (t *recordingFailTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	t.mu.Lock()
+	t.urls = append(t.urls, req.URL.String())
+	t.mu.Unlock()
+	return nil, errors.New("network access is forbidden in tests")
+}
+
+func (t *recordingFailTransport) URLs() []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return append([]string(nil), t.urls...)
 }

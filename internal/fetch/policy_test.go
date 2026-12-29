@@ -114,6 +114,9 @@ func TestSameHostSchemeDowngradeIsNotRedirectTarget(t *testing.T) {
 	if target, ok := RedirectTarget(err); ok {
 		t.Fatalf("same-host downgrade reported as cross-host target %q", target)
 	}
+	if !strings.Contains(err.Error(), "https://") || !strings.Contains(err.Error(), "http://") {
+		t.Fatalf("downgrade error must name both schemes: %v", err)
+	}
 }
 
 func TestSelfRedirectSurfacesSentinel(t *testing.T) {
@@ -354,5 +357,44 @@ func TestSameHostSchemeDowngradeRefused(t *testing.T) {
 	req.URL, _ = url.Parse("https://example.com/next")
 	if err := redirectPolicy(req, via, 5); err != nil {
 		t.Fatalf("same-host same-scheme redirect must follow: %v", err)
+	}
+}
+
+// An http-to-https upgrade on the same host is a same-host redirect and
+// must be followed.
+func TestSameHostSchemeUpgradeFollows(t *testing.T) {
+	via := []*http.Request{{Method: http.MethodGet, URL: func() *url.URL {
+		u, _ := url.Parse("http://example.com/start")
+		return u
+	}()}}
+	req, err := http.NewRequest(http.MethodGet, "https://example.com/next", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := redirectPolicy(req, via, 5); err != nil {
+		t.Fatalf("same-host scheme upgrade must follow: %v", err)
+	}
+}
+
+// A downgrade after a same-host upgrade compares against the previous
+// hop, not the original URL.
+func TestSameHostDowngradeAfterUpgradeRefused(t *testing.T) {
+	via := []*http.Request{
+		{Method: http.MethodGet, URL: func() *url.URL {
+			u, _ := url.Parse("http://example.com/start")
+			return u
+		}()},
+		{Method: http.MethodGet, URL: func() *url.URL {
+			u, _ := url.Parse("https://example.com/middle")
+			return u
+		}()},
+	}
+	req, err := http.NewRequest(http.MethodGet, "http://example.com/next", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = redirectPolicy(req, via, 5)
+	if !errors.Is(err, ErrCrossHostRedirect) {
+		t.Fatalf("downgrade after upgrade error = %v, want ErrCrossHostRedirect", err)
 	}
 }

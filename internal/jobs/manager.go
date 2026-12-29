@@ -107,9 +107,10 @@ type Manager struct {
 	// The composition root wires it; nil disables registration.
 	TargetHeaders TargetHeaders
 
-	mu      sync.Mutex
-	running map[Domain]*runHandle
-	sem     chan struct{}
+	mu          sync.Mutex
+	deleteAllMu sync.Mutex
+	running     map[Domain]*runHandle
+	sem         chan struct{}
 }
 
 type runHandle struct {
@@ -212,17 +213,34 @@ func validateResearcherHeaders(headers []store.ResearcherHeader) error {
 	return fetch.ValidateHeaders(fetchHeaders)
 }
 
+// SpawnResult is the authoritative outcome of one Spawn call: newly
+// started or an already-active run returned without starting another.
+type SpawnResult struct {
+	Domain   Domain
+	RunID    int64
+	Existing bool
+}
+
+// Validation failures delegated from the server tool boundary.
+var (
+	ErrInvalidScope   = errors.New("invalid scope")
+	ErrInvalidHeaders = errors.New("invalid headers")
+)
+
 // Spawn starts a background run for the domain with the given scope:
 // includes restrict the default, excludes carve holes out of whatever
 // remains, and an exclusion always wins. A duplicate probe call on an
-// active run returns the existing run id, never a second run.
+// active run returns the existing run id, never a second run; it
+// ignores new arguments before validating them.
 func (m *Manager) Spawn(
 	ctx context.Context, runner Runner, input string, scopeIncludes, scopeExclude []string,
 	researcherHeaders []store.ResearcherHeader,
-) (Domain, int64, error) {
+) (SpawnResult, error) {
+	m.deleteAllMu.Lock()
+	defer m.deleteAllMu.Unlock()
 	domain, err := NormalizeDomain(input)
 	if err != nil {
-		return "", 0, err
+		return SpawnResult{}, err
 	}
 
 	m.mu.Lock()
@@ -231,57 +249,68 @@ func (m *Manager) Spawn(
 		// Re-read the existing run id from the target DB.
 		existing, err := m.latestRunID(domain)
 		if err != nil {
-			return domain, 0, fmt.Errorf("active run id: %w", err)
+			return SpawnResult{}, fmt.Errorf("active run id: %w", err)
 		}
-		return domain, existing, nil
+		return SpawnResult{Domain: domain, RunID: existing, Existing: true}, nil
+	}
+	if len(scopeIncludes) > 0 || len(scopeExclude) > 0 {
+		apex, apexErr := scope.ApexDomain(string(domain))
+		if apexErr != nil {
+			m.mu.Unlock()
+			return SpawnResult{}, apexErr
+		}
+		if _, parseErr := scope.Parse(scopeIncludes, scopeExclude, apex); parseErr != nil {
+			m.mu.Unlock()
+			return SpawnResult{}, fmt.Errorf("%w: %v", ErrInvalidScope, parseErr)
+		}
 	}
 	if err := validateResearcherHeaders(researcherHeaders); err != nil {
 		m.mu.Unlock()
-		return domain, 0, err
+		return SpawnResult{}, fmt.Errorf("%w: %v", ErrInvalidHeaders, err)
 	}
 
 	db, err := m.store.Open(ctx, string(domain))
 	if err != nil {
 		m.mu.Unlock()
-		return domain, 0, err
+		return SpawnResult{}, err
 	}
 
 	runID, err := db.StartRun(ctx, time.Now())
 	if err != nil {
 		_ = db.Close()
 		m.mu.Unlock()
-		return domain, 0, err
+		return SpawnResult{}, err
 	}
 	// The scope is run configuration, not stage work: the spawning
 	// call persists it so the view layer and every resume read the
 	// accepted set, whether or not the runner does anything with it.
-	// The server validated the entries before Spawn, so a parse error
-	// here is a bug and fails the spawn loudly.
+	// Spawn validated the entries above, so a parse error here is a
+	// bug and fails the spawn loudly.
 	if len(scopeIncludes) > 0 || len(scopeExclude) > 0 {
 		entries, err := scopeEntriesToStore(scopeIncludes, scopeExclude, string(domain), runID)
 		if err != nil {
 			m.failSpawn(ctx, db, runID)
 			m.mu.Unlock()
-			return domain, 0, err
+			return SpawnResult{}, err
 		}
 		if err := db.SetScope(ctx, entries, runID); err != nil {
 			m.failSpawn(ctx, db, runID)
 			m.mu.Unlock()
-			return domain, 0, err
+			return SpawnResult{}, err
 		}
 	}
 	if len(researcherHeaders) > 0 {
 		if err := db.SetResearcherHeaders(ctx, researcherHeaders, runID); err != nil {
 			m.failSpawn(ctx, db, runID)
 			m.mu.Unlock()
-			return domain, 0, err
+			return SpawnResult{}, err
 		}
 	}
 	storedHeaders, err := db.ListAllResearcherHeaders(ctx)
 	if err != nil {
 		m.failSpawn(ctx, db, runID)
 		m.mu.Unlock()
-		return domain, 0, err
+		return SpawnResult{}, err
 	}
 	fetchHeaders := make([]fetch.Header, 0, len(storedHeaders))
 	for _, header := range storedHeaders {
@@ -290,13 +319,13 @@ func (m *Manager) Spawn(
 	if err := fetch.ValidateHeaders(fetchHeaders); err != nil {
 		m.failSpawn(ctx, db, runID)
 		m.mu.Unlock()
-		return domain, 0, fmt.Errorf("stored researcher headers: %w", err)
+		return SpawnResult{}, fmt.Errorf("stored researcher headers: %w", err)
 	}
 	scopeMatcher, err := acceptedScopeMatcher(ctx, db, domain, scopeIncludes, scopeExclude)
 	if err != nil {
 		m.failSpawn(ctx, db, runID)
 		m.mu.Unlock()
-		return domain, 0, err
+		return SpawnResult{}, err
 	}
 	allowedHeadersHost := func(host string) bool {
 		if addr, parseErr := netip.ParseAddr(host); parseErr == nil {
@@ -342,7 +371,8 @@ func (m *Manager) Spawn(
 			m.TargetHeaders.Add(string(domain), fetchHeaders, allowedHeadersHost)
 		}
 		err := runner.Run(runCtx, db, domain, runID, scopeIncludes, scopeExclude, Progress{
-			Store: db, RunID: runID, Logger: m.logger,
+			Store: db, RunID: runID, Domain: string(domain),
+			Scope: db.NewLogScopeResolver(string(domain)), Logger: m.logger,
 		})
 		if err != nil {
 			if runCtx.Err() != nil {
@@ -366,7 +396,26 @@ func (m *Manager) Spawn(
 		delete(m.running, domain)
 		m.mu.Unlock()
 	}()
-	return domain, runID, nil
+	return SpawnResult{Domain: domain, RunID: runID}, nil
+}
+
+// DeleteAll cancels every active run, then deletes every stored target
+// while holding the spawn barrier: no concurrent Spawn can create a
+// target between the snapshot and the deletes.
+func (m *Manager) DeleteAll() ([]string, error) {
+	m.deleteAllMu.Lock()
+	defer m.deleteAllMu.Unlock()
+	domains, err := m.store.List()
+	if err != nil {
+		return nil, err
+	}
+	m.CancelAll()
+	for _, domain := range domains {
+		if err := m.DeleteTarget(domain); err != nil {
+			return domains, err
+		}
+	}
+	return domains, nil
 }
 
 // Cancel stops an active run; partial data is kept (cancel means
@@ -493,7 +542,7 @@ func (m *Manager) StatusOf(domain Domain) (Status, error) {
 	if !exists {
 		return Status{}, fmt.Errorf("no runs for %s: %w", domain, ErrNoRuns)
 	}
-	db, err := m.store.Open(context.Background(), string(domain))
+	db, err := m.store.OpenReadOnly(context.Background(), string(domain))
 	if err != nil {
 		return Status{}, fmt.Errorf("opening %s: %w", domain, err)
 	}

@@ -52,14 +52,16 @@ func Run(ctx context.Context, in StageInput) error {
 		return err
 	}
 	if result.HostsSkipped > 0 || result.PathsSkipped > 0 ||
-		result.RoutesSkipped > 0 || result.ParamsSkipped > 0 || result.BodiesTruncated > 0 {
+		result.RoutesSkipped > 0 || result.ParamsSkipped > 0 ||
+		result.EndpointsSkipped > 0 || result.BodiesTruncated > 0 {
 		progress.Logf(ctx, "spec", "warn", in.Target, "spec coverage truncated",
-			"skipped hosts=%d paths=%d routes=%d params=%d truncated_bodies=%d",
+			"skipped hosts=%d paths=%d routes=%d params=%d endpoints=%d truncated_bodies=%d",
 			result.HostsSkipped, result.PathsSkipped, result.RoutesSkipped,
-			result.ParamsSkipped, result.BodiesTruncated)
+			result.ParamsSkipped, result.EndpointsSkipped, result.BodiesTruncated)
 	}
 	findings := result.Findings
 	paramsCap := in.ParamsCap
+	paramsSkipped := 0
 	processed := 0
 	seenHosts := map[string]bool{}
 	for _, finding := range findings {
@@ -75,13 +77,9 @@ func Run(ctx context.Context, in StageInput) error {
 				return err
 			}
 		}
-		seenParams := map[string]bool{}
-		for _, param := range finding.Params {
-			key := param.Name + "\x00" + param.Location
-			if seenParams[key] || (paramsCap > 0 && len(seenParams) >= paramsCap) {
-				continue
-			}
-			seenParams[key] = true
+		keptParams, findingSkipped := specParamsWithinCap(finding.Params, paramsCap)
+		paramsSkipped += findingSkipped
+		for _, param := range keptParams {
 			param.Hostname = specDoc.Hostname
 			param.SourceURL = specDoc.URL
 			if err := in.DB.UpsertParam(ctx, param, in.RunID); err != nil {
@@ -104,9 +102,35 @@ func Run(ctx context.Context, in StageInput) error {
 		progress.SetStage(ctx, "spec", processed, len(hosts))
 	}
 	progress.SetStage(ctx, "spec", len(hosts), len(hosts))
+	if paramsSkipped > 0 {
+		progress.Logf(ctx, "spec", "warn", in.Target, "spec params cap applied",
+			"%d params skipped by max_params_per_source", paramsSkipped)
+	}
 	progress.Logf(ctx, "spec", "info", in.Target, "spec probe done",
 		"%d hosts, %d findings", len(hosts), len(findings))
 	return nil
+}
+
+// specParamsWithinCap dedups params by name and location and applies
+// the per-spec params cap, returning the kept rows and skipped unique
+// count. A duplicate past the cap never increments the skipped count.
+func specParamsWithinCap(params []store.PageParam, paramsCap int) ([]store.PageParam, int) {
+	seen := map[string]bool{}
+	kept := make([]store.PageParam, 0, len(params))
+	skipped := 0
+	for _, param := range params {
+		key := param.Name + "\x00" + param.Location
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		if paramsCap > 0 && len(seen) > paramsCap {
+			skipped++
+			continue
+		}
+		kept = append(kept, param)
+	}
+	return kept, skipped
 }
 
 func endpointHostAndPath(endpoint, bundleURL string) (string, string) {

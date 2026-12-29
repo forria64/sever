@@ -25,6 +25,7 @@ func evidenceTestRunner(t *testing.T) (*StageRunner, *store.DB) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	configureTestLogLimits(t, st)
 	db, err := st.Open(context.Background(), "example.com")
 	if err != nil {
 		t.Fatal(err)

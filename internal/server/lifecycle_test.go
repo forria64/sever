@@ -12,7 +12,7 @@ import (
 
 // normalizeMap round-trips the handler output through JSON so shape
 // assertions work uniformly over typed slices.
-func normalizeMap(t *testing.T, value map[string]any) map[string]any {
+func normalizeMap(t *testing.T, value any) map[string]any {
 	t.Helper()
 	encoded, err := json.Marshal(value)
 	if err != nil {
@@ -130,7 +130,8 @@ func (h *harness) runOp(test op) error {
 		return nil
 	case "view_target":
 		res, out, err := h.server.viewTarget(context.Background(), nil, viewTargetInput{
-			Domain: test.Domain, Section: test.Section, Query: test.Query, Limit: test.Limit,
+			Domain: test.Domain, Section: test.Section, Host: test.Host, IP: test.IP,
+			Query: test.Query, Cursor: test.Cursor, Limit: test.Limit,
 		})
 		if err != nil {
 			return err
@@ -140,9 +141,8 @@ func (h *harness) runOp(test op) error {
 		return nil
 	case "logs":
 		res, out, err := h.server.logs(context.Background(), nil, logsInput{
-			Domain: test.Domain, Run: test.Run, AllRuns: test.AllRuns,
-			Source: test.Source, Phase: test.Phase, Stage: test.Stage,
-			Level: test.Level, Scope: test.Scope, Target: test.Target,
+			Domain: test.Domain, Run: test.Run, AllRuns: optionalBool(test.AllRuns),
+			Source: test.Source, Phase: test.Phase, Scope: test.Scope, Target: test.Target,
 			Query: test.Query, Since: test.Since, Until: test.Until,
 			Cursor: test.Cursor, Limit: test.Limit,
 		})
@@ -259,14 +259,46 @@ func (h *harness) lookup(key string) (any, bool) {
 		if value, ok := h.lastView["domain"]; ok {
 			return value, true
 		}
+		if summary, ok := h.lastView["summary"].(map[string]any); ok {
+			if value, ok := summary["domain"]; ok {
+				return value, true
+			}
+		}
 		return nil, false
 	case "rows":
+		for _, key := range []string{"hosts", "ips"} {
+			if container, ok := h.lastView[key].(map[string]any); ok {
+				if rows, ok := container["rows"].([]any); ok {
+					return len(rows), true
+				}
+				if rows, present := container["rows"]; present && rows == nil {
+					return 0, true
+				}
+			}
+		}
 		if value, present := h.lastView["rows"]; present {
 			if rows, ok := value.([]any); ok {
 				return len(rows), true
 			}
 			if value == nil {
 				return 0, true
+			}
+		}
+		return nil, false
+	case "view_events":
+		if logs, ok := h.lastView["logs"].(map[string]any); ok {
+			if events, ok := logs["events"].([]any); ok {
+				return len(events), true
+			}
+			if events, present := logs["events"]; present && events == nil {
+				return 0, true
+			}
+		}
+		return nil, false
+	case "scope":
+		if summary, ok := h.lastView["summary"].(map[string]any); ok {
+			if scope, ok := summary["scope"].([]any); ok {
+				return len(scope), true
 			}
 		}
 		return nil, false

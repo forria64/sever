@@ -173,11 +173,6 @@ func classify(url string, fetched fetch.Result) (string, bool) {
 		}
 		return ClassificationOther, false
 	}
-	if fetch.IsRedirectStatus(fetched.StatusCode) &&
-		fetched.RedirectedTo != "" &&
-		strings.Contains(fetched.Error.Error(), fetch.ErrSelfRedirect.Error()) {
-		return ClassificationLoop, false
-	}
 	return ClassificationFailed, false
 }
 

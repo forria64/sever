@@ -22,17 +22,25 @@ func (d *DB) UpsertEnumPath(ctx context.Context, row EnumPath, runID int64) erro
 	_, err := d.db.ExecContext(ctx,
 		`INSERT INTO enum_paths (hostname, path, url, kind, status_code,
 		                         content_type, body_bytes, redirect_to,
-		                         baseline_status, first_run_id)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		                         baseline_status, first_run_id, last_changed_run_id)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT (hostname, path) DO UPDATE SET
 		   url = excluded.url, kind = excluded.kind,
 		   status_code = excluded.status_code,
 		   content_type = excluded.content_type,
 		   body_bytes = excluded.body_bytes,
 		   redirect_to = excluded.redirect_to,
-		   baseline_status = excluded.baseline_status`,
+		   baseline_status = excluded.baseline_status,
+		   last_changed_run_id = CASE WHEN enum_paths.url IS NOT excluded.url
+		     OR enum_paths.kind IS NOT excluded.kind
+		     OR enum_paths.status_code IS NOT excluded.status_code
+		     OR enum_paths.content_type IS NOT excluded.content_type
+		     OR enum_paths.body_bytes IS NOT excluded.body_bytes
+		     OR enum_paths.redirect_to IS NOT excluded.redirect_to
+		     OR enum_paths.baseline_status IS NOT excluded.baseline_status
+		     THEN excluded.last_changed_run_id ELSE enum_paths.last_changed_run_id END`,
 		row.Hostname, row.Path, row.URL, row.Kind, row.StatusCode,
-		row.ContentType, row.BodyBytes, row.RedirectTo, row.BaselineStatus, runID)
+		row.ContentType, row.BodyBytes, row.RedirectTo, row.BaselineStatus, runID, runID)
 	return wrap("upsert enum path", err)
 }
 

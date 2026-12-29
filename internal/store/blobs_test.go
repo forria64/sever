@@ -16,8 +16,10 @@ func TestLegacyFlatDatabaseMigratesIntoDomainDir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := raw.Exec(`CREATE TABLE marker (value TEXT);
-		INSERT INTO marker (value) VALUES ('kept')`); err != nil {
+	if _, err := raw.Exec(`CREATE TABLE schema_version (version INTEGER NOT NULL);
+		INSERT INTO schema_version (version) VALUES (?);
+		CREATE TABLE marker (value TEXT);
+		INSERT INTO marker (value) VALUES ('kept')`, schemaVersion); err != nil {
 		_ = raw.Close()
 		t.Fatal(err)
 	}
@@ -115,13 +117,12 @@ func TestStoreBundleStoresNewestAndCollectsOldBlob(t *testing.T) {
 	if err != nil || !stored {
 		t.Fatalf("StoreBundle first = %v, %v", stored, err)
 	}
-	rows, err := db.ListBundles(ctx, "", 10)
-	if err != nil || len(rows) != 1 {
-		t.Fatalf("ListBundles: %+v, %v", rows, err)
+	assets, err := db.ListStoredAssets(ctx, "", 10)
+	if err != nil || len(assets) != 1 {
+		t.Fatalf("ListStoredAssets: %+v, %v", assets, err)
 	}
-	if rows[0].BodyHash != firstHash || rows[0].BlobHash != firstHash ||
-		rows[0].SizeBytes != int64(len(first)) {
-		t.Fatalf("bundle row wrong: %+v", rows[0])
+	if assets[0].BlobHash != firstHash || assets[0].SizeBytes != int64(len(first)) {
+		t.Fatalf("bundle asset wrong: %+v", assets[0])
 	}
 	body, err := db.ReadBlob(firstHash)
 	if err != nil || string(body) != string(first) {
@@ -139,9 +140,9 @@ func TestStoreBundleStoresNewestAndCollectsOldBlob(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(db.blobsDir, firstHash)); !os.IsNotExist(err) {
 		t.Fatalf("old blob survived replacement: %v", err)
 	}
-	rows, err = db.ListBundles(ctx, "", 10)
-	if err != nil || len(rows) != 1 || rows[0].BlobHash != secondHash {
-		t.Fatalf("newest bundle row wrong: %+v, %v", rows, err)
+	assets, err = db.ListStoredAssets(ctx, "", 10)
+	if err != nil || len(assets) != 1 || assets[0].BlobHash != secondHash {
+		t.Fatalf("newest bundle asset wrong: %+v, %v", assets, err)
 	}
 
 	stored, err = db.StoreBundle(ctx, Bundle{
@@ -151,15 +152,12 @@ func TestStoreBundleStoresNewestAndCollectsOldBlob(t *testing.T) {
 	if err != nil || stored {
 		t.Fatalf("StoreBundle failed fetch = %v, %v", stored, err)
 	}
-	rows, err = db.ListBundles(ctx, "", 10)
-	if err != nil || len(rows) != 1 {
-		t.Fatalf("ListBundles after failure: %+v, %v", rows, err)
+	assets, err = db.ListStoredAssets(ctx, "", 10)
+	if err != nil || len(assets) != 1 || assets[0].BlobHash != secondHash {
+		t.Fatalf("failed fetch must preserve the last good blob: %+v, %v", assets, err)
 	}
-	if rows[0].BlobHash != "" || rows[0].BodyHash != "" || rows[0].SizeBytes != 0 {
-		t.Fatalf("failed fetch did not clear blob fields: %+v", rows[0])
-	}
-	if _, err := os.Stat(filepath.Join(db.blobsDir, secondHash)); !os.IsNotExist(err) {
-		t.Fatalf("old blob survived failed fetch: %v", err)
+	if _, err := os.Stat(filepath.Join(db.blobsDir, secondHash)); err != nil {
+		t.Fatalf("old blob deleted on failed fetch: %v", err)
 	}
 }
 
@@ -248,7 +246,7 @@ func TestStoreSourceMapStoresReplacesAndDeletesBlob(t *testing.T) {
 	stored, err := db.StoreSourceMap(ctx, SourceMap{
 		BundleURL: "https://example.com/app.js", MapURL: "https://example.com/app.js.map",
 		StatusCode: 200, SourceCount: 1,
-	}, first, true, 1<<20)
+	}, first, true, 1<<20, 1)
 	if err != nil || !stored {
 		t.Fatalf("StoreSourceMap = %v, %v", stored, err)
 	}
@@ -264,7 +262,7 @@ func TestStoreSourceMapStoresReplacesAndDeletesBlob(t *testing.T) {
 	stored, err = db.StoreSourceMap(ctx, SourceMap{
 		BundleURL: "https://example.com/app.js", MapURL: "https://example.com/app.js.map",
 		StatusCode: 200, SourceCount: 1,
-	}, second, true, 1<<20)
+	}, second, true, 1<<20, 1)
 	if err != nil || !stored {
 		t.Fatalf("StoreSourceMap replacement = %v, %v", stored, err)
 	}
@@ -306,7 +304,7 @@ func TestDeleteSourceMapKeepsBlobReferencedByBundle(t *testing.T) {
 	if _, err := db.StoreSourceMap(ctx, SourceMap{
 		BundleURL: "https://example.com/app.js", MapURL: "https://example.com/app.js.map",
 		StatusCode: 200,
-	}, shared, true, 1<<20); err != nil {
+	}, shared, true, 1<<20, 1); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.DeleteSourceMap(ctx, "https://example.com/app.js"); err != nil {
@@ -408,7 +406,7 @@ func TestStoreBundleKeepsMetadataWhenBlobWriteFails(t *testing.T) {
 	stored, err = db.StoreSourceMap(ctx, SourceMap{
 		BundleURL: "https://example.com/app.js", MapURL: "https://example.com/app.js.map",
 		StatusCode: 200,
-	}, []byte(`{"version":3}`), true, 1<<20)
+	}, []byte(`{"version":3}`), true, 1<<20, 1)
 	if err == nil || stored {
 		t.Fatalf("StoreSourceMap failure path = %v, %v", stored, err)
 	}
@@ -473,7 +471,7 @@ func TestListStoredAssetsEscapesLikeWildcardsAndMatchesMapURL(t *testing.T) {
 	if _, err := db.StoreSourceMap(ctx, SourceMap{
 		BundleURL: "https://plain.example.com/app.js",
 		MapURL:    "https://plain.example.com/app.js.map", StatusCode: 200,
-	}, []byte(`{"version":3}`), true, 1<<20); err != nil {
+	}, []byte(`{"version":3}`), true, 1<<20, 1); err != nil {
 		t.Fatal(err)
 	}
 	underscore, err := db.ListStoredAssets(ctx, "_", 10)
@@ -504,7 +502,7 @@ func TestListStoredAssetsFiltersAndOrders(t *testing.T) {
 	_, _ = db.StoreSourceMap(ctx, SourceMap{
 		BundleURL: "https://a.example.com/a.js", MapURL: "https://a.example.com/a.js.map",
 		StatusCode: 200,
-	}, body, true, 1<<20)
+	}, body, true, 1<<20, 1)
 	assets, err := db.ListStoredAssets(ctx, "", 10)
 	if err != nil {
 		t.Fatalf("ListStoredAssets: %v", err)

@@ -12,10 +12,10 @@ import (
 	"time"
 
 	"github.com/forria64/sever/internal/config"
+	"github.com/forria64/sever/internal/discovery"
 	"github.com/forria64/sever/internal/fetch"
 	"github.com/forria64/sever/internal/gate"
 	"github.com/forria64/sever/internal/scope"
-	"github.com/forria64/sever/internal/scout"
 	"github.com/forria64/sever/internal/signatures"
 	"github.com/forria64/sever/internal/store"
 )
@@ -44,11 +44,11 @@ func (catchAllResolver) LookupMX(_ context.Context, _ string) ([]*net.MX, error)
 	return nil, nil
 }
 
-func (catchAllResolver) LookupSOA(_ context.Context, _ string) (*scout.SOARecord, error) {
+func (catchAllResolver) LookupSOA(_ context.Context, _ string) (*discovery.SOARecord, error) {
 	return nil, nil
 }
 
-func (catchAllResolver) LookupCAA(_ context.Context, _ string) ([]*scout.CAARecord, error) {
+func (catchAllResolver) LookupCAA(_ context.Context, _ string) ([]*discovery.CAARecord, error) {
 	return nil, nil
 }
 
@@ -86,6 +86,7 @@ func TestCatchallDemotionHonorsForceLists(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	configureTestLogLimits(t, st)
 	db, err := st.Open(context.Background(), "example.com")
 	if err != nil {
 		t.Fatal(err)
@@ -137,7 +138,7 @@ func TestCatchallDemotionHonorsForceLists(t *testing.T) {
 	}
 	found := false
 	for _, event := range events {
-		if event.Event != "catchall done" {
+		if !strings.HasSuffix(event.Event, "catchall done") {
 			continue
 		}
 		found = true

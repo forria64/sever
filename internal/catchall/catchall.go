@@ -33,7 +33,7 @@ import (
 )
 
 // labelLength is the random hex label length for probe names, the
-// same shape scout's DNS wildcard probes use.
+// same shape discovery's DNS wildcard probes use.
 const labelLength = 24
 
 // minimumSurvivors is the smallest probe pool a baseline may form
@@ -48,7 +48,7 @@ type Fetcher interface {
 }
 
 // Resolver is the narrow DNS surface the stage needs, satisfied by
-// scout's resolver.
+// discovery's resolver.
 type Resolver interface {
 	LookupHost(ctx context.Context, name string) ([]net.IPAddr, error)
 }

@@ -11,8 +11,9 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/forria64/sever/internal/discovery"
 	"github.com/forria64/sever/internal/ip"
-	"github.com/forria64/sever/internal/scout"
+	"github.com/forria64/sever/internal/scope"
 	"github.com/forria64/sever/internal/store"
 )
 
@@ -20,6 +21,7 @@ import (
 // and expands ASNs.
 func (r *StageRunner) stageIP(
 	ctx context.Context, db *store.DB, domain Domain, runID int64, progress Progress,
+	matcher scope.Matcher,
 ) error {
 	deps := r.Deps
 	target := string(domain)
@@ -29,32 +31,52 @@ func (r *StageRunner) stageIP(
 	}
 
 	limit := deps.Config.IP.MaxUniqueIPs
-	hostnames, err := db.UnresolvedHostnames(ctx, limit+1)
+	allHostnames, err := db.UnresolvedHostnames(ctx, 0)
 	if err != nil {
 		return err
 	}
+	hostnames := make([]string, 0, len(allHostnames))
+	outOfScope := 0
+	for _, hostname := range allHostnames {
+		if !matcher.MatchesHost(hostname) {
+			outOfScope++
+			if err := db.SetSubdomainResolution(ctx, hostname, "out-of-scope"); err != nil {
+				return err
+			}
+			continue
+		}
+		hostnames = append(hostnames, hostname)
+	}
+	if outOfScope > 0 {
+		progress.Logf(ctx, "ip", "info", target, "out-of-scope hosts skipped",
+			"%d names not resolved", outOfScope)
+	}
 	if len(hostnames) > limit {
-		dropped := len(hostnames) - limit
 		hostnames = hostnames[:limit]
 		progress.Logf(ctx, "ip", "warn", target, "unresolved host cap applied",
-			"%d hostnames dropped by max_unique_ips", dropped)
+			"%d hostnames dropped by max_unique_ips", len(allHostnames)-outOfScope-limit)
 	}
 
 	// Resolve every subdomain for real A/AAAA (paced by the same
 	// budget semantics: one unit per candidate).
-	budget := scout.NewQueryBudget(deps.Config.Scout.MaxResolutionQueries)
+	budget := discovery.NewQueryBudget(deps.Config.Discovery.MaxResolutionQueries)
 	type resolved struct {
 		hostname string
 		ips      []string
 		status   string
 	}
 	resolutions := make([]resolved, 0, len(hostnames))
+	skippedBudget := 0
+	excludedResolved := 0
 	var mu sync.Mutex
 	group, groupCtx := errgroup.WithContext(ctx)
 	group.SetLimit(deps.Config.IP.ResolveWorkers)
 	for _, hostname := range hostnames {
 		group.Go(func() error {
 			if !budget.Spend() {
+				mu.Lock()
+				skippedBudget++
+				mu.Unlock()
 				return nil
 			}
 			addrs, err := resolveWithRetry(groupCtx, deps.Resolver, hostname,
@@ -68,8 +90,25 @@ func (r *StageRunner) stageIP(
 				return nil
 			}
 			values := make([]string, 0, len(addrs))
+			excluded := false
 			for _, addr := range addrs {
-				values = append(values, addr.String())
+				value := addr.String()
+				parsed, parseErr := netip.ParseAddr(value)
+				if parseErr == nil && matcher.ExcludesIP(parsed) {
+					excluded = true
+					continue
+				}
+				values = append(values, value)
+			}
+			if excluded {
+				// Excludes win over hostname scope: a host that resolves
+				// into an excluded CIDR is recorded out-of-scope and
+				// neither stored nor attributed.
+				status = "out-of-scope"
+				values = nil
+				mu.Lock()
+				excludedResolved++
+				mu.Unlock()
 			}
 			mu.Lock()
 			resolutions = append(resolutions, resolved{hostname: hostname, ips: values, status: status})
@@ -78,7 +117,14 @@ func (r *StageRunner) stageIP(
 		})
 	}
 	_ = group.Wait()
-	resolvedCount := 0
+	if skippedBudget > 0 {
+		progress.Logf(ctx, "ip", "warn", target, "resolution budget exhausted",
+			"%d hostnames skipped by max_resolution_queries", skippedBudget)
+	}
+	if excludedResolved > 0 {
+		progress.Logf(ctx, "ip", "info", target, "excluded addresses skipped",
+			"%d hostnames resolved into excluded CIDR ranges", excludedResolved)
+	}
 	for _, item := range resolutions {
 		if err := db.SetSubdomainResolution(ctx, item.hostname, item.status); err != nil {
 			return err
@@ -87,7 +133,6 @@ func (r *StageRunner) stageIP(
 			if err := db.SetSubdomainIPs(ctx, item.hostname, item.ips, runID); err != nil {
 				return err
 			}
-			resolvedCount++
 			continue
 		}
 		if item.status == "nxdomain" {
@@ -96,7 +141,6 @@ func (r *StageRunner) stageIP(
 			}
 		}
 	}
-	progress.SetStage(ctx, "ip", resolvedCount, len(hostnames))
 
 	// Dedupe unique addresses, cap by config prioritized by subdomain
 	// count (simple first-come within the resolved set).
@@ -110,6 +154,32 @@ func (r *StageRunner) stageIP(
 			"%d of %d IPs kept", deps.Config.IP.MaxUniqueIPs, len(unique))
 		unique = unique[:deps.Config.IP.MaxUniqueIPs]
 	}
+
+	// The ip stage reports one unit throughout: hostnames. A hostname
+	// finishes once its resolution is recorded and every unique address
+	// it resolved to (within the unique cap) has been processed.
+	uniqueSet := make(map[string]bool, len(unique))
+	for _, addrString := range unique {
+		uniqueSet[addrString] = true
+	}
+	ipHosts := map[string][]string{}
+	hostPending := map[string]int{}
+	for _, item := range resolutions {
+		for _, addrString := range ip.DedupeIPs(item.ips) {
+			if !uniqueSet[addrString] {
+				continue
+			}
+			ipHosts[addrString] = append(ipHosts[addrString], item.hostname)
+			hostPending[item.hostname]++
+		}
+	}
+	doneHosts := 0
+	for _, item := range resolutions {
+		if hostPending[item.hostname] == 0 {
+			doneHosts++
+		}
+	}
+	progress.SetStage(ctx, "ip", doneHosts, len(hostnames))
 
 	// InternetDB paced walker.
 	internetdb := &ip.InternetDBClient{
@@ -125,18 +195,24 @@ func (r *StageRunner) stageIP(
 		addr, parseErr := netip.ParseAddr(addrString)
 		if parseErr != nil {
 			failedCount++
+			doneHosts += completeHostnames(addrString, ipHosts, hostPending)
+			progress.SetStage(ctx, "ip", doneHosts, len(hostnames))
 			continue
 		}
 		if ip.IsPrivate(addr) {
 			privateCount++
 			progress.Logf(ctx, "ip", "info", addrString, "private range recorded",
 				"never probed, no exception")
+			doneHosts += completeHostnames(addrString, ipHosts, hostPending)
+			progress.SetStage(ctx, "ip", doneHosts, len(hostnames))
 			continue
 		}
 		attr, err := attributor.Attribute(ctx, addr)
 		if err != nil {
 			failedCount++
 			progress.Logf(ctx, "ip", "warn", addrString, "attribution failed", "%v", err)
+			doneHosts += completeHostnames(addrString, ipHosts, hostPending)
+			progress.SetStage(ctx, "ip", doneHosts, len(hostnames))
 			continue
 		}
 		if dbResult, err := internetdb.Lookup(ctx, addr); err == nil {
@@ -153,13 +229,14 @@ func (r *StageRunner) stageIP(
 			InternetDBCPEs:  attr.InternetDBCPEs,
 			InternetDBTags:  attr.InternetDBTags,
 			Hosting:         hostingLabel(deps.Config.Gate.HostingASNOrgs, attr.ASNName),
-		}); err != nil {
+		}, runID); err != nil {
 			return err
 		}
-		// The done count covers actually-attributed addresses, not
-		// the private and failed skips.
+		// The done count covers every processed address, including
+		// private and failed skips, so the stage counter reaches total.
 		attributed++
-		progress.SetStage(ctx, "ip", attributed, len(unique))
+		doneHosts += completeHostnames(addrString, ipHosts, hostPending)
+		progress.SetStage(ctx, "ip", doneHosts, len(hostnames))
 	}
 
 	// ASN expansion: RIPEstat announced prefixes per unique ASN
@@ -185,6 +262,19 @@ func (r *StageRunner) stageIP(
 		"%d addresses, %d attributed, %d private, %d failed, %d expanded",
 		len(unique), attributed, privateCount, failedCount, len(expandedNames))
 	return nil
+}
+
+// completeHostnames marks one processed address as done for every
+// hostname that resolved to it and returns how many finished.
+func completeHostnames(addrString string, ipHosts map[string][]string, pending map[string]int) int {
+	completed := 0
+	for _, hostname := range ipHosts[addrString] {
+		pending[hostname]--
+		if pending[hostname] == 0 {
+			completed++
+		}
+	}
+	return completed
 }
 
 // expandASNs fetches announced prefixes per unique non-proxy ASN and
@@ -218,14 +308,11 @@ func (r *StageRunner) expandASNs(
 		}
 		seenASN[record.ASN] = true
 		if !nonProxyASN[record.ASN] {
-			progress.Logf(ctx, "ip", "info", record.IP,
-				"expansion skipped", "AS%d proxy edge, no lateral value", record.ASN)
 			continue
 		}
 		if err := paceCtx(ctx, secondsToDuration(deps.Config.IP.RipestatPaceSeconds)); err != nil {
 			return err
 		}
-		progress.Logf(ctx, "ip", "info", record.IP, "expansion cycle started", "AS%d", record.ASN)
 		result, err := attributor.RIPEstatPrefixes(ctx, record.ASN)
 		if err != nil {
 			progress.Logf(ctx, "ip", "warn", record.IP, "ripestat failed", "AS%d: %v", record.ASN, err)
@@ -241,7 +328,7 @@ func (r *StageRunner) expandASNs(
 		}
 		names, _, _, sweepErr := sweeper.Run(ctx, result.Prefixes)
 		if sweepErr != nil && !errors.Is(sweepErr, context.Canceled) {
-			progress.Logf(ctx, "ip", "info", record.IP, "reverse sweep disclosed coverage", "%v", sweepErr)
+			progress.Logf(ctx, "ip", "warn", record.IP, "reverse sweep disclosed coverage", "%v", sweepErr)
 		}
 		*expandedNames = append(*expandedNames, names...)
 	}

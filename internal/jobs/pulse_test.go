@@ -40,6 +40,7 @@ func pulseTestHarness(t *testing.T, handler http.Handler) (*store.DB, *StageRunn
 	if err != nil {
 		t.Fatal(err)
 	}
+	configureTestLogLimits(t, st)
 	db, err := st.Open(context.Background(), "example.com")
 	if err != nil {
 		t.Fatal(err)
@@ -104,13 +105,13 @@ func TestPulseQueuesConstruction(t *testing.T) {
 		{"https://inactive.example.com/a", "inactive.example.com"},
 		{"https://shop.example.com/deep/path", "shop.example.com"},
 	} {
-		if err := db.UpsertURL(ctx, row.url, []string{"wayback"}); err != nil {
+		if err := db.UpsertURL(ctx, row.url, []string{"wayback"}, runID); err != nil {
 			t.Fatal(err)
 		}
 	}
 	// An archived https://wild.example.com/ that collides with the
 	// unknown-host target synthesis of a customer host below.
-	if err := db.UpsertURL(ctx, "https://oldshop.example.com/", []string{"otx"}); err != nil {
+	if err := db.UpsertURL(ctx, "https://oldshop.example.com/", []string{"otx"}, runID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -375,7 +376,7 @@ func TestPulseQueuesExcludeOutOfScope(t *testing.T) {
 	for _, url := range []string{
 		"https://shop.example.com/page", "https://blobs.example.com/asset",
 	} {
-		if err := db.UpsertURL(ctx, url, []string{"wayback"}); err != nil {
+		if err := db.UpsertURL(ctx, url, []string{"wayback"}, runID); err != nil {
 			t.Fatal(err)
 		}
 	}

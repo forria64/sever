@@ -6,7 +6,6 @@ package server
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -16,9 +15,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/forria64/sever/internal/config"
-	"github.com/forria64/sever/internal/fetch"
 	"github.com/forria64/sever/internal/jobs"
-	"github.com/forria64/sever/internal/scope"
+	"github.com/forria64/sever/internal/query"
 	"github.com/forria64/sever/internal/store"
 )
 
@@ -76,33 +74,31 @@ func (s *Server) Register(mcpServer *mcp.Server) {
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name: "view_target",
-		Description: preamble + " Read one target database. section picks " +
-			"the slice (summary, subdomains, urls, dns, ips, pages, " +
-			"docs, bundles, endpoints, secrets, maps, routes, deps, " +
-			"forms, fields, versions, pulse, takeover, ports, mail, " +
-			"mail_records, cves, scope, researcher_headers, source_health, catch_all, " +
-			"crawl_health, delta, specs, spec_routes, api_versions, " +
-			"params, id_shapes, host_tags, grammar, resolution, " +
-			"headers, cookies, auth_headers, sinks, cats, enum_paths); " +
-			"query filters, limit caps the rows. delta reports what is new " +
-			"or changed in the latest run; kind narrows it to one kind.",
+		Description: preamble + " Read one target evidence view. section is " +
+			sectionListText() + " (default summary); host selects one host detail " +
+			"row with section hosts; ip selects one IP detail row with section ips; " +
+			"group selects one detail group key (identity is selectable on a host " +
+			"detail); query filters or searches the selected view; limit caps rows up " +
+			"to the shared high cap; cursor pages logs by event id or a selected " +
+			"detail group by row offset. Old section names are refused.",
 	}, s.viewTarget)
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name: "logs",
 		Description: preamble + " Read the target log: server run events " +
 			"and agent entries, recent first. Filter by source, run, " +
-			"all_runs, phase, stage, level, scope, target, query, since, " +
-			"and until; cursor and limit page the result. Defaults to the " +
-			"latest run's server events plus every agent entry.",
+			"all_runs, phase, scope, target, query, since, and until; cursor " +
+			"and limit page the result. The default is every server and agent " +
+			"entry across every run; run narrows server rows to one run.",
 	}, s.logs)
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name: "log_event",
 		Description: preamble + " Append one agent entry to the target log: " +
-			"phase, target, event, observed, and optional typed refs. " +
-			"The server assigns id and timestamp and derives scope from " +
-			"the accepted scope.",
+			"phase, target, event, observed, and optional typed refs. Event " +
+			"is one short sentence within the configured event character cap; findings and " +
+			"returned data belong in observed. The server assigns id and " +
+			"timestamp and derives scope from the accepted scope.",
 	}, s.logEvent)
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
@@ -171,49 +167,34 @@ func (s *Server) scout(
 	if err != nil {
 		return refusedResult(ReasonInvalidDomain, input.Domain, err.Error()), scoutOutput{}, nil
 	}
-	fetchHeaders := make([]fetch.Header, 0, len(input.ResearcherHeaders))
 	researcherHeaders := make([]store.ResearcherHeader, 0, len(input.ResearcherHeaders))
 	for _, header := range input.ResearcherHeaders {
-		fetchHeaders = append(fetchHeaders, fetch.Header{Name: header.Name, Value: header.Value})
 		researcherHeaders = append(researcherHeaders, store.ResearcherHeader{
 			Name: header.Name, Value: header.Value,
 		})
 	}
-	// Scope and header validation run before the run starts: malformed
-	// scope or headers are refusals, never half-configured runs. An
-	// active run short-circuits first, so the documented duplicate
-	// behavior (existing run id, new arguments ignored) holds even for a
-	// duplicate with malformed arguments; the tiny exit-between-checks
-	// race fails loudly in Spawn, never spawning an unvalidated run.
-	active := s.Manager.IsActive(normalized)
-	if !active {
-		if len(input.InScope) > 0 || len(input.OutOfScope) > 0 {
-			apex, apexErr := scope.ApexDomain(string(normalized))
-			if apexErr != nil {
-				return failedResult(apexErr, string(normalized)), scoutOutput{}, nil
-			}
-			if _, parseErr := scope.Parse(input.InScope, input.OutOfScope, apex); parseErr != nil {
-				return refusedResult(ReasonInvalidScope, input.Domain, parseErr.Error()), scoutOutput{}, nil
-			}
-		}
-		if len(fetchHeaders) > 0 {
-			if err := fetch.ValidateHeaders(fetchHeaders); err != nil {
-				return refusedResult(ReasonInvalidHeaders, input.Domain, err.Error()), scoutOutput{}, nil
-			}
-		}
-	}
-	domain, runID, err := s.Manager.Spawn(ctx, s.Runner, string(normalized),
+	// Validation happens inside Spawn after the active-run short-circuit,
+	// so duplicate calls ignore new arguments while a new run refuses
+	// malformed scope or headers before starting anything.
+	result, err := s.Manager.Spawn(ctx, s.Runner, string(normalized),
 		input.InScope, input.OutOfScope, researcherHeaders)
 	if err != nil {
-		return failedResult(err, string(domain)), scoutOutput{}, nil
+		switch {
+		case errors.Is(err, jobs.ErrInvalidScope):
+			return refusedResult(ReasonInvalidScope, input.Domain, err.Error()), scoutOutput{}, nil
+		case errors.Is(err, jobs.ErrInvalidHeaders):
+			return refusedResult(ReasonInvalidHeaders, input.Domain, err.Error()), scoutOutput{}, nil
+		default:
+			return failedResult(err, string(normalized)), scoutOutput{}, nil
+		}
 	}
 	status := "started"
-	if active {
+	if result.Existing {
 		status = "existing"
 	}
 	return nil, scoutOutput{
-		Domain: string(domain),
-		RunID:  runID,
+		Domain: string(result.Domain),
+		RunID:  result.RunID,
 		Status: status,
 	}, nil
 }
@@ -318,251 +299,148 @@ func (s *Server) targetStatus(
 	}, nil
 }
 
-// viewTargetInput picks the section slice.
+// viewTargetInput picks one of the four shared detail views.
 type viewTargetInput struct {
-	Domain string `json:"domain" jsonschema:"the target domain"`
-	// Section values: summary, subdomains, urls, dns, ips, pages,
-	// docs, bundles, endpoints, secrets, maps, routes, deps, forms,
-	// fields, versions, pulse, takeover, ports, mail, mail_records,
-	// cves, scope, researcher_headers, source_health, crawl_health, catch_all, delta,
-	// specs, spec_routes, api_versions, params, id_shapes, host_tags,
-	// grammar, resolution, headers, cookies, auth_headers, sinks, cats,
-	// enum_paths.
-	Section string `json:"section,omitempty" jsonschema:"section slice to read"`
-	// Kind is delta-only: one delta kind (subdomain, live, page_new,
-	// page_changed, bundle_new, bundle_changed, secret, endpoint,
-	// takeover_new, takeover_changed, pulse_new, pulse_changed,
-	// spec_new, param_new, id_shape_new, tag_new, auth_header_new,
-	// sink_new, cat_new, enum_path_new); empty means all.
-	Kind  string `json:"kind,omitempty" jsonschema:"delta section only: optional kind filter"`
-	Query string `json:"query,omitempty" jsonschema:"optional substring filter"`
-	Limit int    `json:"limit,omitempty" jsonschema:"row cap, defaults to fetch.default_view_limit"`
+	Domain  string `json:"domain" jsonschema:"the target domain"`
+	Section string `json:"section,omitempty" jsonschema:"view: hosts, ips, summary, or logs"`
+	Host    string `json:"host,omitempty" jsonschema:"host detail selector for hosts"`
+	IP      string `json:"ip,omitempty" jsonschema:"ip detail selector for ips"`
+	Group   string `json:"group,omitempty" jsonschema:"detail group key for hosts or ips"`
+	Query   string `json:"query,omitempty" jsonschema:"optional substring search"`
+	Cursor  int64  `json:"cursor,omitempty" jsonschema:"last seen event id for logs, or row offset for a selected detail group"`
+	Limit   int    `json:"limit,omitempty" jsonschema:"row cap, up to the high cap"`
 }
 
-var viewTargetSections = map[string]bool{
-	"": true, "summary": true, "subdomains": true, "urls": true, "dns": true,
-	"ips": true, "pages": true, "docs": true, "bundles": true, "endpoints": true,
-	"secrets": true, "maps": true, "routes": true, "deps": true, "forms": true,
-	"fields": true, "versions": true, "pulse": true, "takeover": true, "ports": true,
-	"mail": true, "mail_records": true, "cves": true, "source_health": true,
-	"scope": true, "researcher_headers": true, "crawl_health": true,
-	"catch_all": true, "delta": true, "specs": true, "spec_routes": true,
-	"api_versions": true, "params": true, "id_shapes": true, "host_tags": true,
-	"grammar": true, "resolution": true, "headers": true, "cookies": true,
-	"auth_headers": true, "sinks": true, "cats": true, "enum_paths": true,
+func sectionListText() string {
+	names := make([]string, 0, len(query.Sections()))
+	for _, spec := range query.Sections() {
+		names = append(names, spec.Name)
+	}
+	return strings.Join(names, ", ")
+}
+
+// viewTargetOutput is the typed envelope for one shared detail view.
+type viewTargetOutput struct {
+	Summary *query.SummaryView `json:"summary,omitempty"`
+	Hosts   *query.HostList    `json:"hosts,omitempty"`
+	Host    *query.HostDetail  `json:"host,omitempty"`
+	IPs     *query.IPList      `json:"ips,omitempty"`
+	IP      *query.IPDetail    `json:"ip,omitempty"`
+	Logs    *query.LogsView    `json:"logs,omitempty"`
 }
 
 func (s *Server) viewTarget(
 	ctx context.Context, _ *mcp.CallToolRequest, input viewTargetInput,
-) (*mcp.CallToolResult, map[string]any, error) {
+) (*mcp.CallToolResult, viewTargetOutput, error) {
 	domain, err := jobs.NormalizeDomain(input.Domain)
 	if err != nil {
-		return refusedResult(ReasonInvalidDomain, input.Domain, err.Error()), nil, nil
+		return refusedResult(ReasonInvalidDomain, input.Domain, err.Error()), viewTargetOutput{}, nil
 	}
-	if !viewTargetSections[input.Section] {
+	section := strings.TrimSpace(input.Section)
+	if section == "" {
+		section = "summary"
+	}
+	spec, ok := query.LookupSection(section)
+	if !ok {
 		return refusedResult(ReasonUnknownSection, string(domain),
-			fmt.Sprintf("unknown section %q", input.Section)), nil, nil
+			fmt.Sprintf("unknown section %q (use %s)", input.Section, sectionListText())), viewTargetOutput{}, nil
 	}
-	exists, err := s.Store.Exists(string(domain))
+	if input.Query != "" && !spec.SupportsQuery {
+		return refusedResult(ReasonInvalidInput, string(domain),
+			"query is not supported by this section"), viewTargetOutput{}, nil
+	}
+	if input.Host != "" && !spec.SupportsHost {
+		return refusedResult(ReasonInvalidInput, string(domain),
+			"host is not supported by this section"), viewTargetOutput{}, nil
+	}
+	if input.IP != "" && !spec.SupportsIP {
+		return refusedResult(ReasonInvalidInput, string(domain),
+			"ip is not supported by this section"), viewTargetOutput{}, nil
+	}
+	if input.Group != "" && !spec.SupportsGroup {
+		return refusedResult(ReasonInvalidInput, string(domain),
+			"group is not supported by this section"), viewTargetOutput{}, nil
+	}
+	if input.Cursor != 0 && !spec.SupportsCursor {
+		return refusedResult(ReasonInvalidInput, string(domain),
+			"cursor is not supported by this section"), viewTargetOutput{}, nil
+	}
+	if input.Limit != 0 && !spec.SupportsLimit {
+		return refusedResult(ReasonInvalidInput, string(domain),
+			"limit is not supported by this section"), viewTargetOutput{}, nil
+	}
+	if input.Host != "" && input.IP != "" {
+		return refusedResult(ReasonInvalidInput, string(domain),
+			"host and ip cannot both be set"), viewTargetOutput{}, nil
+	}
+	if input.Host != "" && section != "hosts" {
+		return refusedResult(ReasonInvalidInput, string(domain),
+			"host detail requires section hosts"), viewTargetOutput{}, nil
+	}
+	if input.IP != "" && section != "ips" {
+		return refusedResult(ReasonInvalidInput, string(domain),
+			"ip detail requires section ips"), viewTargetOutput{}, nil
+	}
+	if input.Group != "" && input.Host == "" && input.IP == "" {
+		return refusedResult(ReasonInvalidInput, string(domain),
+			"group requires a host or ip detail selector"), viewTargetOutput{}, nil
+	}
+	if input.Query != "" && (input.Host != "" || input.IP != "") {
+		return refusedResult(ReasonInvalidInput, string(domain),
+			"query cannot be combined with host or ip detail"), viewTargetOutput{}, nil
+	}
+	if input.Cursor != 0 && section != "logs" && input.Host == "" && input.IP == "" {
+		return refusedResult(ReasonInvalidInput, string(domain),
+			"cursor requires a host or ip detail selector"), viewTargetOutput{}, nil
+	}
+	if input.Cursor != 0 && input.Group == "" && (input.Host != "" || input.IP != "") {
+		return refusedResult(ReasonInvalidInput, string(domain),
+			"cursor requires a detail group selector"), viewTargetOutput{}, nil
+	}
+	if input.Limit < 0 || input.Cursor < 0 {
+		return refusedResult(ReasonInvalidInput, string(domain),
+			"limit and cursor must not be negative"), viewTargetOutput{}, nil
+	}
+	reader := query.New(s.Store, query.OptionsFromConfig(s.Config))
+	reader.SetStatusProvider(jobs.QueryStatus{Manager: s.Manager})
+	target, err := reader.OpenReadOnly(ctx, string(domain))
 	if err != nil {
-		return failedResult(err, string(domain)), nil, nil
+		if errors.Is(err, query.ErrNoStoredTarget) {
+			return refusedResult(ReasonNoRuns, string(domain),
+				fmt.Sprintf("no stored target for %s", domain)), viewTargetOutput{}, nil
+		}
+		return failedResult(err, string(domain)), viewTargetOutput{}, nil
 	}
-	if !exists {
-		return refusedResult(ReasonNoRuns, string(domain),
-			fmt.Sprintf("no stored target for %s", domain)), nil, nil
-	}
-	db, err := s.Store.Open(ctx, string(domain))
-	if err != nil {
-		return failedResult(err, string(domain)), nil, nil
-	}
-	defer func() { _ = db.Close() }()
+	defer func() { _ = target.Close() }()
 
-	limit := input.Limit
-	if limit <= 0 {
-		limit = s.Config.Fetch.DefaultViewLimit
+	result, err := target.Section(ctx, section, query.SectionParams{
+		Query: input.Query, Host: input.Host, IP: input.IP, Group: input.Group,
+		Cursor: input.Cursor, Limit: input.Limit,
+	})
+	if err != nil {
+		switch {
+		case errors.Is(err, query.ErrUnknownSection):
+			return refusedResult(ReasonUnknownSection, string(domain),
+				fmt.Sprintf("unknown section %q (use %s)", input.Section, sectionListText())), viewTargetOutput{}, nil
+		case errors.Is(err, query.ErrUnknownGroup):
+			return refusedResult(ReasonInvalidDetailGroup, string(domain), err.Error()), viewTargetOutput{}, nil
+		case errors.Is(err, query.ErrRecordNotFound):
+			return refusedResult(ReasonNotFound, string(domain), err.Error()), viewTargetOutput{}, nil
+		case errors.Is(err, query.ErrInvalidHost), errors.Is(err, query.ErrInvalidIP):
+			return refusedResult(ReasonInvalidInput, string(domain), err.Error()), viewTargetOutput{}, nil
+		default:
+			return failedResult(err, string(domain)), viewTargetOutput{}, nil
+		}
 	}
-	if limit > s.Config.Storage.MaxSectionRecords {
-		limit = s.Config.Storage.MaxSectionRecords
-	}
-	switch input.Section {
-	case "", "summary":
-		return nil, renderSummary(ctx, db, string(domain)), nil
-	case "subdomains":
-		rows, err := db.ListSubdomains(ctx, input.Query, limit)
-		return rowsOf(rows, err, string(domain))
-	case "urls":
-		rows, err := db.ListURLs(ctx, limit)
-		return rowsOf(rows, err, string(domain))
-	case "dns":
-		rows, err := db.ListDNS(ctx, input.Query, limit)
-		return rowsOf(rows, err, string(domain))
-	case "ips":
-		rows, err := db.ListIPRecords(ctx, input.Query, limit)
-		return rowsOf(rows, err, string(domain))
-	case "pages":
-		rows, err := db.ListPages(ctx, input.Query, limit)
-		return rowsOf(rows, err, string(domain))
-	case "docs":
-		rows, err := db.ListDocs(ctx, input.Query, limit)
-		return rowsOf(rows, err, string(domain))
-	case "bundles":
-		rows, err := db.ListBundles(ctx, input.Query, limit)
-		return rowsOf(rows, err, string(domain))
-	case "endpoints":
-		rows, err := db.ListEndpoints(ctx, input.Query, limit)
-		return rowsOf(rows, err, string(domain))
-	case "secrets":
-		rows, err := db.ListSecrets(ctx, limit)
-		return rowsOf(rows, err, string(domain))
-	case "maps":
-		rows, err := db.ListSourceMaps(ctx, limit)
-		return rowsOf(rows, err, string(domain))
-	case "routes":
-		rows, err := db.ListRoutes(ctx, limit)
-		return rowsOf(rows, err, string(domain))
-	case "deps":
-		rows, err := db.ListBundleDeps(ctx, limit)
-		return rowsOf(rows, err, string(domain))
-	case "forms":
-		rows, err := db.ListForms(ctx, input.Query, limit)
-		return rowsOf(rows, err, string(domain))
-	case "fields":
-		rows, err := db.ListCustomFields(ctx, limit)
-		return rowsOf(rows, err, string(domain))
-	case "versions":
-		rows, err := db.ListTechVersions(ctx, input.Query, limit)
-		return rowsOf(rows, err, string(domain))
-	case "pulse":
-		rows, err := db.ListPulseResults(ctx, input.Query, limit)
-		return rowsOf(rows, err, string(domain))
-	case "takeover":
-		rows, err := db.ListTakeover(ctx, limit)
-		return rowsOf(rows, err, string(domain))
-	case "ports":
-		rows, err := db.ListPorts(ctx, input.Query, limit)
-		return rowsOf(rows, err, string(domain))
-	case "mail":
-		rows, err := db.ListMailFindings(ctx, limit)
-		return rowsOf(rows, err, string(domain))
-	case "mail_records":
-		rows, err := db.ListMailRecords(ctx, input.Query, limit)
-		return rowsOf(rows, err, string(domain))
-	case "cves":
-		rows, err := db.ListCVEs(ctx, limit)
-		return rowsOf(rows, err, string(domain))
-	case "source_health":
-		runID, result := s.latestRunID(ctx, db, domain)
-		if result != nil {
-			return result, nil, nil
-		}
-		rows, err := db.ListSourceHealth(ctx, runID, input.Query, limit)
-		return rowsOf(rows, err, string(domain))
-	case "scope":
-		rows, err := db.ListScope(ctx, input.Query, limit)
-		return rowsOf(rows, err, string(domain))
-	case "researcher_headers":
-		rows, err := db.ListResearcherHeaders(ctx, input.Query, limit)
-		return rowsOf(rows, err, string(domain))
-	case "crawl_health":
-		runID, result := s.latestRunID(ctx, db, domain)
-		if result != nil {
-			return result, nil, nil
-		}
-		rows, err := db.ListCrawlHealth(ctx, runID, input.Query, limit)
-		return rowsOf(rows, err, string(domain))
-	case "catch_all":
-		runID, result := s.latestRunID(ctx, db, domain)
-		if result != nil {
-			return result, nil, nil
-		}
-		rows, err := db.ListCatchAll(ctx, runID, input.Query, limit)
-		return rowsOf(rows, err, string(domain))
-	case "delta":
-		runID, result := s.latestRunID(ctx, db, domain)
-		if result != nil {
-			return result, nil, nil
-		}
-		rows, err := db.ListDelta(ctx, runID, input.Kind, input.Query, limit)
-		return rowsOf(rows, err, string(domain))
-	case "specs":
-		rows, err := db.ListSpecs(ctx, input.Query, limit)
-		return rowsOf(rows, err, string(domain))
-	case "spec_routes":
-		rows, err := db.ListSpecRoutes(ctx, input.Query, limit)
-		return rowsOf(rows, err, string(domain))
-	case "api_versions":
-		rows, truncated, err := db.APIVersions(ctx, s.Config.Storage.MaxEvidenceScanRows)
-		if err == nil && truncated {
-			slog.Warn("api_versions evidence scan truncated", "domain", string(domain),
-				"limit", s.Config.Storage.MaxEvidenceScanRows)
-		}
-		return rowsOf(rows, err, string(domain))
-	case "params":
-		rows, err := db.ListParams(ctx, input.Query, limit)
-		return rowsOf(rows, err, string(domain))
-	case "id_shapes":
-		rows, err := db.ListIDShapes(ctx, input.Query, limit)
-		return rowsOf(rows, err, string(domain))
-	case "host_tags":
-		rows, err := db.ListHostTags(ctx, input.Query, limit)
-		return rowsOf(rows, err, string(domain))
-	case "grammar":
-		grammar, truncated, err := db.Grammar(ctx, string(domain), s.Config.Storage.MaxEvidenceScanRows)
-		if err != nil {
-			return failedResult(err, string(domain)), nil, nil
-		}
-		if truncated {
-			slog.Warn("grammar evidence scan truncated", "domain", string(domain),
-				"limit", s.Config.Storage.MaxEvidenceScanRows)
-		}
-		return nil, map[string]any{
-			"host_tokens":   grammar.HostTokens,
-			"path_prefixes": grammar.PathPrefixes,
-			"params":        grammar.Params,
-			"id_shapes":     grammar.IDShapes,
-		}, nil
-	case "resolution":
-		rows, err := db.ListResolution(ctx, input.Query, limit)
-		return rowsOf(rows, err, string(domain))
-	case "headers":
-		rows, err := db.ListPageHeaders(ctx, input.Query, limit)
-		return rowsOf(rows, err, string(domain))
-	case "cookies":
-		rows, err := db.ListPageCookies(ctx, input.Query, limit)
-		return rowsOf(rows, err, string(domain))
-	case "auth_headers":
-		rows, err := db.ListAuthHeaders(ctx, input.Query, limit)
-		return rowsOf(rows, err, string(domain))
-	case "sinks":
-		rows, err := db.ListSinks(ctx, input.Query, limit)
-		return rowsOf(rows, err, string(domain))
-	case "cats":
-		rows, err := db.ListCats(ctx, input.Query, limit)
-		return rowsOf(rows, err, string(domain))
-	case "enum_paths":
-		rows, err := db.ListEnumPaths(ctx, input.Query, limit)
-		return rowsOf(rows, err, string(domain))
-	default:
-		return refusedResult(ReasonUnknownSection, string(domain),
-			fmt.Sprintf("unknown section %q", input.Section)), nil, nil
-	}
+	return nil, viewTargetOutput{
+		Summary: result.Summary, Hosts: result.Hosts, Host: result.Host,
+		IPs: result.IPs, IP: result.IP, Logs: result.Logs,
+	}, nil
 }
 
-// latestRunID resolves the target's latest run id, or a refusal result
-// when the target has no runs or the read fails. The latest-run
-// boilerplate the run-scoped view_target sections share.
-func (s *Server) latestRunID(
-	ctx context.Context, db *store.DB, domain jobs.Domain,
-) (int64, *mcp.CallToolResult) {
-	latest, err := db.LatestRun(ctx)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return 0, refusedResult(ReasonNoRuns, string(domain),
-				fmt.Sprintf("no runs for %s", domain))
-		}
-		return 0, failedResult(err, string(domain))
-	}
-	return latest.ID, nil
+// clearTargetsOutput is the typed envelope for target deletion.
+type clearTargetsOutput struct {
+	Deleted []string `json:"deleted"`
 }
 
 // clearTargetsInput deletes one or all targets.
@@ -573,37 +451,27 @@ type clearTargetsInput struct {
 
 func (s *Server) clearTargets(
 	_ context.Context, _ *mcp.CallToolRequest, input clearTargetsInput,
-) (*mcp.CallToolResult, map[string]any, error) {
+) (*mcp.CallToolResult, clearTargetsOutput, error) {
 	if !input.Confirm {
 		return refusedResult(ReasonConfirmRequired, input.Domain,
-			"confirm=true is required to delete"), nil, nil
+			"confirm=true is required to delete"), clearTargetsOutput{}, nil
 	}
 	if strings.EqualFold(input.Domain, "all") {
-		domains, err := s.Store.List()
+		domains, err := s.Manager.DeleteAll()
 		if err != nil {
-			return failedResult(err, ""), nil, nil
-		}
-		s.Manager.CancelAll()
-		for _, domain := range domains {
-			// Route through DeleteTarget, not Store.Delete: the manager
-			// re-checks the registry under its lock, so a probe racing
-			// this loop cannot start a run whose database is deleted
-			// under the live writer.
-			if err := s.Manager.DeleteTarget(domain); err != nil {
-				if s.Logger != nil {
-					s.Logger.Error("clear-all delete failed", "domain", domain, "error", err)
-				}
-				return failedResult(err, domain), nil, nil
+			if s.Logger != nil {
+				s.Logger.Error("clear-all delete failed", "error", err)
 			}
+			return failedResult(err, ""), clearTargetsOutput{}, nil
 		}
-		return nil, map[string]any{"deleted": domains}, nil
+		return nil, clearTargetsOutput{Deleted: domains}, nil
 	}
 	domain, err := jobs.NormalizeDomain(input.Domain)
 	if err != nil {
-		return refusedResult(ReasonInvalidDomain, input.Domain, err.Error()), nil, nil
+		return refusedResult(ReasonInvalidDomain, input.Domain, err.Error()), clearTargetsOutput{}, nil
 	}
 	if err := s.Manager.DeleteTarget(string(domain)); err != nil {
-		return failedResult(err, string(domain)), nil, nil
+		return failedResult(err, string(domain)), clearTargetsOutput{}, nil
 	}
-	return nil, map[string]any{"deleted": []string{string(domain)}}, nil
+	return nil, clearTargetsOutput{Deleted: []string{string(domain)}}, nil
 }

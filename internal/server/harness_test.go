@@ -70,6 +70,14 @@ func newHarnessWithRunner(t *testing.T, runner jobs.Runner) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := st.SetLogLimits(store.LogLimits{
+		MaxEntryBytes:      cfg.Logs.MaxEntryBytes,
+		MaxAgentEventChars: cfg.Logs.MaxEventChars,
+		MaxRefs:            cfg.Logs.MaxRefs,
+		MaxRefBytes:        cfg.Logs.MaxRefBytes,
+	}); err != nil {
+		t.Fatal(err)
+	}
 	manager := jobs.NewManager(st, cfg, slog.New(slog.NewTextHandler(os.Stderr, nil)))
 	t.Cleanup(manager.CancelAll)
 	return &harness{
@@ -96,6 +104,8 @@ type op struct {
 	OutScope          []string                `json:"out_of_scope,omitempty"`
 	ResearcherHeaders []researcherHeaderInput `json:"researcher_headers,omitempty"`
 	Section           string                  `json:"section,omitempty"`
+	Host              string                  `json:"host,omitempty"`
+	IP                string                  `json:"ip,omitempty"`
 	Query             string                  `json:"query,omitempty"`
 	Limit             int                     `json:"limit,omitempty"`
 	Level             string                  `json:"level,omitempty"`

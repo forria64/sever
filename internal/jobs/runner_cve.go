@@ -3,20 +3,35 @@ package jobs
 import (
 	"context"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/forria64/sever/internal/cve"
+	"github.com/forria64/sever/internal/extract"
 	"github.com/forria64/sever/internal/stagekit"
 	"github.com/forria64/sever/internal/store"
 )
 
 // stageCVE runs the end-of-run vulnerability pass.
-func (r *StageRunner) stageCVE(ctx context.Context, db *store.DB, domain Domain, progress Progress) error {
+func (r *StageRunner) stageCVE(
+	ctx context.Context, db *store.DB, domain Domain, progress Progress, runID int64,
+) error {
 	deps := r.Deps
 	target := string(domain)
 
 	var inputs []cve.ProductInput
 	seenVersions := map[string]bool{}
+	originsByPackage := map[string][]store.CVEOrigin{}
+	addOrigin := func(product, version, source, kind, key, evidenceURL string) {
+		key = strings.ToLower(strings.TrimSpace(key))
+		if product == "" || key == "" {
+			return
+		}
+		originsByPackage[product] = append(originsByPackage[product], store.CVEOrigin{
+			OriginKind: kind, OriginKey: key, Product: product, Version: version,
+			Source: source, EvidenceURL: evidenceURL,
+		})
+	}
 	// Decomposed tech_versions inventory: the primary CVE input, built
 	// by the crawl's tech regex, custom field, and asset URL evidence.
 	techVersions, err := db.ListTechVersions(ctx, "", stagekit.MaxListRows)
@@ -24,6 +39,8 @@ func (r *StageRunner) stageCVE(ctx context.Context, db *store.DB, domain Domain,
 		return err
 	}
 	for _, record := range techVersions {
+		host := extract.URLHost(record.SourceURL)
+		addOrigin(record.Product, record.Version, "tech_version", "host", host, record.SourceURL)
 		key := record.Product + "\x00" + record.Version
 		if seenVersions[key] {
 			continue
@@ -47,6 +64,11 @@ func (r *StageRunner) stageCVE(ctx context.Context, db *store.DB, domain Domain,
 		if dep.PinnedVersion == "" {
 			continue
 		}
+		host := dep.Hostname
+		if host == "" {
+			host = extract.URLHost(dep.BundleURL)
+		}
+		addOrigin(dep.Package, dep.PinnedVersion, "bundle_dep", "host", host, dep.BundleURL)
 		inputs = append(inputs, cve.ProductInput{
 			Product: dep.Package, Version: dep.PinnedVersion, Source: "bundle_dep",
 		})
@@ -58,6 +80,7 @@ func (r *StageRunner) stageCVE(ctx context.Context, db *store.DB, domain Domain,
 	}
 	for _, record := range ipRecords {
 		for _, cpe := range record.InternetDBCPEs {
+			addOrigin(cpe, "", "internetdb_cpe", "ip", record.IP, "")
 			inputs = append(inputs, cve.ProductInput{
 				Product: cpe, Source: "internetdb_cpe",
 			})
@@ -129,8 +152,27 @@ func (r *StageRunner) stageCVE(ctx context.Context, db *store.DB, domain Domain,
 		ordered = append(ordered, row)
 	}
 	for _, row := range ordered {
-		if err := db.UpsertCVE(ctx, *row); err != nil {
+		if err := db.UpsertCVE(ctx, *row, runID); err != nil {
 			return err
+		}
+		var origins []store.CVEOrigin
+		seenOrigins := map[string]bool{}
+		for _, pkg := range row.MatchedPackages {
+			for _, origin := range originsByPackage[pkg] {
+				origin.CVEID = row.ID
+				key := origin.OriginKind + "\x00" + origin.OriginKey + "\x00" + origin.Product +
+					"\x00" + origin.Version + "\x00" + origin.Source
+				if seenOrigins[key] {
+					continue
+				}
+				seenOrigins[key] = true
+				origins = append(origins, origin)
+			}
+		}
+		if len(origins) > 0 {
+			if err := db.UpsertCVEOrigins(ctx, origins, runID); err != nil {
+				return err
+			}
 		}
 	}
 	progress.Logf(ctx, "cve", "info", target, "cve pass done",

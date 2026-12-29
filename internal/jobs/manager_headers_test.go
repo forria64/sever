@@ -92,6 +92,7 @@ func newManagerTestHarness(t *testing.T) (*Manager, *fakeTargetHeaders) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	configureTestLogLimits(t, st)
 	manager := NewManager(st, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	fake := newFakeTargetHeaders()
 	manager.TargetHeaders = fake
@@ -100,7 +101,7 @@ func newManagerTestHarness(t *testing.T) (*Manager, *fakeTargetHeaders) {
 
 func TestSpawnValidatesResearcherHeaders(t *testing.T) {
 	manager, _ := newManagerTestHarness(t)
-	_, _, err := manager.Spawn(context.Background(), newBlockingRunner(), "example.com",
+	_, err := manager.Spawn(context.Background(), newBlockingRunner(), "example.com",
 		nil, nil, []store.ResearcherHeader{{Name: "Bad Header", Value: "x"}})
 	if err == nil {
 		t.Fatal("malformed researcher header must fail Spawn")
@@ -129,7 +130,7 @@ func TestSpawnValidatesStoredResearcherHeaders(t *testing.T) {
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := manager.Spawn(ctx, newBlockingRunner(), "example.com", nil, nil, nil); err == nil {
+	if _, err := manager.Spawn(ctx, newBlockingRunner(), "example.com", nil, nil, nil); err == nil {
 		t.Fatal("stored malformed researcher header must fail Spawn")
 	}
 }
@@ -138,12 +139,13 @@ func TestSpawnRegistersStoredHeadersAndScope(t *testing.T) {
 	manager, fake := newManagerTestHarness(t)
 	ctx := context.Background()
 	first := newBlockingRunner()
-	domain, _, err := manager.Spawn(ctx, first, "example.com",
+	result, err := manager.Spawn(ctx, first, "example.com",
 		[]string{"*.example.com", "192.0.2.0/24"}, nil,
 		[]store.ResearcherHeader{{Name: "X-HackerOne-Research", Value: "h1username"}})
 	if err != nil {
 		t.Fatalf("Spawn: %v", err)
 	}
+	domain := result.Domain
 	waitRunnerStarted(t, first)
 	reg, ok := fake.get(string(domain))
 	if !ok {
@@ -164,7 +166,7 @@ func TestSpawnRegistersStoredHeadersAndScope(t *testing.T) {
 	}
 
 	second := newBlockingRunner()
-	if _, _, err := manager.Spawn(ctx, second, "example.com", nil, nil, nil); err != nil {
+	if _, err := manager.Spawn(ctx, second, "example.com", nil, nil, nil); err != nil {
 		t.Fatalf("second Spawn: %v", err)
 	}
 	waitRunnerStarted(t, second)

@@ -36,6 +36,7 @@ func enumTestRunner(t *testing.T, server *httptest.Server) (*store.DB, *StageRun
 	if err != nil {
 		t.Fatal(err)
 	}
+	configureTestLogLimits(t, st)
 	db, err := st.Open(context.Background(), "example.com")
 	if err != nil {
 		t.Fatal(err)
@@ -148,7 +149,7 @@ func TestStageEnumSkipsWithoutSignaturePaths(t *testing.T) {
 	if len(rows) != 0 {
 		t.Fatalf("rows = %+v, want none without enum_path entries", rows)
 	}
-	events, _, err := db.ListLogEvents(ctx, store.LogFilter{ServerRunID: &runID, Stage: "enum", Limit: 10})
+	events, _, err := db.ListLogEvents(ctx, store.LogFilter{ServerRunID: &runID, Query: "[enum]", Limit: 10})
 	if err != nil {
 		t.Fatal(err)
 	}

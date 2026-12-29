@@ -2,12 +2,12 @@ DISCLAIMER: Run only against authorized targets. Point this thing anywhere else 
 
 The server performs HTTP GET requests, DNS queries, keyless third-party API reads, optional headless rendering, and optional nmap scans only.
 It takes no credentials, stores no keys, and performs no exploitation.
-Port scanning and headless rendering are optional lanes; a missing external dependency skips that lane with a run-log warning.
+Port scanning and headless rendering may be unavailable when their external dependency is missing.
 
 ## The eight tools
 
 - `scout` starts a background recon run for one target domain.
-  It returns the run id immediately and results accumulate in the target database.
+  It returns the run id immediately and results accumulate for that target.
   `status` is `started` for a new run and `existing` when a duplicate call on an active run returns the existing run id and ignores new arguments.
   `in_scope` is an optional allowlist of exact hostnames, `*.wildcard` subdomain patterns under the target apex, and CIDR ranges.
   A non-empty `in_scope` replaces the apex default, so the apex is touched only when an exact entry names it.
@@ -20,26 +20,32 @@ Port scanning and headless rendering are optional lanes; a missing external depe
   States are `running`, `interrupted`, `completed`, `no_runs`, and `error`.
 - `target_status` reports one target's latest run state, current stage, and `done/total` counter.
   One domain per call; poll this for progress.
-- `view_target` reads one target database slice.
-  `section` selects the slice and defaults to `summary`.
-  `query` filters rows where the section supports it, `limit` caps rows, and `kind` narrows `delta` to one delta kind.
-  Sections: `summary`, `subdomains`, `urls`, `dns`, `ips`, `pages`, `docs`, `bundles`, `endpoints`, `secrets`, `maps`, `routes`, `deps`, `forms`, `fields`, `versions`, `pulse`, `takeover`, `ports`, `mail`, `mail_records`, `cves`, `scope`, `researcher_headers`, `source_health`, `catch_all`, `crawl_health`, `delta`, `specs`, `spec_routes`, `api_versions`, `params`, `id_shapes`, `host_tags`, `grammar`, `resolution`, `headers`, `cookies`, `auth_headers`, `sinks`, `cats`, `enum_paths`.
-  Delta kinds: `subdomain`, `live`, `page_new`, `page_changed`, `bundle_new`, `bundle_changed`, `secret`, `endpoint`, `takeover_new`, `takeover_changed`, `pulse_new`, `pulse_changed`, `spec_new`, `param_new`, `id_shape_new`, `tag_new`, `auth_header_new`, `sink_new`, `cat_new`, `enum_path_new`.
-  An unknown delta kind returns empty rows, not an error.
+- `view_target` reads one of four shared target detail views: `hosts`, `ips`, `summary`, or `logs`.
+  `section` defaults to `summary`; `query` filters or searches the supported views; `cursor` pages the logs view or a selected detail group; `limit` caps rows.
+  `host` selects one host detail page with section `hosts`; `ip` selects one IP detail page with section `ips`; `group` selects one detail group key and allows paging that group with `cursor` (`identity` is selectable on a host detail and `changes` on host and IP detail); setting a parameter the selected section does not support, combining `query` with `host` or `ip` detail, or using `cursor` without a paged target is refused with `invalid_input`.
+  Overview detail caps each group and reports exact `total` and `skipped` counts; a selected group returns only that group and may page with `cursor` and `next_cursor`.
+  Host and IP detail responses carry group keys, Changes rows built from the latest run delta, truncation metadata (including `delta_truncated`), and latest-run delta statuses (`new`, `changed`, or `none`).
+  Hosts and IP inventories list only in-scope rows; out-of-scope hosts and addresses are excluded from both TUI and MCP inventories. Direct detail lookups still report the recorded `scope` (`in-scope` or `out-of-scope`), and an unknown host or IP selector is refused with `not_found`.
+  Summary carries in-scope evidence counts over the full in-scope host and IP sets, researcher headers, complete scope, latest run status, source health rows, latest-run delta counts by kind, mail findings and records, catch-alls, and cat sightings.
+  Logs returns all-run all-source log rows newest first with all-field substring search in the same page shape as the `logs` tool (`events`, `next_cursor`, `truncated`).
+  Old section names are refused with `unknown_section` and unknown detail group keys with `invalid_detail_group`.
 - `logs` reads the target log, recent first.
-  Filters are `source` (`all` default, `server`, `agent`), `run`, `all_runs`, `phase`, `stage`, `level`, `scope`, `target`, `query`, `since`, and `until`; `run` selects a run for server rows, and `all_runs` includes server rows from every run.
-  `cursor` and `limit` page the result and `next_cursor` is null on the last page.
-  With no `run`, the default is the latest run's server events plus every agent entry; a stored target with no runs still returns its agent entries, and an unstored domain is refused with `no_runs`.
-  Common event keys are `id`, `ts`, `source`, `run_id`, `target`, `event`, and `observed`, with `stage`/`level` on server rows and `phase`/`scope`/`refs` on agent rows.
+  Filters are `source` (`all` default, `server`, `agent`), `run`, `all_runs`, `phase`, `scope`, `target`, `query`, `since`, and `until`.
+  When `run` is non-zero it narrows server rows to that run; `all_runs=false` with `run=0` returns the latest run; the omitted flag and `all_runs=true` cover every run, and explicit `all_runs=true` with a non-zero `run` is refused.
+  `cursor` and `limit` page the result and `next_cursor` is null on the last page; `truncated` is true while another page remains.
+  The default is all source rows across every run, newest first; a stored target with no runs still returns its agent entries, and an unstored domain is refused with `no_runs`.
+  Every event carries the same keys: `id`, `ts`, `source`, `run_id`, `target`, `phase`, `scope`, `event`, `observed`, and `refs` (empty fields stay present). Server rows use phase `scout` and prefix their free-form `event` text with `[run N] [stage] [level]`; agent rows use `scout` or a research phase and keep their `event` text as written within the character cap.
+  `scope` is derived from the accepted scope: hostname targets match the host rules; IP targets are `out-of-scope` only inside an explicit CIDR exclusion, `in-scope` inside an explicit CIDR include, and `passive` otherwise.
 - `log_event` appends one agent entry with `phase`, `target`, `event`, `observed`, and optional typed `refs`.
-  `phase` is one of `due-diligence`, `capture`, `test`, or `report`.
+  `phase` is one of `scout`, `due-diligence`, `capture`, `test`, or `report`.
+  `event` states what was done in one short sentence within the configured event character cap (default 75 characters); findings and returned data belong in `observed`.
   The server assigns `id` and `ts` and derives `scope` as `in-scope`, `out-of-scope`, or `passive`.
   Entries over the log caps are refused with `invalid_input`.
   Log rows persist until `clear_targets` deletes the target.
 - `pull_bundles` writes stored bundle and source map files for one target into the named local directory.
   `dir` is required; symlinked ancestors are resolved, but `dir` itself may not be a symbolic link.
   Existing output files, including `manifest.json`, are refused unless `overwrite=true`.
-  `query` filters by host or URL substring and `limit` caps rows.
+  `query` filters by host or URL substring and `limit` caps rows; `truncated` is true when the cap omits stored assets.
   It reads stored bundles and source maps only and writes `manifest.json` mapping URLs to local paths and hashes.
 - `clear_targets` deletes one stored target and everything stored for it, or all targets with domain `all`.
   It requires `confirm=true`, cancels any active run first, and has no undo.
@@ -50,7 +56,7 @@ Run states are `running`, `interrupted`, and `completed`.
 `interrupted` means the process died mid-run and a new `scout` call resumes it.
 `completed` means all stages finished.
 A stage error is logged and the run continues; cancellation keeps everything written so far.
-Stage names are `scout`, `ip`, `gate`, `catchall`, `surface`, `spec`, `enum`, `pulse`, `takeover`, and `cve`.
+Stage names are `discovery`, `ip`, `gate`, `catchall`, `surface`, `spec`, `enum`, `pulse`, `takeover`, and `cve`.
 `done/total` is the active stage's counter and reads zero before work is reported or after completion.
 Server log rows are curated stage outcomes and warnings; live progress is in `target_status`.
 
@@ -63,7 +69,7 @@ An active run is cancelled first; cancel means stop-and-keep and partial results
 ## Refusals and failures
 
 A refused or failed call returns `status` (`refused` or `failed`), `reason`, and a human-readable `message`.
-Reasons are `invalid_domain`, `invalid_scope`, `invalid_headers`, `invalid_dir`, `invalid_input`, `invalid_vocabulary`, `unknown_section`, `confirm_required`, `no_runs`, and `internal`.
+Reasons are `invalid_domain`, `invalid_scope`, `invalid_headers`, `invalid_dir`, `invalid_input`, `invalid_vocabulary`, `unknown_section`, `invalid_detail_group`, `not_found`, `confirm_required`, `no_runs`, and `internal`.
 Branch on the fields; never parse the message.
 Failure messages are generic and the cause stays server-side.
 
@@ -75,5 +81,5 @@ Failure messages are generic and the cause stays server-side.
 - Researcher headers are per-target, stored with the target, and ride in-scope traffic only.
 - The crawler never fetches an attacker-chosen URL.
 - `pull_bundles` reads stored bundles and source maps only and confines output paths under the named directory.
-- Port scanning and headless rendering skip with a run-log warning when their external dependency is missing.
-- A multi-hour run is normal: poll `target_status` rather than re-probing or spin-waiting.
+- Port scanning and headless rendering may be unavailable when their external dependency is missing.
+- A run can take hours; `target_status` reports its current state.

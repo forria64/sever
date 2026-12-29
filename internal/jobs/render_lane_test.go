@@ -40,6 +40,7 @@ func surfaceTestRunner(
 	if err != nil {
 		t.Fatalf("store.New: %v", err)
 	}
+	configureTestLogLimits(t, st)
 	db, err := st.Open(context.Background(), "example.com")
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
@@ -140,7 +141,7 @@ func TestStageSurfaceWithoutRenderEngineCrawls(t *testing.T) {
 			}
 			skipNotes := 0
 			for _, event := range events {
-				if event.Event == "headless render skipped" {
+				if strings.HasSuffix(event.Event, "headless render skipped") {
 					skipNotes++
 				}
 			}
@@ -225,18 +226,19 @@ func TestStageSurfaceLogsCrawlCoverageTruncated(t *testing.T) {
 	}
 	found := 0
 	for _, event := range events {
-		if event.Event != "crawl coverage truncated" {
+		if !strings.HasSuffix(event.Event, "crawl coverage truncated") {
 			continue
 		}
 		found++
-		if event.Level != "warn" || event.Host != host {
+		if !strings.Contains(event.Event, "[warn]") || event.Host != host {
 			t.Fatalf("truncation event wrong: %+v", event)
 		}
 		const wantDetail = "2 links queued over page budget, 0 links past depth, " +
 			"0 bundles unmined, 0 chunks unmined, 0 maps skipped, " +
 			"0 renders skipped, 0 render requests over budget, " +
 			"0 renders over body cap, 0 doc paths unprobed, " +
-			"0 links/0 forms/0 headers/0 cookies/0 params/0 shapes/0 sitemaps dropped"
+			"0 links/0 forms/0 routes/0 headers/0 cookies/0 params/0 shapes/0 sitemaps dropped, " +
+			"0 custom fields/0 asset versions/0 source map secrets capped"
 		if event.Detail != wantDetail {
 			t.Fatalf("truncation detail = %q, want %q", event.Detail, wantDetail)
 		}
@@ -440,13 +442,20 @@ func TestStageSurfaceEnabledRenderEngineWiring(t *testing.T) {
 		if strings.Contains(strings.ToLower(event.Event+" "+event.Detail), "lane") {
 			t.Fatalf("server event contains lane wording: %+v", event)
 		}
-		if wantLevel, ok := wantEvents[event.Event]; ok {
-			seen[event.Event]++
-			if event.Level != wantLevel {
-				t.Fatalf("event %s level = %s, want %s", event.Event, event.Level, wantLevel)
+		matched := ""
+		for name := range wantEvents {
+			if strings.HasSuffix(event.Event, name) {
+				matched = name
+				break
 			}
 		}
-		if event.Event == "crawl coverage truncated" &&
+		if matched != "" {
+			seen[matched]++
+			if !strings.Contains(event.Event, "["+wantEvents[matched]+"]") {
+				t.Fatalf("event %s missing level %s: %s", matched, wantEvents[matched], event.Event)
+			}
+		}
+		if strings.HasSuffix(event.Event, "crawl coverage truncated") &&
 			!strings.Contains(event.Detail, "1 render requests over budget") {
 			t.Fatalf("truncation detail missing render request count: %q", event.Detail)
 		}

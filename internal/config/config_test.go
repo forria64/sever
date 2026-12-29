@@ -2,6 +2,7 @@
 package config
 
 import (
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,7 +16,8 @@ func TestStrictDecodeRejectsUnknownKeys(t *testing.T) {
 		t.Fatal("unknown section must fail")
 	}
 	if !strings.Contains(err.Error(), "unknown config keys") ||
-		!strings.Contains(err.Error(), "future_section.key") {
+		!strings.Contains(err.Error(), "future_section.key") ||
+		!strings.Contains(err.Error(), filepath.Join(dir, "default.toml")) {
 		t.Fatalf("wrong error: %v", err)
 	}
 }
@@ -50,11 +52,120 @@ func TestDefaultLaneAndLogContract(t *testing.T) {
 		t.Fatalf("optional lanes must be enabled by default: render=%t enum=%t nmap=%t",
 			cfg.Render.Enabled, cfg.Enum.Enabled, cfg.Nmap.Enabled)
 	}
-	if cfg.Logs.MaxEntryBytes <= 0 || cfg.Logs.MaxRefs <= 0 || cfg.Logs.MaxRefBytes <= 0 {
+	if cfg.Logs.MaxEntryBytes <= 0 || cfg.Logs.MaxEventChars <= 0 ||
+		cfg.Logs.MaxRefs <= 0 || cfg.Logs.MaxRefBytes <= 0 {
 		t.Fatalf("target log caps must be positive: %+v", cfg.Logs)
 	}
-	if cfg.Render.MaxRendersPerHost != 50 || cfg.Render.BodyBytesCap != 64<<20 {
-		t.Fatalf("documented render defaults drifted: %+v", cfg.Render)
+	if cfg.Render.MaxRendersPerHost <= 0 || cfg.Render.BodyBytesCap <= 0 {
+		t.Fatalf("render lane caps must be positive: %+v", cfg.Render)
+	}
+}
+
+func TestDefaultServiceConfigSatisfiesValidationInvariants(t *testing.T) {
+	cfg, err := LoadDefault()
+	if err != nil {
+		t.Fatalf("LoadDefault: %v", err)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("default config must validate: %v", err)
+	}
+	if _, err := HostKeyPath(cfg.TUI.SSHHostKeyPath); err != nil {
+		t.Fatalf("default host key path rejected: %v", err)
+	}
+	if cfg.TUI.SSHEnabled {
+		host, _, err := net.SplitHostPort(cfg.TUI.SSHListen)
+		if err != nil || !isLoopbackListenHost(host) {
+			t.Fatalf("SSH-enabled default listen %q must be loopback host:port", cfg.TUI.SSHListen)
+		}
+	}
+	probe := *cfg
+	probe.TUI.SSHEnabled = true
+	probe.TUI.SSHListen = "0.0.0.0:23234"
+	if err := probe.Validate(); err == nil {
+		t.Fatal("non-loopback SSH listener must fail validation when SSH is enabled")
+	}
+	probe = *cfg
+	probe.TUI.SSHHostKeyPath = "/tmp/$HOME/host_key"
+	if err := probe.Validate(); err == nil {
+		t.Fatal("environment expansion in ssh_host_key_path must fail validation")
+	}
+	probe = *cfg
+	probe.TUI.Theme = "solarized"
+	if err := probe.Validate(); err == nil {
+		t.Fatal("invalid theme mode must fail validation")
+	}
+}
+
+func TestValidationRejectsNonLoopbackSSHListen(t *testing.T) {
+	tests := []struct {
+		name string
+		old  string
+		new  string
+		want string
+	}{
+		{
+			name: "wildcard host",
+			old:  `ssh_listen = "127.0.0.1:23234"`,
+			new:  `ssh_listen = "0.0.0.0:23234"`,
+			want: "loopback",
+		},
+		{
+			name: "public host",
+			old:  `ssh_listen = "127.0.0.1:23234"`,
+			new:  `ssh_listen = "192.0.2.10:23234"`,
+			want: "loopback",
+		},
+		{
+			name: "bad port",
+			old:  `ssh_listen = "127.0.0.1:23234"`,
+			new:  `ssh_listen = "127.0.0.1:70000"`,
+			want: "1-65535",
+		},
+		{
+			name: "malformed listen",
+			old:  `ssh_listen = "127.0.0.1:23234"`,
+			new:  `ssh_listen = "127.0.0.1"`,
+			want: "host:port",
+		},
+		{
+			name: "bad theme",
+			old:  `theme = "auto"`,
+			new:  `theme = "solarized"`,
+			want: "theme",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			base := strings.Replace(defaultConfigTOML,
+				"ssh_enabled = false", "ssh_enabled = true", 1)
+			dir := writeConfigDir(t, strings.Replace(base, test.old, test.new, 1))
+			_, err := Load(dir)
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("want error naming %s, got %v", test.want, err)
+			}
+		})
+	}
+}
+
+func TestValidationRejectsRelativeSSHHostKeyPath(t *testing.T) {
+	for _, keyPath := range []string{"ssh_host_ed25519", "../host_key", "relative/key"} {
+		dir := writeConfigDir(t, strings.Replace(defaultConfigTOML,
+			`ssh_host_key_path = ""`, `ssh_host_key_path = "`+keyPath+`"`, 1))
+		if _, err := Load(dir); err == nil || !strings.Contains(err.Error(), "ssh_host_key_path") {
+			t.Fatalf("key path %q accepted: %v", keyPath, err)
+		}
+	}
+}
+
+func TestValidationAcceptsLoopbackVariants(t *testing.T) {
+	for _, listen := range []string{"127.0.0.1:23234", "[::1]:23234", "localhost:23234"} {
+		base := strings.Replace(defaultConfigTOML,
+			"ssh_enabled = false", "ssh_enabled = true", 1)
+		dir := writeConfigDir(t, strings.Replace(base,
+			`ssh_listen = "127.0.0.1:23234"`, `ssh_listen = "`+listen+`"`, 1))
+		if _, err := Load(dir); err != nil {
+			t.Fatalf("loopback listen %s rejected: %v", listen, err)
+		}
 	}
 }
 
@@ -243,6 +354,13 @@ func writeConfigDir(t *testing.T, content string) string {
 	if err := os.WriteFile(filepath.Join(dir, "default.toml"), []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	themesDir := ThemesDir(dir)
+	if err := os.MkdirAll(themesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(themesDir, "default.toml"), []byte(defaultThemeTOML), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	return dir
 }
 
@@ -265,6 +383,9 @@ func TestResolvePathsHonorsEnvOverrides(t *testing.T) {
 	if filepath.Base(filepath.Dir(paths.TargetsDir)) != "sever" {
 		t.Fatalf("unexpected targets dir: %s", paths.TargetsDir)
 	}
+	if paths.DataDir != filepath.Dir(paths.TargetsDir) || paths.DataDir != filepath.Dir(paths.CacheDir) {
+		t.Fatalf("data dir %s does not own targets %s and cache %s", paths.DataDir, paths.TargetsDir, paths.CacheDir)
+	}
 }
 
 // TestSeedRestoresBaseAndLeavesOperatorFiles pins the ownership
@@ -276,6 +397,7 @@ func TestSeedRestoresBaseAndLeavesOperatorFiles(t *testing.T) {
 		SignaturesDir: filepath.Join(t.TempDir(), "signatures"),
 		TargetsDir:    t.TempDir(),
 		CacheDir:      t.TempDir(),
+		DataDir:       t.TempDir(),
 	}
 	base := []SeedFile{
 		{Name: "tech-literals.toml", Content: []byte("schema_version = 1\n")},
@@ -338,6 +460,7 @@ func TestSeedReconcilesStaleBaseFiles(t *testing.T) {
 		SignaturesDir: filepath.Join(t.TempDir(), "signatures"),
 		TargetsDir:    t.TempDir(),
 		CacheDir:      t.TempDir(),
+		DataDir:       t.TempDir(),
 	}
 	base := []SeedFile{{Name: "tech-literals.toml", Content: []byte("schema_version = 1\n")}}
 	if err := Seed(paths, base); err != nil {

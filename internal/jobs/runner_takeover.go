@@ -4,15 +4,15 @@ import (
 	"context"
 	"strings"
 
+	"github.com/forria64/sever/internal/discovery"
 	"github.com/forria64/sever/internal/gate"
 	"github.com/forria64/sever/internal/pacing"
-	"github.com/forria64/sever/internal/scout"
 	"github.com/forria64/sever/internal/stagekit"
 	"github.com/forria64/sever/internal/store"
 	"github.com/forria64/sever/internal/takeover"
 )
 
-// stageTakeover confirms candidates from the scout CNAME stage.
+// stageTakeover confirms candidates from the discovery CNAME stage.
 // Out-of-scope hosts never confirm: the GET would be test traffic
 // against a host the run's allowlist rejects.
 func (r *StageRunner) stageTakeover(
@@ -20,13 +20,16 @@ func (r *StageRunner) stageTakeover(
 	decisions []gate.Decision, target string,
 ) error {
 	deps := r.Deps
-	subdomainLimit := deps.Config.Scout.TakeoverMaxSubdomains
+	subdomainLimit := deps.Config.Discovery.TakeoverMaxSubdomains
 	subdomains, err := db.ListSubdomains(ctx, "", subdomainLimit+1)
 	if err != nil {
 		return err
 	}
 	if len(subdomains) > subdomainLimit {
 		dropped := len(subdomains) - subdomainLimit
+		if total, countErr := db.CountSubdomains(ctx, ""); countErr == nil && total > subdomainLimit {
+			dropped = total - subdomainLimit
+		}
 		subdomains = subdomains[:subdomainLimit]
 		progress.Logf(ctx, "takeover", "warn", target, "takeover subdomain cap applied",
 			"%d subdomains dropped by takeover_max_subdomains", dropped)
@@ -50,7 +53,7 @@ func (r *StageRunner) stageTakeover(
 		Client: deps.Fetch,
 		Sets:   deps.Sigs,
 		Limiter: pacing.NewThrottle(
-			deps.Config.Scout.TakeoverRequestsPerSecond, 1, 0),
+			deps.Config.Discovery.TakeoverRequestsPerSecond, 1, 0),
 	}
 	var candidates []takeover.Candidate
 	skippedCandidates := 0
@@ -59,7 +62,7 @@ func (r *StageRunner) stageTakeover(
 		if !exists || outOfScope[strings.ToLower(row.Hostname)] {
 			continue
 		}
-		if len(candidates) >= deps.Config.Scout.TakeoverMaxCandidates {
+		if len(candidates) >= deps.Config.Discovery.TakeoverMaxCandidates {
 			skippedCandidates++
 			continue
 		}
@@ -74,8 +77,11 @@ func (r *StageRunner) stageTakeover(
 	// One typed re-resolve per candidate target: NXDOMAIN absence is
 	// the takeover evidence, so it must be fresh and typed, not
 	// inherited from a stale resolution record.
-	budget := scout.NewQueryBudget(deps.Config.Scout.MaxResolutionQueries)
+	budget := discovery.NewQueryBudget(deps.Config.Discovery.MaxResolutionQueries)
 	for i := range candidates {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if !budget.Spend() {
 			progress.Logf(ctx, "takeover", "warn", target, "takeover resolution budget exhausted",
 				"%d of %d candidates re-resolved", i, len(candidates))
@@ -88,26 +94,24 @@ func (r *StageRunner) stageTakeover(
 	}
 	progress.SetStage(ctx, "takeover", 0, len(candidates))
 	results, err := confirmer.Run(ctx, candidates)
-	if err != nil && ctx.Err() == nil {
-		return err
-	}
-	progress.SetStage(ctx, "takeover", len(results), len(candidates))
+	writeCtx := context.WithoutCancel(ctx)
+	progress.SetStage(writeCtx, "takeover", len(results), len(candidates))
 	confirmed := 0
 	for _, result := range results {
-		if err := db.UpsertTakeover(ctx, store.Takeover{
+		if upsertErr := db.UpsertTakeover(writeCtx, store.Takeover{
 			Hostname: result.Hostname, CNAMETarget: result.CNAMETarget,
 			Service: result.Service, Viability: result.Viability,
 			Confirmed: result.Confirmed, Evidence: result.Evidence,
-		}, runID); err != nil {
-			return err
+		}, runID); upsertErr != nil {
+			return upsertErr
 		}
 		if result.Confirmed {
 			confirmed++
-			progress.Logf(ctx, "takeover", "warn", result.Hostname, "takeover confirmed",
+			progress.Logf(writeCtx, "takeover", "warn", result.Hostname, "takeover confirmed",
 				"service %s, evidence %q", result.Service, result.Evidence)
 		}
 	}
-	progress.Logf(ctx, "takeover", "info", target, "takeover done",
+	progress.Logf(writeCtx, "takeover", "info", target, "takeover done",
 		"%d candidates, %d confirmed", len(candidates), confirmed)
-	return nil
+	return err
 }

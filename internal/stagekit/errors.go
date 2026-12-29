@@ -4,18 +4,22 @@ import (
 	"errors"
 	"net"
 	"strings"
-
-	"github.com/forria64/sever/internal/scout"
 )
+
+// nxDomainError is the typed-DNS seam a resolver error satisfies
+// without this package importing the discovery stage.
+type nxDomainError interface {
+	IsNXDomain() bool
+}
 
 // IsDNSAbsence reports whether an error is typed DNS absence.
 func IsDNSAbsence(err error) bool {
 	if err == nil {
 		return false
 	}
-	var resolveErr *scout.ResolveError
-	if errors.As(err, &resolveErr) {
-		return resolveErr.Kind == scout.ErrorNXDomain
+	var typed nxDomainError
+	if errors.As(err, &typed) {
+		return typed.IsNXDomain()
 	}
 	var dnsErr *net.DNSError
 	if errors.As(err, &dnsErr) {
@@ -31,11 +35,8 @@ func IsTypedNXDomain(err error) bool {
 	if err == nil {
 		return false
 	}
-	var resolveErr *scout.ResolveError
-	if !errors.As(err, &resolveErr) {
-		return false
-	}
-	return resolveErr.Kind == scout.ErrorNXDomain
+	var typed nxDomainError
+	return errors.As(err, &typed) && typed.IsNXDomain()
 }
 
 // IsNXDomainErrorText classifies a fetch error string as DNS absence:

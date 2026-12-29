@@ -19,6 +19,9 @@ type Paths struct {
 	TargetsDir string
 	// CacheDir holds the dynamic CIDR feed caches.
 	CacheDir string
+	// DataDir holds machine-local target state outside the target and
+	// cache trees, including the default SSH host key.
+	DataDir string
 }
 
 // SeedFile is one binary-owned base file the composition root hands to
@@ -28,7 +31,7 @@ type SeedFile struct {
 	Content []byte
 }
 
-// ResolvePaths computes the four locations from the platform defaults
+// ResolvePaths computes the five locations from the platform defaults
 // and the SEVER_CONFIG override, which relocates the whole config tree
 // (config directory plus signatures directory) as a unit. Nothing is
 // created here; Seed does that.
@@ -47,11 +50,13 @@ func ResolvePaths() (Paths, error) {
 		return Paths{}, fmt.Errorf("resolving data dir: %w", err)
 	}
 
+	severDataDir := filepath.Join(dataDir, "sever")
 	paths := Paths{
 		ConfigDir:     filepath.Join(severConfigDir, "config"),
 		SignaturesDir: filepath.Join(severConfigDir, "signatures"),
-		TargetsDir:    filepath.Join(dataDir, "sever", "targets"),
-		CacheDir:      filepath.Join(dataDir, "sever", "cidrs"),
+		TargetsDir:    filepath.Join(severDataDir, "targets"),
+		CacheDir:      filepath.Join(severDataDir, "cidrs"),
+		DataDir:       severDataDir,
 	}
 	return paths, nil
 }
@@ -83,13 +88,21 @@ func userDataDir() (string, error) {
 // observes a torn base file.
 func Seed(paths Paths, signatureBase []SeedFile) error {
 	baseDir := filepath.Join(paths.SignaturesDir, "base")
-	for _, dir := range []string{paths.ConfigDir, paths.SignaturesDir, baseDir, paths.TargetsDir, paths.CacheDir} {
+	themesDir := ThemesDir(paths.ConfigDir)
+	dirs := []string{
+		paths.ConfigDir, themesDir, paths.SignaturesDir, baseDir,
+		paths.TargetsDir, paths.CacheDir, paths.DataDir,
+	}
+	for _, dir := range dirs {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return fmt.Errorf("creating %s: %w", dir, err)
 		}
 	}
 
 	if err := writeBase(filepath.Join(paths.ConfigDir, "default.toml"), []byte(defaultConfigTOML)); err != nil {
+		return err
+	}
+	if err := writeBase(filepath.Join(themesDir, "default.toml"), []byte(defaultThemeTOML)); err != nil {
 		return err
 	}
 	for _, file := range signatureBase {

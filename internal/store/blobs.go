@@ -147,7 +147,8 @@ func (d *DB) ListStoredAssets(ctx context.Context, query string, limit int) ([]S
 
 // StoreBundle writes one bundle row and optionally stores its body.
 // A blob filesystem failure still writes the metadata row and is
-// returned alongside stored=false so callers can log it and continue.
+// returned alongside stored=false so callers can log it and continue;
+// an existing row keeps its last good blob hash and stored bytes.
 func (d *DB) StoreBundle(
 	ctx context.Context, bundle Bundle, body []byte, storeBody bool,
 	budget int64, runID int64,
@@ -160,51 +161,65 @@ func (d *DB) StoreBundle(
 	} else {
 		bundle.BodyHash = ""
 	}
-	upsert := func(ctx context.Context, tx *sql.Tx, blobHash string, size int64, stored bool) error {
+	upsert := func(
+		ctx context.Context, tx *sql.Tx, blobHash string, size int64,
+		stored bool, previousHash string, previousSize int64,
+	) error {
 		if stored {
 			bundle.BlobHash = blobHash
 			bundle.SizeBytes = size
+		} else if previousHash != "" {
+			bundle.BlobHash = previousHash
+			bundle.SizeBytes = previousSize
 		} else {
 			bundle.BlobHash = ""
 			bundle.SizeBytes = 0
 		}
 		return upsertBundle(ctx, tx, bundle, runID)
 	}
-	oldHash := func(ctx context.Context, tx *sql.Tx) (string, error) {
-		return blobHashForTx(ctx, tx, bundleBlobHashQuery, bundle.URL, "bundle")
+	oldState := func(ctx context.Context, tx *sql.Tx) (string, int64, error) {
+		return blobStateForTx(ctx, tx, bundleBlobHashQuery, bundle.URL, "bundle")
 	}
-	return d.storeBlobRow(ctx, "bundle", oldHash, upsert, body, storeBody, budget)
+	return d.storeBlobRow(ctx, "bundle", oldState, upsert, body, storeBody, budget)
 }
 
 // StoreSourceMap writes one source map row and optionally stores its
 // body. A blob filesystem failure still writes the metadata row and is
-// returned alongside stored=false so callers can log it and continue.
+// returned alongside stored=false so callers can log it and continue;
+// an existing row keeps its last good blob hash and stored bytes.
 func (d *DB) StoreSourceMap(
 	ctx context.Context, record SourceMap, body []byte, storeBody bool, budget int64,
+	runID int64,
 ) (bool, error) {
 	if record.BundleURL == "" {
 		return false, fmt.Errorf("store source map: empty bundle URL")
 	}
-	upsert := func(ctx context.Context, tx *sql.Tx, blobHash string, size int64, stored bool) error {
+	upsert := func(
+		ctx context.Context, tx *sql.Tx, blobHash string, size int64,
+		stored bool, previousHash string, previousSize int64,
+	) error {
 		if stored {
 			record.BlobHash = blobHash
 			record.SizeBytes = size
+		} else if previousHash != "" {
+			record.BlobHash = previousHash
+			record.SizeBytes = previousSize
 		} else {
 			record.BlobHash = ""
 			record.SizeBytes = 0
 		}
-		return upsertSourceMap(ctx, tx, record)
+		return upsertSourceMap(ctx, tx, record, runID)
 	}
-	oldHash := func(ctx context.Context, tx *sql.Tx) (string, error) {
-		return blobHashForTx(ctx, tx, sourceMapBlobHashQuery, record.BundleURL, "source map")
+	oldState := func(ctx context.Context, tx *sql.Tx) (string, int64, error) {
+		return blobStateForTx(ctx, tx, sourceMapBlobHashQuery, record.BundleURL, "source map")
 	}
-	return d.storeBlobRow(ctx, "source map", oldHash, upsert, body, storeBody, budget)
+	return d.storeBlobRow(ctx, "source map", oldState, upsert, body, storeBody, budget)
 }
 
 func (d *DB) storeBlobRow(
 	ctx context.Context, kind string,
-	oldHash func(context.Context, *sql.Tx) (string, error),
-	upsert func(context.Context, *sql.Tx, string, int64, bool) error,
+	oldState func(context.Context, *sql.Tx) (string, int64, error),
+	upsert func(context.Context, *sql.Tx, string, int64, bool, string, int64) error,
 	body []byte, storeBody bool, budget int64,
 ) (bool, error) {
 	lock := lockBlobs(d.blobsDir)
@@ -217,16 +232,16 @@ func (d *DB) storeBlobRow(
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	previousHash, err := oldHash(ctx, tx)
+	previousHash, previousSize, err := oldState(ctx, tx)
 	if err != nil {
 		return false, err
 	}
 	blobHash, size, stored, created, blobErr, err := d.stageBlob(
-		ctx, tx, body, storeBody, budget)
+		ctx, tx, body, storeBody, budget, previousHash)
 	if err != nil {
 		return false, err
 	}
-	if err := upsert(ctx, tx, blobHash, size, stored); err != nil {
+	if err := upsert(ctx, tx, blobHash, size, stored, previousHash, previousSize); err != nil {
 		d.cleanupFailedBlob(blobHash, created)
 		return false, err
 	}
@@ -289,7 +304,7 @@ func (d *DB) DeleteSourceMap(ctx context.Context, bundleURL string) error {
 }
 
 func (d *DB) stageBlob(
-	ctx context.Context, tx *sql.Tx, body []byte, storeBody bool, budget int64,
+	ctx context.Context, tx *sql.Tx, body []byte, storeBody bool, budget int64, previousHash string,
 ) (hash string, size int64, stored bool, created bool, blobErr error, err error) {
 	if !storeBody || len(body) == 0 {
 		return "", 0, false, false, nil, nil
@@ -308,7 +323,11 @@ func (d *DB) stageBlob(
 		if err != nil {
 			return "", 0, false, false, nil, err
 		}
-		if used+size > budget {
+		reclaim, err := reclaimableBlobBytesTx(ctx, tx, previousHash, hash)
+		if err != nil {
+			return "", 0, false, false, nil, err
+		}
+		if used-reclaim+size > budget {
 			return hash, size, false, false, nil, nil
 		}
 	}
@@ -317,6 +336,28 @@ func (d *DB) stageBlob(
 		return hash, size, false, false, err, nil
 	}
 	return hash, size, true, created, nil, nil
+}
+
+func reclaimableBlobBytesTx(ctx context.Context, tx *sql.Tx, previousHash, newHash string) (int64, error) {
+	if previousHash == "" || previousHash == newHash {
+		return 0, nil
+	}
+	var count int
+	var size int64
+	err := tx.QueryRowContext(ctx,
+		`SELECT COUNT(*), COALESCE(MAX(size_bytes), 0)
+		 FROM (
+		     SELECT blob_hash, size_bytes FROM js_bundles WHERE blob_hash = ?
+		     UNION ALL
+		     SELECT blob_hash, size_bytes FROM js_source_maps WHERE blob_hash = ?
+		 )`, previousHash, previousHash).Scan(&count, &size)
+	if err != nil {
+		return 0, wrap("reading replaced blob references", err)
+	}
+	if count != 1 {
+		return 0, nil
+	}
+	return size, nil
 }
 
 func writeBlobFile(blobsDir, hash string, body []byte) (bool, error) {
@@ -338,6 +379,9 @@ func writeBlobFile(blobsDir, hash string, body []byte) (bool, error) {
 	}
 	if _, err := temp.Write(body); err != nil {
 		return fail(fmt.Errorf("writing blob %s: %w", hash, err))
+	}
+	if err := temp.Sync(); err != nil {
+		return fail(fmt.Errorf("syncing blob %s: %w", hash, err))
 	}
 	if err := temp.Close(); err != nil {
 		_ = os.Remove(tempName)
@@ -370,22 +414,23 @@ func (d *DB) cleanupFailedBlob(hash string, created bool) {
 }
 
 const (
-	bundleBlobHashQuery    = `SELECT blob_hash FROM js_bundles WHERE url = ?`
-	sourceMapBlobHashQuery = `SELECT blob_hash FROM js_source_maps WHERE bundle_url = ?`
+	bundleBlobHashQuery    = `SELECT blob_hash, size_bytes FROM js_bundles WHERE url = ?`
+	sourceMapBlobHashQuery = `SELECT blob_hash, size_bytes FROM js_source_maps WHERE bundle_url = ?`
 )
 
-func blobHashForTx(
+func blobStateForTx(
 	ctx context.Context, tx *sql.Tx, query, key, label string,
-) (string, error) {
+) (string, int64, error) {
 	var hash string
-	err := tx.QueryRowContext(ctx, query, key).Scan(&hash)
+	var size int64
+	err := tx.QueryRowContext(ctx, query, key).Scan(&hash, &size)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
+		return "", 0, nil
 	}
 	if err != nil {
-		return "", wrap("reading "+label+" blob hash", err)
+		return "", 0, wrap("reading "+label+" blob state", err)
 	}
-	return hash, nil
+	return hash, size, nil
 }
 
 func blobReferencedTx(ctx context.Context, tx *sql.Tx, hash string) (bool, error) {

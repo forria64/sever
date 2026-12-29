@@ -147,25 +147,31 @@ func TestDeltaStampContract(t *testing.T) {
 		t.Fatalf("no-op rewrite must not stamp changed: %+v", rows)
 	}
 
-	// Run 4: the error overwrite (empty hash vs h2) is a change; the
-	// secret and endpoint re-finds are not.
+	// Run 4: the error overwrite, confidence change, and scope change
+	// are real changes and each stamps once.
 	failed := page
 	failed.BodyHash = ""
 	if err := db.UpsertPage(ctx, failed, 4); err != nil {
 		t.Fatalf("UpsertPage error overwrite: %v", err)
 	}
 	if err := db.UpsertSecret(ctx, "github_token", "ghp_ABCDEFGH", "https://example.com/a.js", "likely", 4); err != nil {
-		t.Fatalf("UpsertSecret re-found: %v", err)
+		t.Fatalf("UpsertSecret changed confidence: %v", err)
 	}
 	if err := db.UpsertEndpoint(ctx, "/api/v1/users", "https://example.com/a.js", false, 4); err != nil {
-		t.Fatalf("UpsertEndpoint re-found: %v", err)
+		t.Fatalf("UpsertEndpoint changed scope: %v", err)
 	}
 	rows, err = db.ListDelta(ctx, 4, "", "", 100)
 	if err != nil {
 		t.Fatalf("ListDelta run 4: %v", err)
 	}
-	if len(rows) != 1 || rows[0].Kind != "page_changed" {
-		t.Fatalf("run 4 delta wrong: %+v", rows)
+	counts = map[string]int{}
+	for _, row := range rows {
+		counts[row.Kind]++
+	}
+	for _, kind := range []string{"endpoint_changed", "page_changed", "secret_changed"} {
+		if counts[kind] != 1 {
+			t.Fatalf("run 4 must stamp %s once: %+v", kind, rows)
+		}
 	}
 
 	// Run 5: the confirmed flip reports with viability in the detail.
@@ -184,6 +190,24 @@ func TestDeltaStampContract(t *testing.T) {
 	if !strings.Contains(rows[0].Detail, "confirmed") ||
 		!strings.Contains(rows[0].Detail, "viable") {
 		t.Fatalf("takeover detail must carry viability and confirmation: %q", rows[0].Detail)
+	}
+
+	// Run 6: identical re-finds and no-op overwrites must not stamp.
+	if err := db.UpsertPage(ctx, failed, 6); err != nil {
+		t.Fatalf("UpsertPage no-op: %v", err)
+	}
+	if err := db.UpsertSecret(ctx, "github_token", "ghp_ABCDEFGH", "https://example.com/a.js", "likely", 6); err != nil {
+		t.Fatalf("UpsertSecret no-op: %v", err)
+	}
+	if err := db.UpsertEndpoint(ctx, "/api/v1/users", "https://example.com/a.js", false, 6); err != nil {
+		t.Fatalf("UpsertEndpoint no-op: %v", err)
+	}
+	rows, err = db.ListDelta(ctx, 6, "", "", 100)
+	if err != nil {
+		t.Fatalf("ListDelta run 6: %v", err)
+	}
+	if len(rows) != 0 {
+		t.Fatalf("identical re-finds must not stamp: %+v", rows)
 	}
 
 	// Zero-stamp rows never appear: nothing was written for run 1.

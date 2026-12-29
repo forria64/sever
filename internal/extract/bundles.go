@@ -40,79 +40,113 @@ func DetectBundler(body []byte, sets *signatures.Sets) string {
 	return ""
 }
 
+// ExtractEndpointsCounted pulls endpoint hits and reports how many unique
+// endpoints were skipped by the cap. A non-positive max disables the
+// extractor: no hits and zero skipped.
+func ExtractEndpointsCounted(
+	body []byte, sets *signatures.Sets, max int, scopeCheck func(string) bool,
+) ([]EndpointHit, int) {
+	if sets == nil || len(sets.EndpointPatterns) == 0 || max <= 0 {
+		return nil, 0
+	}
+	text := string(body)
+	var hits []EndpointHit
+	seen := map[string]bool{}
+	skipped := 0
+
+	for _, entry := range sets.EndpointPatterns {
+		if entry.Pattern == nil {
+			continue
+		}
+		if skipped >= countedSkipWindow {
+			break
+		}
+		if entry.Gate != "" && !strings.Contains(text, entry.Gate) {
+			continue
+		}
+		forEachMatch(entry.Pattern, text, func(loc []int) bool {
+			if len(loc) < 4 || loc[2] < 0 || loc[3] < 0 {
+				return true
+			}
+			endpoint := text[loc[2]:loc[3]]
+			if seen[endpoint] {
+				return true
+			}
+			seen[endpoint] = true
+			if strings.HasPrefix(endpoint, "//") {
+				// Protocol-relative URL: a host reference, not a
+				// path-shaped endpoint on this bundle's host.
+				return true
+			}
+			if isNoiseEndpoint(endpoint, sets) {
+				return true
+			}
+			if len(hits) >= max {
+				skipped++
+				return skipped < countedSkipWindow
+			}
+			hits = append(hits, EndpointHit{Endpoint: endpoint, InScope: scopeCheck(endpoint)})
+			return true
+		})
+	}
+	return hits, skipped
+}
+
 // ExtractEndpoints pulls string literals that look like API endpoints
 // out of a bundle body through the signature endpoint patterns. max
 // caps the output; scopeCheck flags in-scope. The noise filter consults
 // sets.NonEndpointHosts: documentation, CDN, and sandbox hosts are
 // references, never endpoint rows. A nil set or nil map filters nothing.
 func ExtractEndpoints(body []byte, sets *signatures.Sets, max int, scopeCheck func(string) bool) []EndpointHit {
-	if sets == nil || len(sets.EndpointPatterns) == 0 {
-		return nil
+	hits, _ := ExtractEndpointsCounted(body, sets, max, scopeCheck)
+	return hits
+}
+
+// ExtractAuthHeaderHintsCounted pulls auth header names and reports how
+// many unique names were skipped by the cap. A non-positive max disables
+// the extractor: no names and zero skipped.
+func ExtractAuthHeaderHintsCounted(body []byte, sets *signatures.Sets, max int) ([]string, int) {
+	if sets == nil || len(sets.AuthHeaderHints) == 0 || max <= 0 {
+		return nil, 0
 	}
 	text := string(body)
-	var hits []EndpointHit
+	var names []string
 	seen := map[string]bool{}
-
-	for _, entry := range sets.EndpointPatterns {
+	skipped := 0
+	for _, entry := range sets.AuthHeaderHints {
 		if entry.Pattern == nil {
 			continue
+		}
+		if skipped >= countedSkipWindow {
+			break
 		}
 		if entry.Gate != "" && !strings.Contains(text, entry.Gate) {
 			continue
 		}
-		for _, match := range entry.Pattern.FindAllStringSubmatch(text, max*2) {
-			if len(match) < 2 {
-				continue
+		forEachMatch(entry.Pattern, text, func(loc []int) bool {
+			if len(loc) < 4 || loc[2] < 0 || loc[3] < 0 {
+				return true
 			}
-			endpoint := match[1]
-			if seen[endpoint] || len(hits) >= max {
-				continue
+			name := strings.ToLower(strings.TrimSpace(text[loc[2]:loc[3]]))
+			if name == "" || seen[name] {
+				return true
 			}
-			if strings.HasPrefix(endpoint, "//") {
-				// Protocol-relative URL: a host reference, not a
-				// path-shaped endpoint on this bundle's host.
-				seen[endpoint] = true
-				continue
+			seen[name] = true
+			if len(names) >= max {
+				skipped++
+				return skipped < countedSkipWindow
 			}
-			if isNoiseEndpoint(endpoint, sets) {
-				seen[endpoint] = true
-				continue
-			}
-			seen[endpoint] = true
-			hits = append(hits, EndpointHit{Endpoint: endpoint, InScope: scopeCheck(endpoint)})
-		}
+			names = append(names, name)
+			return true
+		})
 	}
-	return hits
+	return names, skipped
 }
 
 // ExtractAuthHeaderHints pulls custom auth-related header names from a
 // bundle body through the signature auth header hints.
 func ExtractAuthHeaderHints(body []byte, sets *signatures.Sets, max int) []string {
-	if sets == nil || len(sets.AuthHeaderHints) == 0 {
-		return nil
-	}
-	text := string(body)
-	var names []string
-	seen := map[string]bool{}
-	for _, entry := range sets.AuthHeaderHints {
-		if entry.Pattern == nil {
-			continue
-		}
-		if entry.Gate != "" && !strings.Contains(text, entry.Gate) {
-			continue
-		}
-		for _, match := range entry.Pattern.FindAllStringSubmatch(text, max*2) {
-			if len(match) < 2 {
-				continue
-			}
-			name := strings.ToLower(strings.TrimSpace(match[1]))
-			if name == "" || seen[name] || len(names) >= max {
-				continue
-			}
-			seen[name] = true
-			names = append(names, name)
-		}
-	}
+	names, _ := ExtractAuthHeaderHintsCounted(body, sets, max)
 	return names
 }
 
@@ -190,20 +224,33 @@ var depPathPattern = regexp.MustCompile(`node_modules/([a-z0-9@/._\-]+?)/`)
 var licenseBannerPattern = regexp.MustCompile(
 	`(?i)(?:/\*!|@license)\s+([a-z][a-z0-9_.\-]+)\s+v?([0-9]+\.[0-9]+(?:\.[0-9]+)?)`)
 
-// ExtractDeps pulls the dependency inventory from a bundle: node_modules
-// path markers first, then license banners.
-func ExtractDeps(body []byte, max int) []DepHit {
+// ExtractDepsCounted pulls the dependency inventory and reports how many
+// unique packages were skipped by the cap. A non-positive max disables
+// the extractor: no hits and zero skipped.
+func ExtractDepsCounted(body []byte, max int) ([]DepHit, int) {
+	if max <= 0 {
+		return nil, 0
+	}
 	text := string(body)
 	var deps []DepHit
 	seen := map[string]bool{}
-	add := func(pkg, version, source string) {
-		if pkg == "" || seen[pkg] || len(deps) >= max {
-			return
+	skipped := 0
+	add := func(pkg, version, source string) bool {
+		if pkg == "" || seen[pkg] {
+			return true
 		}
 		seen[pkg] = true
+		if len(deps) >= max {
+			skipped++
+			return skipped < countedSkipWindow
+		}
 		deps = append(deps, DepHit{Package: pkg, Version: version, Source: source})
+		return true
 	}
-	for _, loc := range depPathPattern.FindAllStringSubmatchIndex(text, max*2) {
+	forEachMatch(depPathPattern, text, func(loc []int) bool {
+		if len(loc) < 4 || loc[2] < 0 || loc[3] < 0 {
+			return true
+		}
 		capture := text[loc[2]:loc[3]]
 		var pkg string
 		if strings.HasPrefix(capture, "@") {
@@ -215,11 +262,23 @@ func ExtractDeps(body []byte, max int) []DepHit {
 		} else {
 			pkg = strings.Split(capture, "/")[0]
 		}
-		add(pkg, "", DepSourcePath)
+		return add(pkg, "", DepSourcePath)
+	})
+	if skipped < countedSkipWindow {
+		forEachMatch(licenseBannerPattern, text, func(loc []int) bool {
+			if len(loc) < 6 || loc[2] < 0 || loc[3] < 0 || loc[4] < 0 || loc[5] < 0 {
+				return true
+			}
+			return add(text[loc[2]:loc[3]], text[loc[4]:loc[5]], DepSourceBanner)
+		})
 	}
-	for _, match := range licenseBannerPattern.FindAllStringSubmatch(text, max*2) {
-		add(match[1], match[2], DepSourceBanner)
-	}
+	return deps, skipped
+}
+
+// ExtractDeps pulls the dependency inventory from a bundle: node_modules
+// path markers first, then license banners.
+func ExtractDeps(body []byte, max int) []DepHit {
+	deps, _ := ExtractDepsCounted(body, max)
 	return deps
 }
 

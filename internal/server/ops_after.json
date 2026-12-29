@@ -15,9 +15,9 @@
     "name": "view_scope_slice",
     "tool": "view_target",
     "domain": "example.com",
-    "section": "scope",
+    "section": "summary",
     "want": {
-      "rows": 2
+      "scope": 2
     }
   },
   {
@@ -50,9 +50,9 @@
     "name": "view_scope_slice_with_exclude",
     "tool": "view_target",
     "domain": "example.com",
-    "section": "scope",
+    "section": "summary",
     "want": {
-      "rows": 2
+      "scope": 2
     }
   },
   {
@@ -115,6 +115,39 @@
     "source": "agent",
     "want": {
       "events": 1
+    }
+  },
+  {
+    "name": "view_host_wrong_section_refused",
+    "tool": "view_target",
+    "domain": "example.com",
+    "section": "summary",
+    "host": "api.example.com",
+    "want": {
+      "outcome_status": "refused",
+      "outcome_reason": "invalid_input"
+    }
+  },
+  {
+    "name": "view_ip_wrong_section_refused",
+    "tool": "view_target",
+    "domain": "example.com",
+    "section": "hosts",
+    "ip": "203.0.113.7",
+    "want": {
+      "outcome_status": "refused",
+      "outcome_reason": "invalid_input"
+    }
+  },
+  {
+    "name": "view_negative_cursor_refused",
+    "tool": "view_target",
+    "domain": "example.com",
+    "section": "logs",
+    "cursor": -1,
+    "want": {
+      "outcome_status": "refused",
+      "outcome_reason": "invalid_input"
     }
   }
 ]

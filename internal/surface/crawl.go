@@ -40,12 +40,14 @@ type Limits struct {
 	MaxDocPaths           int
 	MaxSecrets            int
 	MaxCustomFields       int
+	MaxCustomFieldMatches int
 	MaxAssetVersions      int
 	MaxHeaders            int
 	MaxHeaderValueBytes   int
 	MaxCookies            int
 	MaxParams             int
 	MaxIDShapes           int
+	MaxRoutesPerSource    int
 	BundleBodyMaxBytes    int64
 	SourceMapBodyMaxBytes int64
 	RatePerSecond         float64
@@ -96,15 +98,21 @@ type TruncatedCoverage struct {
 	Maps int
 	// Chunks counts chunk bundles seen but left unmined by the budget.
 	Chunks int
-	// Links, Forms, Headers, Cookies, Params, Shapes, and Sitemaps
+	// Links, Forms, Routes, Headers, Cookies, Params, Shapes, and Sitemaps
 	// count page-level harvest entries dropped by their caps.
 	Links    int
 	Forms    int
+	Routes   int
 	Headers  int
 	Cookies  int
 	Params   int
 	Shapes   int
 	Sitemaps int
+	// CustomFields, AssetVersions, and SourceMapSecrets count extraction
+	// hits dropped by their caps on crawled and source-map bodies.
+	CustomFields     int
+	AssetVersions    int
+	SourceMapSecrets int
 }
 
 // any reports whether any budget truncated this crawl.
@@ -112,8 +120,9 @@ func (t TruncatedCoverage) any() bool {
 	return t.Queued > 0 || t.DepthBlocked > 0 || t.Bundles > 0 ||
 		t.Renders > 0 || t.RenderRequests > 0 || t.RenderTruncated > 0 ||
 		t.Docs > 0 || t.Maps > 0 || t.Chunks > 0 || t.Links > 0 ||
-		t.Forms > 0 || t.Headers > 0 || t.Cookies > 0 || t.Params > 0 ||
-		t.Shapes > 0 || t.Sitemaps > 0
+		t.Forms > 0 || t.Routes > 0 || t.Headers > 0 || t.Cookies > 0 || t.Params > 0 ||
+		t.Shapes > 0 || t.Sitemaps > 0 || t.CustomFields > 0 ||
+		t.AssetVersions > 0 || t.SourceMapSecrets > 0
 }
 
 // maxCatMatchesPerPage bounds one pattern's count per body: a page
@@ -351,10 +360,12 @@ func (c *Crawler) Crawl(ctx context.Context, host, seed string) error {
 		harvested := extract.Harvested{}
 		var techHits []extract.TechHit
 		var fieldHits []extract.CustomFieldHit
+		var fieldsSkipped int
 		if fetch.IsHTML(result.ContentType) {
-			harvested, techHits, fieldHits = c.harvestHTML(&page, baseURL, result.Body, result.Headers)
+			harvested, techHits, fieldHits, fieldsSkipped = c.harvestHTML(&page, baseURL, result.Body, result.Headers)
 			truncated.Links += harvested.LinksTruncated
 			truncated.Forms += harvested.FormsTruncated
+			truncated.CustomFields += fieldsSkipped
 		}
 		paramsSkipped, shapesSkipped := c.fillPageParams(&page, baseURL, harvested.Links)
 		truncated.Params += paramsSkipped
@@ -364,7 +375,7 @@ func (c *Crawler) Crawl(ctx context.Context, host, seed string) error {
 		// the higher count when static and rendered bodies share a
 		// name, so UpsertCat's additive count stays honest.
 		staticCats := extract.DetectCats(result.Body, c.Sigs, maxCatMatchesPerPage)
-		c.harvestVersions(ctx, current.url, result.Body, techHits, fieldHits)
+		truncated.AssetVersions += c.harvestVersions(ctx, current.url, result.Body, techHits, fieldHits)
 		pages++
 
 		// One enqueue path for static and rendered links: same-host
@@ -440,7 +451,8 @@ func (c *Crawler) Crawl(ctx context.Context, host, seed string) error {
 	}
 	truncated.Queued = len(queue)
 	if c.Logger != nil {
-		c.Logger.Info("crawl done", "host", host, "pages", pages)
+		c.Logger.Info("crawl done", "host", host, "pages", pages,
+			"bundles", minedBundles, "elapsed", time.Since(started))
 	}
 	stats := CrawlStats{
 		Host: host, Pages: pages, Bundles: minedBundles,
@@ -467,11 +479,11 @@ func (c *Crawler) reportTruncation(ctx context.Context, host string, truncated T
 // run the identical sequence.
 func (c *Crawler) harvestHTML(
 	page *store.Page, pageURL string, body []byte, headers http.Header,
-) (extract.Harvested, []extract.TechHit, []extract.CustomFieldHit) {
+) (extract.Harvested, []extract.TechHit, []extract.CustomFieldHit, int) {
 	doc, parseErr := html.Parse(strings.NewReader(string(body)))
 	if parseErr != nil {
 		page.Error = fmt.Sprintf("html parse: %v", parseErr)
-		return extract.Harvested{}, nil, nil
+		return extract.Harvested{}, nil, nil, 0
 	}
 	harvested := extract.Harvest(doc, pageURL, c.Limits.MaxLinksPerPage, c.Limits.MaxFormsPerPage)
 	page.Title = harvested.Title
@@ -482,9 +494,14 @@ func (c *Crawler) harvestHTML(
 	techHits := extract.DetectTech(body, extract.HeaderLines(headers, 0),
 		cookieNames, headers, c.Sigs, c.Limits.MaxTechLabels)
 	page.Tech = extract.TechLabels(techHits)
-	fieldHits := extract.FindCustomFields(body, c.Sigs, c.Limits.MaxCustomFields, c.Limits.MaxCustomFields*5)
+	matchCap := c.Limits.MaxCustomFieldMatches
+	if matchCap <= 0 {
+		matchCap = c.Limits.MaxCustomFields * 5
+	}
+	fieldHits, fieldsSkipped := extract.FindCustomFieldsCounted(
+		body, c.Sigs, c.Limits.MaxCustomFields, matchCap)
 	page.CustomFields = customFieldLabels(fieldHits)
-	return harvested, techHits, fieldHits
+	return harvested, techHits, fieldHits, fieldsSkipped
 }
 
 // mergeLabels merges two label sets, static first, capped at max. The
@@ -693,10 +710,11 @@ func (c *Crawler) renderPass(
 	if result.FinalURL != "" {
 		baseURL = result.FinalURL
 	}
-	harvested, techHits, fieldHits := c.harvestHTML(
+	harvested, techHits, fieldHits, fieldsSkipped := c.harvestHTML(
 		&rendered, baseURL, result.Body, navResult.Headers)
 	state.truncated.Links += harvested.LinksTruncated
 	state.truncated.Forms += harvested.FormsTruncated
+	state.truncated.CustomFields += fieldsSkipped
 	// The rendered delivery is the union view: static-only tech labels,
 	// custom fields, links, bundles, assets, forms, and meta-refresh
 	// survive, and blank rendered titles fall back to the static one.
@@ -711,7 +729,13 @@ func (c *Crawler) renderPass(
 	}
 	// Client-side route mining: the rendered DOM is where the router's
 	// state surfaces, so the render pass is the page-body route source.
-	harvested.Routes = extract.ExtractRoutes(result.Body, c.Sigs, extract.RouteCapPerSource)
+	routeCap := c.Limits.MaxRoutesPerSource
+	if routeCap <= 0 {
+		routeCap = extract.RouteCapPerSource
+	}
+	routes, skippedRoutes := extract.ExtractRoutesCounted(result.Body, c.Sigs, routeCap)
+	harvested.Routes = routes
+	state.truncated.Routes += skippedRoutes
 	harvested.Forms = mergeForms(state.static.Forms, harvested.Forms, c.Limits.MaxFormsPerPage)
 	harvested.Links = mergeURLs(state.static.Links, harvested.Links, c.Limits.MaxLinksPerPage)
 	harvested.Bundles = mergeURLs(state.static.Bundles, harvested.Bundles, 0)
@@ -724,7 +748,7 @@ func (c *Crawler) renderPass(
 	state.truncated.Shapes += shapesSkipped
 	finalCats := mergeCatCounts(
 		state.staticCats, extract.DetectCats(result.Body, c.Sigs, maxCatMatchesPerPage))
-	c.harvestVersions(ctx, pageURL, result.Body, techHits, fieldHits)
+	state.truncated.AssetVersions += c.harvestVersions(ctx, pageURL, result.Body, techHits, fieldHits)
 	return rendered, harvested, finalCats
 }
 
@@ -1077,9 +1101,13 @@ func (c *Crawler) mineSourceMapTracked(
 			}, nil)
 			return
 		}
+		labels, secretsSkipped := sourceMapSecretLabels(contents, c.Sigs, c.Limits.MaxSecrets)
+		if truncated != nil {
+			truncated.SourceMapSecrets += secretsSkipped
+		}
 		c.Miner.SourceMap(ctx, store.SourceMap{
 			BundleURL: bundleURL, SourceCount: sourceCount,
-			SecretLabels: sourceMapSecretLabels(contents, c.Sigs, c.Limits.MaxSecrets),
+			SecretLabels: labels,
 		}, []byte(inlinePayload))
 		return
 	}
@@ -1142,20 +1170,28 @@ func (c *Crawler) mineSourceMapTracked(
 		}, nil)
 		return
 	}
+	labels, secretsSkipped := sourceMapSecretLabels(contents, c.Sigs, c.Limits.MaxSecrets)
+	if truncated != nil {
+		truncated.SourceMapSecrets += secretsSkipped
+	}
 	c.Miner.SourceMap(ctx, store.SourceMap{
 		BundleURL: bundleURL, MapURL: resolved, StatusCode: mapResult.StatusCode,
 		SourceCount:  sourceCount,
-		SecretLabels: sourceMapSecretLabels(contents, c.Sigs, c.Limits.MaxSecrets),
+		SecretLabels: labels,
 	}, mapResult.Body)
 }
 
 // sourceMapSecretLabels mines secret labels (no previews) over the
-// sourcesContent payload; labels only are persisted.
-func sourceMapSecretLabels(contents []string, sets *signatures.Sets, maxSecrets int) []string {
+// sourcesContent payload and reports how many secret matches the cap
+// skipped; labels only are persisted.
+func sourceMapSecretLabels(contents []string, sets *signatures.Sets, maxSecrets int) ([]string, int) {
 	var labels []string
 	seen := map[string]bool{}
+	skipped := 0
 	for _, content := range contents {
-		for _, hit := range extract.FindSecrets([]byte(content), sets, maxSecrets) {
+		hits, contentSkipped := extract.FindSecretsCounted([]byte(content), sets, maxSecrets)
+		skipped += contentSkipped
+		for _, hit := range hits {
 			if seen[hit.Label] {
 				continue
 			}
@@ -1163,7 +1199,7 @@ func sourceMapSecretLabels(contents []string, sets *signatures.Sets, maxSecrets 
 			labels = append(labels, hit.Label)
 		}
 	}
-	return labels
+	return labels, skipped
 }
 
 // customFieldLabels converts custom field hits to name=value pairs
@@ -1183,7 +1219,7 @@ func customFieldLabels(hits []extract.CustomFieldHit) []string {
 func (c *Crawler) harvestVersions(
 	ctx context.Context, pageURL string, body []byte,
 	techHits []extract.TechHit, fieldHits []extract.CustomFieldHit,
-) {
+) int {
 	aliases := extract.FreeTextAliases(c.Sigs)
 	for _, hit := range techHits {
 		if hit.Product == "" || hit.Version == "" {
@@ -1204,12 +1240,15 @@ func (c *Crawler) harvestVersions(
 			Source: extract.TechVersionSourceCustomField, SourceURL: pageURL,
 		})
 	}
-	for _, hit := range extract.ExtractAssetVersions(body, c.Sigs, c.Limits.MaxAssetVersions) {
+	assetVersions, skippedAssetVersions := extract.ExtractAssetVersionsCounted(
+		body, c.Sigs, c.Limits.MaxAssetVersions)
+	for _, hit := range assetVersions {
 		c.Miner.TechVersion(ctx, store.TechVersion{
 			Product: hit.Product, Version: hit.Version,
 			Source: extract.TechVersionSourceAssetURL, SourceURL: pageURL,
 		})
 	}
+	return skippedAssetVersions
 }
 
 // robotsSeeds reads robots.txt Disallow paths and sitemap declarations,

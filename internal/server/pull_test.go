@@ -32,7 +32,7 @@ func seedPullAssets(t *testing.T, st *store.Store) {
 		BundleURL:  "https://www.example.com/static/app.js",
 		MapURL:     "https://www.example.com/static/app.js.map",
 		StatusCode: 200, SourceCount: 1,
-	}, mapBody, true, 1<<20); err != nil {
+	}, mapBody, true, 1<<20, 1); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -250,7 +250,7 @@ func TestPullBundlesMapOnlyPullResolvesOwnURLCollision(t *testing.T) {
 		BundleURL:  "https://www.example.com/static/app.js",
 		MapURL:     "https://www.example.com/static/app.js.map",
 		StatusCode: 200, SourceCount: 1,
-	}, []byte(`{"version":3}`), true, 1<<20); err != nil {
+	}, []byte(`{"version":3}`), true, 1<<20, 1); err != nil {
 		t.Fatal(err)
 	}
 	_ = db.Close()

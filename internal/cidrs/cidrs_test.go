@@ -213,6 +213,134 @@ func TestParsePrefixesAreMasked(t *testing.T) {
 	}
 }
 
+func TestRefreshSweepsStaleTempFiles(t *testing.T) {
+	dir := t.TempDir()
+	fetcher := &Fetcher{CacheDir: dir}
+	if err := fetcher.writeCache("test-plain", []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")}); err != nil {
+		t.Fatalf("writeCache: %v", err)
+	}
+	stale := filepath.Join(dir, ".cidr-stale.tmp")
+	fresh := filepath.Join(dir, ".cidr-fresh.tmp")
+	for _, path := range []string{stale, fresh} {
+		if err := os.WriteFile(path, []byte("debris"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := time.Now().Add(-2 * staleCacheTempAge)
+	if err := os.Chtimes(stale, old, old); err != nil {
+		t.Fatal(err)
+	}
+	fetcher.HTTP = &stubHTTP{}
+	if notes := fetcher.Refresh(context.Background(), []signatures.CidrSource{plainSource("https://x")}); len(notes) != 0 {
+		t.Fatalf("refresh notes: %v", notes)
+	}
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Fatalf("stale temp file survived refresh: %v", err)
+	}
+	if _, err := os.Stat(fresh); err != nil {
+		t.Fatalf("fresh temp file was swept: %v", err)
+	}
+}
+
+// gatedHTTP blocks fetch calls for one URL until release closes.
+type gatedHTTP struct {
+	blockURL string
+	started  chan struct{}
+	release  chan struct{}
+}
+
+func (g *gatedHTTP) Get(ctx context.Context, url string) ([]byte, error) {
+	if url == g.blockURL {
+		select {
+		case g.started <- struct{}{}:
+		default:
+		}
+		select {
+		case <-g.release:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return []byte("192.0.2.0/24\n"), nil
+}
+
+func namedSource(name, url string) signatures.CidrSource {
+	return signatures.CidrSource{
+		Name: name, URL: url, Format: signatures.FormatPlain, RefreshHours: 0,
+	}
+}
+
+func TestRefreshDoesNotSerializeUnrelatedSources(t *testing.T) {
+	http := &gatedHTTP{
+		blockURL: "https://a.example/ips",
+		started:  make(chan struct{}, 1),
+		release:  make(chan struct{}),
+	}
+	fetcher := &Fetcher{HTTP: http, CacheDir: t.TempDir()}
+	aDone := make(chan []string, 1)
+	go func() {
+		aDone <- fetcher.Refresh(context.Background(), []signatures.CidrSource{
+			namedSource("a", "https://a.example/ips"),
+		})
+	}()
+	<-http.started
+
+	bDone := make(chan []string, 1)
+	go func() {
+		bDone <- fetcher.Refresh(context.Background(), []signatures.CidrSource{
+			namedSource("b", "https://b.example/ips"),
+		})
+	}()
+	select {
+	case notes := <-bDone:
+		if len(notes) != 0 {
+			t.Fatalf("unrelated source refresh notes: %v", notes)
+		}
+	case <-time.After(2 * time.Second):
+		close(http.release)
+		t.Fatal("unrelated source refresh blocked behind another source")
+	}
+	close(http.release)
+	if notes := <-aDone; len(notes) != 0 {
+		t.Fatalf("blocked source refresh notes: %v", notes)
+	}
+}
+
+func TestRefreshWaiterHonorsContextCancellation(t *testing.T) {
+	http := &gatedHTTP{
+		blockURL: "https://a.example/ips",
+		started:  make(chan struct{}, 1),
+		release:  make(chan struct{}),
+	}
+	fetcher := &Fetcher{HTTP: http, CacheDir: t.TempDir()}
+	source := namedSource("a", "https://a.example/ips")
+	done := make(chan []string, 1)
+	go func() {
+		done <- fetcher.Refresh(context.Background(), []signatures.CidrSource{source})
+	}()
+	<-http.started
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	waiter := make(chan []string, 1)
+	go func() {
+		waiter <- fetcher.Refresh(ctx, []signatures.CidrSource{source})
+	}()
+	select {
+	case notes := <-waiter:
+		if len(notes) != 0 {
+			t.Fatalf("canceled waiter notes: %v", notes)
+		}
+	case <-time.After(2 * time.Second):
+		close(http.release)
+		t.Fatal("canceled waiter stayed blocked on the source lock")
+	}
+	close(http.release)
+	if notes := <-done; len(notes) != 0 {
+		t.Fatalf("first refresh notes: %v", notes)
+	}
+}
+
 func TestCacheTimestampHonored(t *testing.T) {
 	dir := t.TempDir()
 	url := "https://feeds.example/ips"

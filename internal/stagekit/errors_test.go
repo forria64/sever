@@ -6,11 +6,11 @@ import (
 	"net"
 	"testing"
 
-	"github.com/forria64/sever/internal/scout"
+	"github.com/forria64/sever/internal/discovery"
 )
 
 func TestIsDNSAbsence(t *testing.T) {
-	typed := &scout.ResolveError{Kind: scout.ErrorNXDomain, Name: "dead.example.com"}
+	typed := &discovery.ResolveError{Kind: discovery.ErrorNXDomain, Name: "dead.example.com"}
 	tests := []struct {
 		name string
 		err  error
@@ -19,8 +19,8 @@ func TestIsDNSAbsence(t *testing.T) {
 		{name: "nil", err: nil, want: false},
 		{name: "typed nxdomain", err: typed, want: true},
 		{name: "wrapped typed nxdomain", err: fmt.Errorf("resolve: %w", typed), want: true},
-		{name: "typed server failure", err: &scout.ResolveError{Kind: scout.ErrorServerFailure}, want: false},
-		{name: "typed timeout", err: &scout.ResolveError{Kind: scout.ErrorTimeout}, want: false},
+		{name: "typed server failure", err: &discovery.ResolveError{Kind: discovery.ErrorServerFailure}, want: false},
+		{name: "typed timeout", err: &discovery.ResolveError{Kind: discovery.ErrorTimeout}, want: false},
 		{name: "dns not found", err: &net.DNSError{Err: "no such host", IsNotFound: true}, want: true},
 		{name: "dns timeout", err: &net.DNSError{Err: "i/o timeout", IsTimeout: true}, want: false},
 		{name: "plain error", err: errors.New("context deadline exceeded"), want: false},
@@ -35,7 +35,7 @@ func TestIsDNSAbsence(t *testing.T) {
 }
 
 func TestIsTypedNXDomainRejectsUntypedAbsence(t *testing.T) {
-	typed := &scout.ResolveError{Kind: scout.ErrorNXDomain, Name: "dead.example.com"}
+	typed := &discovery.ResolveError{Kind: discovery.ErrorNXDomain, Name: "dead.example.com"}
 	tests := []struct {
 		name string
 		err  error
@@ -44,7 +44,7 @@ func TestIsTypedNXDomainRejectsUntypedAbsence(t *testing.T) {
 		{name: "nil", err: nil, want: false},
 		{name: "typed nxdomain", err: typed, want: true},
 		{name: "wrapped typed nxdomain", err: fmt.Errorf("wrapped: %w", typed), want: true},
-		{name: "typed timeout", err: &scout.ResolveError{Kind: scout.ErrorTimeout}, want: false},
+		{name: "typed timeout", err: &discovery.ResolveError{Kind: discovery.ErrorTimeout}, want: false},
 		{name: "dns not found", err: &net.DNSError{Err: "no such host", IsNotFound: true}, want: false},
 		{name: "plain error", err: errors.New("nxdomain"), want: false},
 	}

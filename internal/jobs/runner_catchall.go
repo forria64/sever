@@ -101,11 +101,12 @@ func (r *StageRunner) stageCatchall(
 	// Pass 1: baseline every candidate zone and record its verdict.
 	// The row lands before matching so a cancel keeps the evidence.
 	baselines := make(map[string]catchall.Baseline, len(zones))
-	for _, zone := range zones {
+	for index, zone := range zones {
 		if ctx.Err() != nil {
 			return decisions, ctx.Err()
 		}
 		baseline, baselineErr := baseliner.BaselineZone(ctx, zone)
+		progress.SetStage(ctx, "catchall", index+1, len(zones))
 		if baselineErr != nil {
 			if ctx.Err() != nil {
 				return decisions, ctx.Err()
@@ -133,16 +134,21 @@ func (r *StageRunner) stageCatchall(
 		}); err != nil {
 			return decisions, err
 		}
-		if baseline.Exists {
-			progress.Logf(ctx, "catchall", "info", zone, "zone baselined",
-				"tuple %d/%d bytes, probes %d, wall %d",
-				baseline.Tuple.Status, baseline.Tuple.Length,
-				baseline.ProbesTotal, baseline.ProbesWall)
-		} else {
-			progress.Logf(ctx, "catchall", "info", zone, "no baseline",
+		if !baseline.Exists {
+			// A missing baseline changes behavior (no match pool for the
+			// zone), so it stays a log event; a healthy baseline is data
+			// in the catch_all table, not one row per zone.
+			progress.Logf(ctx, "catchall", "warn", zone, "no baseline",
 				"reason %s, probes %d, wall %d",
 				baseline.Reason, baseline.ProbesTotal, baseline.ProbesWall)
 		}
+	}
+
+	if len(baselines) == 0 {
+		progress.SetStage(ctx, "catchall", 0, 0)
+		progress.Logf(ctx, "catchall", "info", target, "catchall done",
+			"%d zones, 0 baselined, 0 matched hosts", len(zones))
+		return decisions, nil
 	}
 
 	// Pass 2: match customer hosts against their nearest zone WITH a
